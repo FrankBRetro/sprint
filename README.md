@@ -1,0 +1,152 @@
+# SpriNT — Sprint is Not TOS
+
+A replacement for the MultiTOS kernel (MiNT 1.08) on the Atari ST, STE,
+Mega STE, TT and Falcon, with a kernel that is re-entrant where it is safe
+to be. It boots from the AUTO folder like MINT.PRG did and starts your AES
+(XGEM) with `GEM=` in MINT.CNF. SpriNT itself has no AES or VDI.
+
+Also included: **SprWin**, a TosWin-style GEM program that runs TOS programs
+in windows and can capture all console output into a window.
+
+Copyright (C) 2026 Frank C. Bullen. Free software under the GNU General
+Public License, version 2 or (at your option) any later version — see
+`COPYING`. Every source file carries the GPL notice.
+
+## Status: phase 2 of 3 under way
+
+| Phase | Contents | State |
+|---|---|---|
+| 1 | Boot, preemptive scheduler, processes (Pexec all modes, Pfork, Pvfork, Pwait3/Pwaitpid), signals, memory (Malloc/Mxalloc/Maddalt, TT RAM), GEMDOS/BIOS/XBIOS traps, TOS file systems via the ROM, pipes and named pipes, Fselect, Fcntl, Flock, Psemaphore, Pmsg, Talarm, Dopendir/Dreaddir, Fxattr, Dcntl, Dlock, cookie jar, MINT.CNF, FPU context switching, SprWin | **done**: boots and runs XGEM, MSH, MSTerm, Task Manager; passes all 39 self tests in Hatari |
+| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the 43-test self test in Hatari**; kernel preemption and SprWin still to do |
+| 3 | 68030 PMMU memory protection (`MEMPROT=`, prgflags protection modes) | planned; regions already record their protection mode |
+
+Phase 1 boots in Hatari (STE, TOS 2.06) and runs XGEM, MSTerm with MSH,
+`ps` and Task Manager.  Phase 3 can be tested in Hatari's TT or Falcon
+emulation with the 68030 MMU switched on.
+
+## Self test
+
+`SPRTEST.TTP` (built as `tests/sprtest.ttp`) checks the kernel calls a
+desktop session does not exercise much: Pfork/Pvfork/Pexec and
+Pwaitpid, signals, Talarm, pipes and Fselect, named pipes, Flock,
+Psemaphore, Pmsg, memory, CPU sharing, U:\PROC and U:\KERN.  Each test
+runs in its own child process with a 20 second watchdog, so a crash or a
+hang is reported and the run carries on.
+
+    sprtest > c:\sprtest.log     all automatic tests
+    sprtest pipe sel             only tests whose names start so
+    sprtest -l                   list the tests
+    sprtest -i ctrlc             interactive: press Control-C when asked
+
+The exit code is the number of failures.  It also runs on MiNT 1.08 /
+MultiTOS, which is handy for checking what the real kernel does.
+
+## Loadable file systems and device drivers
+
+At boot, before the commands in the configuration file run, SpriNT loads
+every `*.XDD` and then every `*.XFS` from the folder `SPRINT.CNF` (or
+`MINT.CNF`) was found in, as MiNT 1.08 does, and calls each with the MiNT
+1.08 `struct kerinfo`.  A file system owns every drive its `root()`
+accepts; other drives stay with the ROM.  Device drivers add devices to
+`U:\DEV` with `Dcntl(DEV_INSTALL, ...)`.  The interface is in
+`src/mintfs.h`; MiNT 1.08 drivers use 16 bit `int`, so the kernel calls
+them through argument-repacking thunks (`src/xcall.S`).
+
+`RAMFS.XFS` (`xfs/ramfs.c`) is a RAM disk on R: (2 MB, long names,
+directories, symbolic links) written to that interface, both as a test and
+as an example.  Copy it next to `SPRINT.CNF` and reboot; `sprtest ramfs`
+exercises it.
+
+## Building
+
+Needs the MiNT cross toolchain (`m68k-atari-mint-gcc`, with gemlib for SprWin).
+
+```
+make                               # src/sprint.prg and sprwin/sprwin.prg
+make dist                          # dist/ laid out like a boot drive
+make CROSS=m68k-atari-mintelf-     # the ELF flavour of the toolchain
+```
+
+The kernel is built for the 68000 and runs on every Atari; the FPU code is
+used only when the `_FPU` cookie reports a coprocessor.
+
+## Installing
+
+All names are 8.3.
+
+```
+C:\AUTO\SPRINT.PRG        last program in AUTO (it never returns to TOS)
+C:\SPRINT\SPRINT.CNF      configuration (see cnf/SPRINT.CNF)
+C:\SPRINT\SPRWIN.PRG      the console window program
+```
+
+Remove or disable MINT.PRG from AUTO. An existing `\MULTITOS\MINT.CNF` is
+read if there is no `\SPRINT\SPRINT.CNF`, so `GEM=` and `setenv` lines
+carry over.
+
+If neither `GEM=` nor `INIT=` is set, SpriNT starts the ROM desktop as
+process 1.
+
+## Testing in Hatari
+
+1. Point Hatari's GEMDOS drive at `dist/`, or copy `dist/` onto a hard disk
+   image; STE, TOS 1.62 or 2.06, 4 MB.
+2. Boot. The banner shows the TOS version, CPU and free memory.
+3. First test with `INIT=` pointing at a simple TOS program, then switch to
+   `GEM=` with XGEM.
+4. For trouble, set `DEBUG_LEVEL=2`, and `PREEMPT_KERNEL=NO` to rule out
+   kernel preemption.
+
+## MINT.CNF keywords
+
+`INIT=` `GEM=` `setenv` `cd` `echo` `exec`/`run` `ren` `CON=` `PRN=` `SLICES=`
+`MAXMEM=` `DEBUG_LEVEL=` `DEBUG_DEVNO=` `MINT_VERSION=` `PREEMPT_KERNEL=`.
+`sln`, `alias`, `PSEUDODRIVES`, `BIOSBUF`, `HARDSCROLL`, `MEMPROT` and
+`SECURELEVEL` are recognised and reported as arriving in a later phase.
+
+## SprWin
+
+* **File ▸ Run program…** (Alt‑O) — pick a TOS program; it runs in a new
+  VT52 window (80×25 to start with) with 200 lines of scrollback.
+* **File ▸ Run with arguments…** — the same, asking for a command line.
+* **Window ▸ Cycle windows** (Alt‑Tab) and a list of the open windows to
+  bring to the top.  Run as many programs at once as the AES has windows.
+* Windows can be sized and fulled.  The terminal takes the new number of
+  rows and columns (the text is kept, and a taller window takes lines back
+  from the scrollback); the program is told with `TIOCSWINSZ`, so it gets
+  SIGWINCH and `TIOCGWINSZ` reports the new size.
+* **Options ▸ Capture console** (Alt‑C) — a window that receives everything
+  any process writes to the console: GEMDOS handles, `Cconout`/`Cconws` and
+  BIOS `Bconout(2)`. Uses `Dcntl(SPR_CONCAP, "U:\DEV\CON", handle)`.
+* Each program runs on its own pseudo terminal (`U:\PIPE\SPRWINn`), which
+  is its handles 0–2 and its controlling terminal (-1): ^C, ^\ and ^Z
+  raise SIGINT, SIGQUIT and SIGTSTP in its foreground group, ^S/^Q hold
+  output, line editing and raw/cbreak modes work.  Arrow keys send VT52
+  cursor sequences.  Closing the window sends SIGHUP.
+* **Programs launched from the desktop.** SprWin creates `U:\PIPE\TOSRUN`,
+  the MultiTOS/TosWin convention.  An AES that finds this pipe when asked
+  to run a TOS/TTP program writes `program arguments` (or, as the MultiTOS
+  AES does, `folder program arguments`) into it, one command per open or
+  per line, and SprWin runs it in a new window.  XaAES does this; for
+  XGEM, `shel_write` (and the desktop's launch) needs the same: open
+  `U:\PIPE\TOSRUN` for writing, write the full path, a space and the
+  command tail, close.  If the pipe isn't there, run the program as before.
+* SprWin can also be given a program on its command line, so it can be
+  installed as the desktop's application for `.TOS`/`.TTP`, or named by
+  the `TOSRUN` environment variable (XaAES then runs
+  `SPRWIN.PRG program arguments`).  If a SprWin is already running, the
+  new one hands the program to it through the pipe and exits.
+* Alt‑W closes the top window; Alt‑Q quits (asking first if programs are
+  still running).
+
+A program that reads the keyboard directly with `Bconin(2)` (BIOS, not
+GEMDOS) still reads the real keyboard rather than the window.
+
+## Layout
+
+```
+src/        kernel (C + 68k assembler)
+sprwin/     SprWin
+cnf/        sample SPRINT.CNF
+doc/        DESIGN.md: architecture and the re-entrancy model
+```

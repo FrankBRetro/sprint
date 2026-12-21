@@ -1,0 +1,9 @@
+# build products (make / make dist)
+*.o
+*.prg
+*.ttp
+*.xfs
+/dist/
+
+# macOS
+.DS_Store

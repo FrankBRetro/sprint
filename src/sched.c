@@ -1,0 +1,402 @@
+/*
+ * SpriNT - Sprint is Not TOS
+ * Copyright (C) 2026 Frank C. Bullen
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/*
+ * sched.c - scheduler, sleep/wakeup, the 200 Hz tick.
+ *
+ * Round robin over one ready queue.  A process's time slice is
+ * SLICES ticks (MINT.CNF, default 2 = 10 ms) adjusted by its nice
+ * value.  Processes woken from sleep with nice <= 0 go to the front of
+ * the queue, which keeps GEM applications responsive.
+ *
+ * Preemption happens in the Timer C tick when the slice is used up and
+ * the interrupted code is user mode, or kernel code that is not inside
+ * ROM and not at raised IPL (see lock.c for the re-entrancy model).
+ * Otherwise need_resched is set and the switch happens at the next
+ * kernel exit.
+ */
+
+#include "sprint.h"
+
+struct proc *curproc;
+volatile ulong ticks;
+ulong idle_ticks;
+short need_resched;
+/* Preempting kernel code: only inside the system calls marked P in
+ * dos.c (Fread, Fwrite, Fselect, Pexec), and never in ROM code, driver
+ * code or spl7 sections.  PREEMPT_KERNEL=NO turns it off. */
+short kernel_preempt = 1;
+short slices_base = 2;
+void *select_chan = &select_chan;
+
+static struct proc *rq_head, *rq_tail;
+static short idling;
+static short ntimeouts;
+static short keytick;
+static short vectick;
+extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
+short vectors_lost;
+ulong nswitches;                /* U:\KERN\sched */
+
+/* Load average as Linux keeps it: runnable processes sampled every five
+ * seconds, decayed over 1, 5 and 15 minutes, fixed point with 11 bits. */
+#define FSHIFT 11
+#define FIXED_1 (1L << FSHIFT)
+ulong loadavg_fp[3];
+static short loadtick;
+
+static void calc_load(void)
+{
+    static const long exps[3] = { 1884, 2014, 2037 };   /* e^(-5/60..) */
+    struct proc *p;
+    long active = 0;
+    short i;
+
+    for (p = proclist; p; p = p->gnext)
+        if (p->pid != 0 && (p->state == S_RUN || p->state == S_READY) &&
+            !(p == curproc && idling))
+            active++;
+    active <<= FSHIFT;
+    for (i = 0; i < 3; i++)
+        loadavg_fp[i] = (loadavg_fp[i] * exps[i] +
+                         active * (FIXED_1 - exps[i])) >> FSHIFT;
+}             /* bit 0 trap #1, 1 trap #13, 2 trap #14 */
+
+static void rq_append(struct proc *p)
+{
+    p->qnext = NULL;
+    if (rq_tail)
+        rq_tail->qnext = p;
+    else
+        rq_head = p;
+    rq_tail = p;
+}
+
+static void rq_push(struct proc *p)
+{
+    p->qnext = rq_head;
+    rq_head = p;
+    if (!rq_tail)
+        rq_tail = p;
+}
+
+static struct proc *rq_pop(void)
+{
+    struct proc *p = rq_head;
+    if (p) {
+        rq_head = p->qnext;
+        if (!rq_head)
+            rq_tail = NULL;
+        p->qnext = NULL;
+    }
+    return p;
+}
+
+static void rq_remove(struct proc *p)
+{
+    struct proc **pp = &rq_head, *prev = NULL;
+
+    while (*pp) {
+        if (*pp == p) {
+            *pp = p->qnext;
+            if (rq_tail == p)
+                rq_tail = prev;
+            p->qnext = NULL;
+            return;
+        }
+        prev = *pp;
+        pp = &(*pp)->qnext;
+    }
+}
+
+void sched_init(void)
+{
+    rq_head = rq_tail = NULL;
+}
+
+static short slice_for(struct proc *p)
+{
+    short s = slices_base - p->nice / 5;
+    if (s < 1)
+        s = 1;
+    if (s > slices_base * 4)
+        s = slices_base * 4;
+    return s;
+}
+
+void make_ready(struct proc *p)
+{
+    ushort sr = spl7();
+    if (p->state != S_READY && p->state != S_RUN) {
+        p->state = S_READY;
+        /* Woken by an event (input, a pipe, a child) and not niced: to
+         * the front, for snappy interaction.  Woken because a timeout ran
+         * out (a program polling with Fselect or evnt_multi timers): to
+         * the back, so pollers cannot crowd out work that is waiting. */
+        if (p->nice <= 0 && !p->timed_out)
+            rq_push(p);
+        else
+            rq_append(p);
+        if (p != curproc)
+            need_resched = 1;
+    }
+    spl(sr);
+}
+
+/* Remove a stopped/killed process from the run queue */
+void sched_unready(struct proc *p)
+{
+    ushort sr = spl7();
+    rq_remove(p);
+    spl(sr);
+}
+
+void schedule(void)
+{
+    ushort sr = spl7();
+    struct proc *old = curproc, *new;
+
+    need_resched = 0;
+    if (old->state == S_RUN) {
+        old->state = S_READY;
+        rq_append(old);
+    }
+    for (;;) {
+        new = rq_pop();
+        if (new)
+            break;
+        /* nothing to run: wait for an interrupt */
+        idling = 1;
+        __asm__ volatile ("stop #0x2000" ::: "memory");
+        spl7();
+        idling = 0;
+    }
+    new->state = S_RUN;
+    new->slice = slice_for(new);
+    if (new != old) {
+        nswitches++;
+        curproc = new;
+        if (p_run && new->base)
+            *p_run = new->base;
+        switch_to(old, new);
+        /* we are 'old' again, resumed by someone else's schedule() */
+        if (curproc->nmem) {
+            ushort cur = getsr();
+            spl(cur & ~SR_IPLMASK);
+            mem_swap_in(curproc);
+            spl(cur);
+        }
+    }
+    spl(sr);
+}
+
+/* Must be entered at spl7 if the caller checked a condition first, so
+ * a wakeup between the check and the sleep is not lost. */
+long sleep(void *chan, short state)
+{
+    short depth;
+    ushort sr = spl7();
+
+    if ((state == S_WAIT) && sig_deliverable(curproc)) {
+        spl(sr);
+        return EINTR;
+    }
+    curproc->wchan = chan;
+    curproc->state = state;
+    curproc->wakeval = 0;
+    if (!curproc->tmo_when)
+        curproc->timed_out = 0;         /* only this sleep's timeout counts */
+    depth = klock_release_all();
+    schedule();
+    spl(sr);
+    klock_reacquire(depth);
+    return curproc->wakeval;
+}
+
+long sleep_timeout(void *chan, long tmo)
+{
+    long r;
+    ushort sr = spl7();
+
+    curproc->tmo_when = ticks + (tmo > 0 ? tmo : 1);
+    curproc->timed_out = 0;
+    ntimeouts++;
+    r = sleep(chan, S_WAIT);
+    if (curproc->tmo_when) {
+        curproc->tmo_when = 0;
+        ntimeouts--;
+    }
+    spl(sr);
+    return r;
+}
+
+void wakeup_proc(struct proc *p)
+{
+    ushort sr = spl7();
+    if (p->state == S_WAIT || p->state == S_IOWAIT) {
+        p->wchan = NULL;
+        make_ready(p);
+    }
+    spl(sr);
+}
+
+void wakeup_val(void *chan, long val)
+{
+    struct proc *p;
+    ushort sr = spl7();
+
+    for (p = proclist; p; p = p->gnext) {
+        if (p->wchan == chan && (p->state == S_WAIT || p->state == S_IOWAIT)) {
+            p->wakeval = val;
+            p->wchan = NULL;
+            make_ready(p);
+        }
+    }
+    spl(sr);
+}
+
+void wakeup(void *chan)
+{
+    wakeup_val(chan, 0);
+}
+
+/* Something an Fselect may be waiting on changed (key: a pipe's FIFO,
+ * NULL: anything).  Only processes selecting on it are woken - waking
+ * every selecting process made each GUI program spin round its event
+ * loop on every byte through any pipe. */
+void select_wake(void *key)
+{
+    struct proc *p;
+    ushort sr = spl7();
+
+    for (p = proclist; p; p = p->gnext) {
+        short i, hit;
+        if (!p->selecting)
+            continue;
+        hit = !key || p->selall;
+        for (i = 0; !hit && i < p->nselkey; i++)
+            hit = p->selkey[i] == key;
+        if (!hit)
+            continue;
+        p->sel_woken = 1;
+        if (p->state == S_WAIT && p->wchan == select_chan) {
+            p->wchan = NULL;
+            make_ready(p);
+        }
+    }
+    spl(sr);
+}
+
+long s_yield(void)
+{
+    schedule();
+    return 0;
+}
+
+static short can_preempt(struct tframe *tf)
+{
+    if (!kernel_ready || idling || !curproc)
+        return 0;
+    if (curproc->in_rom || rom_depth)
+        return 0;
+    /* User code normally runs at IPL 3 on the ST: TOS's HBL handler
+     * raises the IPL of whatever it interrupts to 3 so the HBL does not
+     * fire on every line.  So the IPL only says something in kernel code. */
+    if (!(tf->sr & SR_SUPER))
+        return 1;
+    if ((tf->sr & SR_IPLMASK) > 0x0300)
+        return 0;                       /* interrupt code */
+    return kernel_preempt && curproc->kpreempt;
+}
+
+void preempt_check(struct tframe *tf)
+{
+    if (need_resched && can_preempt(tf))
+        schedule();
+}
+
+/* Called from timerc_entry at IPL 6, after the ROM Timer C handler. */
+void timer_tick(struct tframe *tf)
+{
+    struct proc *p;
+
+    ticks++;
+    if (!curproc)
+        return;
+
+    if (idling)
+        idle_ticks++;
+    if (!idling) {
+        if (tf->sr & SR_SUPER)
+            curproc->systime++;
+        else
+            curproc->usrtime++;
+        if (curproc->lim_cpu &&
+            TICKS2MS(curproc->systime + curproc->usrtime) > (ulong)curproc->lim_cpu)
+            post_sig(curproc, SIGXCPU);
+    }
+
+    /* timeouts and alarms: cheap scan, MAXPROC is small */
+    for (p = proclist; p; p = p->gnext) {
+        if (ntimeouts && p->tmo_when && (long)(ticks - p->tmo_when) >= 0) {
+            p->tmo_when = 0;
+            p->timed_out = 1;
+            ntimeouts--;
+            wakeup_proc(p);
+        }
+        if (p->alarm && (long)(ticks - p->alarm) >= 0) {
+            p->alarm = 0;
+            post_sig(p, SIGALRM);
+        }
+    }
+
+    if (++loadtick >= 5 * HZ) {
+        loadtick = 0;
+        calc_load();
+    }
+
+    /* once a second: is anybody taking our trap vectors away? */
+    if (++vectick >= HZ) {
+        vectick = 0;
+        if (*(void **)0x84 != (void *)trap1_entry)  vectors_lost |= 1;
+        if (*(void **)0xb4 != (void *)trap13_entry) vectors_lost |= 2;
+        if (*(void **)0xb8 != (void *)trap14_entry) vectors_lost |= 4;
+    }
+
+    if (++keytick >= 4) {           /* 50 Hz is plenty for ^C */
+        keytick = 0;
+        con_checkkeys();
+    }
+
+    if (!idling && curproc->state == S_RUN && --curproc->slice <= 0)
+        need_resched = 1;
+
+    preempt_check(tf);
+
+    /* a signal may be waiting for a CPU bound user process */
+    if (!(tf->sr & SR_SUPER) && curproc->sigpending &&
+        sig_deliverable(curproc)) {
+        /* We interrupted user code and the ROM handler has already
+         * acknowledged the MFP, so it is safe to drop to IPL 0 here:
+         * the default action may terminate the process, which closes
+         * files through the ROM and needs interrupts (and _hz_200). */
+        spl(SR_SUPER);
+        check_sigs(tf);
+    }
+}

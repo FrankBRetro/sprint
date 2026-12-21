@@ -1,0 +1,36 @@
+# SPRINT.CNF - sample configuration for SpriNT (Sprint is Not TOS)
+# Copyright (C) 2026 Frank C. Bullen - GNU GPL v2 or later
+#
+# Put this in \SPRINT\SPRINT.CNF on the boot drive.  SpriNT also reads
+# \MULTITOS\MINT.CNF, \MINT\MINT.CNF or \MINT.CNF, so an existing
+# MultiTOS setup keeps working.  Lines starting with # are comments.
+
+# --- environment for everything started at boot ---
+setenv PATH c:\mshell\atari\bin;c:\sprint;c:\
+setenv HOME c:\home
+setenv TERM vt52
+setenv SHELL c:\mshell\atari\bin\msh.ttp
+
+# --- scheduling ---
+# time slice in 5 ms ticks (MultiTOS default 2)
+SLICES=2
+# let processes be preempted inside the kernel, in the system calls that
+# allow it (Fread/Fwrite on pipes, Fselect, Pexec).  User programs are
+# always preempted.  Set to NO if something misbehaves.
+PREEMPT_KERNEL=YES
+
+# --- what the MiNT cookie reports (MultiTOS 1.0x = MiNT 1.08) ---
+MINT_VERSION=0x0108
+
+# --- messages: 0 quiet, 1 normal, 2 chatty, 3 trace every GEMDOS call ---
+DEBUG_LEVEL=1
+# send debug lines to a file instead of the screen (great with Hatari's
+# GEMDOS drive: the file appears on the host straight away)
+#DEBUG_FILE=c:\sprint\trace.log
+
+# --- start the AES: XGEM ---
+# (point this at wherever your XGEM AES lives)
+GEM=c:\xgem\xgem.prg
+
+# or start a TOS program as process 1 instead of the AES:
+#INIT=c:\mshell\bin\msh.ttp

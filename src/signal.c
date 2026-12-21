@@ -1,0 +1,435 @@
+/*
+ * SpriNT - Sprint is Not TOS
+ * Copyright (C) 2026 Frank C. Bullen
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/*
+ * signal.c - MiNT signals.
+ *
+ * A signal is posted by setting a pending bit (post_sig).  It is acted
+ * on when the target next leaves the kernel in user mode (kernel_exit)
+ * or is interrupted by the timer while running user code.  A caught
+ * signal is delivered by pushing a struct sigctx and a return address
+ * (sig_tramp, which calls Psigreturn) on the user stack and pointing
+ * the frame's PC at the handler.
+ *
+ * Exit status of a process killed by a signal is (sig << 8); a stopped
+ * process is reported by Pwait3 as (sig << 8) | 0x7f.
+ */
+
+#include "sprint.h"
+
+extern void sched_unready(struct proc *p);
+extern char sig_tramp[];
+extern void super_commit(void);
+
+#define STOPSIGS ((1UL<<SIGSTOP)|(1UL<<SIGTSTP)|(1UL<<SIGTTIN)|(1UL<<SIGTTOU))
+#define DFL_IGNORE ((1UL<<SIGCONT)|(1UL<<SIGCHLD)|(1UL<<SIGWINCH)| \
+                    (1UL<<SIGURG)|(1UL<<SIGPWR)|(1UL<<SIGIO))
+
+static ulong get_usp(void)
+{
+    ulong u;
+    __asm__ volatile ("move.l %%usp,%0" : "=a"(u));
+    return u;
+}
+
+static void set_usp(ulong u)
+{
+    __asm__ volatile ("move.l %0,%%usp" :: "a"(u));
+}
+
+static short is_ignored(struct proc *p, short sig)
+{
+    void (*h)(long) = p->sa[sig].handler;
+    if (sig == SIGKILL || sig == SIGSTOP)
+        return 0;
+    if (h == SIG_IGN)
+        return 1;
+    if (h == SIG_DFL && (DFL_IGNORE & (1UL << sig)))
+        return 1;
+    return 0;
+}
+
+short sig_deliverable(struct proc *p)
+{
+    ulong m = p->sigmask & ~UNMASKABLE;
+    return (p->sigpending & ~m) != 0;
+}
+
+void post_sig(struct proc *p, short sig)
+{
+    ushort sr;
+
+    if (!p || sig <= 0 || sig >= NSIG)
+        return;
+    sr = spl7();
+    if (p->state == S_ZOMBIE || p->state == S_FREE) {
+        spl(sr);
+        return;
+    }
+    if (sig == SIGCONT) {
+        p->sigpending &= ~STOPSIGS;
+        if (p->state == S_STOP) {
+            p->state = S_WAIT;          /* make_ready wants a sleeper */
+            p->wchan = NULL;
+            make_ready(p);
+        }
+    } else if ((1UL << sig) & STOPSIGS) {
+        p->sigpending &= ~(1UL << SIGCONT);
+    }
+    if (is_ignored(p, sig)) {
+        spl(sr);
+        return;
+    }
+    p->sigpending |= 1UL << sig;
+    if (sig == SIGKILL && p->state == S_STOP) {
+        p->state = S_WAIT;
+        make_ready(p);
+    } else if (p->state == S_WAIT && sig_deliverable(p)) {
+        p->wakeval = EINTR;
+        p->wchan = NULL;
+        make_ready(p);
+    }
+    spl(sr);
+}
+
+void killgroup(short pgrp, short sig)
+{
+    struct proc *p;
+    ushort sr = spl7();             /* the list must not change under us */
+    for (p = proclist; p; p = p->gnext)
+        if (p->pgrp == pgrp && p->pid != 0)
+            post_sig(p, sig);
+    spl(sr);
+}
+
+static void stop_me(short sig)
+{
+    struct proc *parent;
+    ushort sr;
+
+    curproc->kpreempt = 0;          /* stopped already: must reach schedule() */
+    sr = spl7();
+
+    curproc->state = S_STOP;
+    curproc->stopsig = sig;
+    parent = pid2proc(curproc->ppid);
+    spl(sr);
+    if (parent) {
+        if (!(parent->sa[SIGCHLD].flags & 1))   /* SA_NOCLDSTOP */
+            post_sig(parent, SIGCHLD);
+        wakeup(parent);
+    }
+    sr = spl7();
+    if (curproc->state == S_STOP)
+        schedule();
+    spl(sr);
+}
+
+/* Act on pending signals before returning to user mode. */
+void check_sigs(struct tframe *tf)
+{
+    struct proc *p = curproc;
+
+    while (sig_deliverable(p)) {
+        ulong m = p->sigpending & ~(p->sigmask & ~UNMASKABLE);
+        short sig;
+        struct sigaction_k *sa;
+        ushort sr;
+
+        for (sig = 1; sig < NSIG && !(m & (1UL << sig)); sig++)
+            ;
+        if (sig >= NSIG)
+            break;
+        sr = spl7();
+        p->sigpending &= ~(1UL << sig);
+        spl(sr);
+        sa = &p->sa[sig];
+
+        if (sig == SIGKILL || sa->handler == SIG_DFL) {
+            if ((1UL << sig) & STOPSIGS) {
+                stop_me(sig);
+                continue;
+            }
+            if (DFL_IGNORE & (1UL << sig))
+                continue;
+            kdebug(1, "pid %d (%s) killed by signal %d", p->pid, p->name, sig);
+            do_exit(p, (long)sig << 8);
+        }
+        if (sa->handler == SIG_IGN)
+            continue;
+
+        /* caught: only deliver to code running in user mode */
+        if (tf->sr & SR_SUPER) {
+            sr = spl7();
+            p->sigpending |= 1UL << sig;
+            spl(sr);
+            return;
+        }
+        {
+            ulong usp = get_usp();
+            struct sigctx *ctx;
+            short fsize = (short)(TF_SIZE_BYTES + (cpu_level ? 2 : 0));
+
+            usp -= sizeof(struct sigctx);
+            usp &= ~1UL;
+            ctx = (struct sigctx *)usp;
+            ctx->magic = SIGCTX_MAGIC;
+            kmemcpy(&ctx->tf, tf, fsize);
+            if (p->pause_restore) {
+                ctx->oldmask = p->pause_oldmask;
+                p->pause_restore = 0;
+            } else {
+                ctx->oldmask = p->sigmask;
+            }
+            if (p->sigdepth < 8)
+                p->oldmasks[p->sigdepth] = ctx->oldmask;
+            p->sigdepth++;
+            usp -= 4;
+            *(long *)usp = sig;
+            usp -= 4;
+            *(ulong *)usp = (ulong)sig_tramp;
+            set_usp(usp);
+            tf->pc = (ulong)sa->handler;
+            tf->sr &= ~SR_TRACE;
+            p->sigmask |= sa->mask | (1UL << sig);
+            if (sa->flags & 0x10)               /* SA_RESETHAND */
+                sa->handler = SIG_DFL;
+        }
+        return;     /* one handler at a time */
+    }
+}
+
+/* common exit path for all kernel entries (called from kreturn) */
+void kernel_exit(struct tframe *tf)
+{
+    struct proc *p = curproc;
+
+    if (!p || !kernel_ready)
+        return;
+    p->kpreempt = 0;
+    if ((tf->sr & SR_SUPER) && (tf->sr & SR_IPLMASK) > 0x0300)
+        return;                         /* interrupt code */
+    /* user code at IPL 3 is normal on the ST (TOS's HBL handler puts
+     * it there), so a user frame's IPL is left alone */
+    if (!(tf->sr & SR_SUPER) && (rom_depth || p->in_rom)) {
+        /* nothing can be inside the ROM while we return to user code */
+        static short reported;
+        if (!reported++)
+            kprintf("SpriNT: ROM nesting count leaked (rom_depth %d, "
+                    "in_rom %d, pid %d) - reset\r\n", rom_depth, p->in_rom, p->pid);
+        rom_depth = 0;
+        p->in_rom = 0;
+    }
+    if (need_resched)
+        schedule();
+    if (p->sigpending) {
+        if (debug_level >= 3 && sig_deliverable(p) &&
+            (p->sigpending != p->sig_noted)) {
+            p->sig_noted = p->sigpending;
+            kdebug(3, "pid %d: deliver signals %lx (mask %lx, sr %x)",
+                   p->pid, p->sigpending, p->sigmask, tf->sr);
+        }
+        check_sigs(tf);
+    }
+    if (p->pause_restore && !p->sigpending) {
+        p->sigmask = p->pause_oldmask;
+        p->pause_restore = 0;
+    }
+    super_commit();
+}
+
+/* ---------- system calls ---------- */
+
+long p_kill(short pid, short sig)
+{
+    struct proc *p;
+
+    if (sig < 0 || sig >= NSIG)
+        return ERANGE;
+    if (pid < 0) {
+        killgroup(-pid, sig);
+        return E_OK;
+    }
+    if (pid == 0) {
+        killgroup(curproc->pgrp, sig);
+        return E_OK;
+    }
+    p = pid2proc(pid);
+    if (!p || p->state == S_ZOMBIE)
+        return EFILNF;
+    if (p->pid == 0)
+        return EACCDN;
+    post_sig(p, sig);
+    return E_OK;
+}
+
+long p_signal(short sig, long handler)
+{
+    long old;
+    ushort sr;
+
+    if (sig <= 0 || sig >= NSIG)
+        return ERANGE;
+    if (sig == SIGKILL || sig == SIGSTOP)
+        return EACCDN;
+    sr = spl7();
+    old = (long)curproc->sa[sig].handler;
+    curproc->sa[sig].handler = (void (*)(long))handler;
+    curproc->sa[sig].mask = 0;
+    curproc->sa[sig].flags = 0;
+    if (is_ignored(curproc, sig))
+        curproc->sigpending &= ~(1UL << sig);
+    spl(sr);
+    return old;
+}
+
+long p_sigaction(short sig, const struct sigaction_k *act, struct sigaction_k *oact)
+{
+    ushort sr;
+
+    if (sig <= 0 || sig >= NSIG)
+        return ERANGE;
+    if (act && (sig == SIGKILL || sig == SIGSTOP))
+        return EACCDN;
+    sr = spl7();
+    if (oact)
+        *oact = curproc->sa[sig];
+    if (act) {
+        curproc->sa[sig] = *act;
+        curproc->sa[sig].mask &= ~UNMASKABLE;
+        if (is_ignored(curproc, sig))
+            curproc->sigpending &= ~(1UL << sig);
+    }
+    spl(sr);
+    return E_OK;
+}
+
+long p_sigblock(ulong mask)
+{
+    ulong old = curproc->sigmask;
+    curproc->sigmask |= mask & ~UNMASKABLE;
+    return (long)old;
+}
+
+long p_sigsetmask(ulong mask)
+{
+    ulong old = curproc->sigmask;
+    curproc->sigmask = mask & ~UNMASKABLE;
+    return (long)old;
+}
+
+long p_sigpending(void)
+{
+    return (long)(curproc->sigpending & curproc->sigmask);
+}
+
+/* Return from a signal handler.  Called from sig_tramp with the saved
+ * context directly above the function number, or by a program that is
+ * about to longjmp out of a handler (no context: just restore the mask). */
+long p_sigreturn(void)
+{
+    struct proc *p = curproc;
+    struct sigctx *ctx = (struct sigctx *)p->uargs;
+    short fsize = (short)(TF_SIZE_BYTES + (cpu_level ? 2 : 0));
+
+    if (p->sigdepth <= 0)
+        return E_OK;
+    p->sigdepth--;
+    if (ctx && ctx->magic == SIGCTX_MAGIC && !(p->tf->sr & SR_SUPER)) {
+        ushort keep = p->tf->sr & SR_SUPER;
+        ctx->magic = 0;
+        kmemcpy(p->tf, &ctx->tf, fsize);
+        p->tf->sr = (p->tf->sr & ~(SR_SUPER | SR_IPLMASK)) | keep;
+        if (cpu_level)
+            p->tf->fmt = 0;
+        p->sigmask = ctx->oldmask & ~UNMASKABLE;
+        set_usp((ulong)ctx + sizeof(struct sigctx));
+        return (long)p->tf->d[0];       /* dispatcher stores this in d0 */
+    }
+    if (p->sigdepth < 8)
+        p->sigmask = p->oldmasks[p->sigdepth];
+    return E_OK;
+}
+
+static char pause_chan;
+
+long p_pause(void)
+{
+    ushort sr = spl7();
+    while (sleep(&pause_chan, S_WAIT) != EINTR)
+        ;
+    spl(sr);
+    return E_OK;
+}
+
+long p_sigpause(ulong mask)
+{
+    curproc->pause_oldmask = curproc->sigmask;
+    curproc->pause_restore = 1;
+    curproc->sigmask = mask & ~UNMASKABLE;
+    return p_pause();
+}
+
+long t_alarm(long secs)
+{
+    long left = 0;
+    ushort sr = spl7();
+
+    if (curproc->alarm)
+        left = ((long)(curproc->alarm - ticks) + HZ - 1) / HZ;
+    if (left < 0)
+        left = 0;
+    if (secs >= 0)
+        curproc->alarm = secs ? (long)(ticks + secs * HZ) : 0;
+    if (curproc->alarm == 0 && secs > 0)
+        curproc->alarm = 1;
+    spl(sr);
+    return left;
+}
+
+/* A CPU exception in user mode. */
+void exception_signal(short vec, struct tframe *tf)
+{
+    static const char *names[] = {
+        "", "", "bus error", "address error", "illegal instruction",
+        "division by zero", "CHK", "TRAPV", "privilege violation"
+    };
+    short sig;
+    struct proc *p = curproc;
+
+    switch (vec) {
+    case 2:  sig = SIGBUS; break;
+    case 3:  sig = SIGSEGV; break;
+    case 4:  sig = SIGILL; break;
+    case 8:  sig = SIGPRIV; break;
+    default: sig = SIGFPE; break;
+    }
+    p->tf = tf;
+    {
+        extern short super_count;
+        kdebug(1, "pid %d (%s): %s at pc %lx, sr %x, Super() entries %d",
+               p->pid, p->name, vec <= 8 ? names[vec] : "exception",
+               tf->pc, tf->sr, super_count);
+    }
+    /* a blocked or ignored fault would just fault again */
+    if (p->sa[sig].handler == SIG_IGN || (p->sigmask & (1UL << sig)) ||
+        p->sa[sig].handler == SIG_DFL)
+        do_exit(p, (long)sig << 8);
+    post_sig(p, sig);
+}

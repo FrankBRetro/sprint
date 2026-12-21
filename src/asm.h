@@ -1,0 +1,47 @@
+/*
+ * SpriNT - Sprint is Not TOS
+ * Copyright (C) 2026 Frank C. Bullen
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/* asm.h - helpers for the .S files (preprocessed by gcc) */
+
+#ifndef SPRINT_ASM_H
+#define SPRINT_ASM_H
+
+/* a.out m68k-atari-mint prefixes C symbols with "_", the ELF
+ * m68k-atari-mintelf toolchain does not.  gcc tells us which. */
+#ifndef __USER_LABEL_PREFIX__
+#define __USER_LABEL_PREFIX__ _
+#endif
+#define SPR_CAT2(a, b) a##b
+#define SPR_CAT1(a, b) SPR_CAT2(a, b)
+#define SYM(x) SPR_CAT1(__USER_LABEL_PREFIX__, x)
+
+/* offsets into struct tframe (sprint.h) */
+#define TF_D0   0
+#define TF_A0   32
+#define TF_SR   60
+#define TF_PC   62
+#define TF_FMT  66
+#define TF_SIZE 60      /* the movem'd register block */
+
+/* offsets into struct context */
+#define CTX_KSP 0
+#define CTX_USP 4
+#define CTX_FPU 8
+
+#endif
