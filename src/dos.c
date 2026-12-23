@@ -197,6 +197,12 @@ static long s_uper(long stack)
 
 /* ---------- small adapters ---------- */
 
+/* Srealloc: the ROM owns the Falcon's screen memory (see grab_rom) */
+static long s_realloc(long len)
+{
+    return rom_dos("wl", 0x15, len);
+}
+
 static long m_shrink3(short zero, long block, long len)
 {
     (void)zero;
@@ -229,7 +235,7 @@ static const struct sysent dos1[0x5d] = {
     /* 0x12 */ E(c_auxis, "", S),
     /* 0x13 */ E(c_auxos, "", S),
     /* 0x14 */ E(m_addalt, "ll", S),
-    /* 0x15 */ NONE, /* 0x16 */ NONE, /* 0x17 */ NONE, /* 0x18 */ NONE,
+    /* 0x15 */ E(s_realloc, "l", L), /* 0x16 */ NONE, /* 0x17 */ NONE, /* 0x18 */ NONE,
     /* 0x19 */ E(d_getdrv, "", S),
     /* 0x1a */ E(f_setdta, "l", S),
     /* 0x1b */ NONE, /* 0x1c */ NONE, /* 0x1d */ NONE, /* 0x1e */ NONE,
@@ -424,6 +430,9 @@ long dos_dispatch(struct tframe *tf, ushort *args)
 {
     ushort fn = args[0];
     const struct sysent *e = NULL;
+
+    if (debug_level >= 3)
+        frame_note(curproc, tf, fn);
 
     if (fn < 0x5d)
         e = &dos1[fn];

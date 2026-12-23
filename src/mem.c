@@ -85,8 +85,41 @@ static void arena_add(struct mregion **arena, ulong base, ulong len, short tt)
     spl(sr);
 }
 
+/* On a Falcon the ROM allocates the screen: Setscreen() and Srealloc(),
+ * from its own pool, when the video mode changes.  Leave it enough for the
+ * largest 256 colour screen (768x480), less on a machine with little RAM.
+ * The ROM carves allocations from the start of a free block, so what we
+ * leave stays at the end, right below the present screen. */
+#define FALCON_SCREEN (768L * 480)
+
+static long screen_reserve(long largest)
+{
+    ulong vdo = 0;
+    long r = FALCON_SCREEN;
+
+    if (!cookie_get(0x5F56444FUL /* _VDO */, &vdo) || (vdo >> 16) != 3)
+        return 0;
+    if (r > largest / 6)
+        r = largest / 6;
+    return r & ~15L;
+}
+
 static void grab_rom(short tt)
 {
+    long hold = 0;
+
+    if (!tt) {
+        long sz = rom_dos("wl", 0x48, -1L) & ~15L;
+        long r = screen_reserve(sz);
+
+        if (r > 0) {
+            long blk = rom_dos("wl", 0x48, sz - r);
+            if (blk > 0) {
+                arena_add(&st_arena, (ulong)blk, (ulong)(sz - r), 0);
+                hold = rom_dos("wl", 0x48, r);  /* out of the loop's way */
+            }
+        }
+    }
     for (;;) {
         long sz, blk;
         if (tt)
@@ -102,6 +135,8 @@ static void grab_rom(short tt)
         arena_add(tt ? &tt_arena : &st_arena, (ulong)blk, (ulong)sz, tt);
         kdebug(2, "mem: %s %lx-%lx", tt ? "TT" : "ST", blk, blk + sz);
     }
+    if (hold > 0)
+        rom_dos("wl", 0x49, hold);              /* back to the ROM */
 }
 
 void mem_init(void)
@@ -666,6 +701,7 @@ void mem_swap_in(struct proc *p)
         p->in_rom--;
     }
     if (bytes) {
+        icache_flush();           /* swapped memory may hold code */
         nswaps++;
         swap_bytes += bytes;
         swap_ticks += ticks - t0;

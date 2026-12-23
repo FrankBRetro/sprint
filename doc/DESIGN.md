@@ -31,12 +31,19 @@ raised IPL (interrupt code calling the BIOS).
 
 ## Processes and scheduling
 
-Each process has its own 4 KB kernel stack; `switch_to()` saves callee-saved
+Each process has its own 4 KB system stack, on which the kernel runs, and a
+separate 4 KB supervisor stack for trap frames, the VDI and AES trap handlers.
+On entry the kernel copies the caller's registers and exception frame to the
+system stack and writes them back on the way out, as MiNT does, because the
+MultiTOS AES lets several processes share a stack (`ENTER` in `entry.S`);
+`switch_to()` saves callee-saved
 registers, SR, USP and FPU state and swaps stacks. New processes get a
 hand-built stack that "returns" into `fork_trampoline` and then out through
 `kreturn` into user mode.
 
 One FIFO ready queue; slice = `SLICES` ticks (5 ms each) adjusted by nice.
+A process started in mid-tick is owed the missing part (`p->lost`, read from
+Timer C) and gets an extra tick when that adds up to a whole one.
 Woken processes with nice ≤ 0 go to the front, which keeps GEM programs
 responsive. The Timer C hook first runs the ROM handler (so `_hz_200`,
 `etv_timer` and the AES keep working), then accounts time, fires timeouts
@@ -59,6 +66,9 @@ and `Talarm`s, checks ^C/^\/^Z, and preempts.
   processes can therefore be inside the kernel at once; only those needing
   the lock queue for it. `PREEMPT_KERNEL=NO` restores MultiTOS behaviour
   (preemption only in user mode).
+* A program in **supervisor mode** is never switched out unless it blocks or
+  yields, not even on the way out of a system call. The MultiTOS AES relies
+  on this MiNT behaviour while it runs on its clients' stacks.
 * ROM GEMDOS and BIOS are not re-entrant, so nothing is ever preempted
   inside them, and ROM GEMDOS always sees the kernel's basepage as the
   running process: every ROM file handle belongs to the kernel, and each
@@ -93,9 +103,11 @@ character devices.
 
 ## Signals
 
-MiNT numbering (0–31). Delivered on exit to user mode, or from the timer
-for CPU-bound processes. A handler gets a `struct sigctx` and the address
-of `sig_tramp` (which calls `Psigreturn`) on its user stack. Exit status of
+MiNT numbering (0–31). Delivered on the way out of a system call, or from
+the timer for CPU-bound processes in user mode. A handler gets a
+`struct sigctx` and the address of `sig_tramp` (which calls `Psigreturn`) on
+the stack of the code it interrupts: the supervisor stack, in supervisor
+mode, if that is where the call came from (the MultiTOS AES needs this). Exit status of
 a process killed by a signal is `sig << 8`; a stopped child is reported by
 `Pwait3` as `(sig << 8) | 0x7f`. CPU exceptions in user mode become SIGBUS,
 SIGSEGV, SIGILL, SIGFPE or SIGPRIV; in supervisor mode they go to the old

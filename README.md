@@ -3,7 +3,7 @@
 A replacement for the MultiTOS kernel (MiNT 1.08) on the Atari ST, STE,
 Mega STE, TT and Falcon, with a kernel that is re-entrant where it is safe
 to be. It boots from the AUTO folder like MINT.PRG did and starts your AES
-(XGEM) with `GEM=` in MINT.CNF. SpriNT itself has no AES or VDI.
+(the MultiTOS AES, for example) with `GEM=` in MINT.CNF. SpriNT itself has no AES or VDI.
 
 Also included: **SprWin**, a TosWin-style GEM program that runs TOS programs
 in windows and can capture all console output into a window.
@@ -17,11 +17,13 @@ Public License, version 2 or (at your option) any later version — see
 | Phase | Contents | State |
 |---|---|---|
 | 1 | Boot, preemptive scheduler, processes (Pexec all modes, Pfork, Pvfork, Pwait3/Pwaitpid), signals, memory (Malloc/Mxalloc/Maddalt, TT RAM), GEMDOS/BIOS/XBIOS traps, TOS file systems via the ROM, pipes and named pipes, Fselect, Fcntl, Flock, Psemaphore, Pmsg, Talarm, Dopendir/Dreaddir, Fxattr, Dcntl, Dlock, cookie jar, MINT.CNF, FPU context switching, SprWin | **done**: boots and runs XGEM, MSH, MSTerm, Task Manager; passes all 39 self tests in Hatari |
-| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the 43-test self test in Hatari**; kernel preemption and SprWin still to do |
+| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (44 tests: 43 pass, the interactive ^C test is skipped); kernel preemption and SprWin still to do |
 | 3 | 68030 PMMU memory protection (`MEMPROT=`, prgflags protection modes) | planned; regions already record their protection mode |
 
-Phase 1 boots in Hatari (STE, TOS 2.06) and runs XGEM, MSTerm with MSH,
-`ps` and Task Manager.  Phase 3 can be tested in Hatari's TT or Falcon
+Tested on 23 December 2026 in Hatari with the MultiTOS AES and desktop,
+MShell and the self test: ST (68000, TOS 2.06, 4 MB) and Falcon (68030 with
+the MMU on, TOS 4.04).  XGEM, the STE, the TT and real hardware have not
+been tested again since that day's changes.  Phase 3 can be tested in Hatari's TT or Falcon
 emulation with the 68030 MMU switched on.
 
 ## Self test
@@ -38,7 +40,8 @@ hang is reported and the run carries on.
     sprtest -l                   list the tests
     sprtest -i ctrlc             interactive: press Control-C when asked
 
-The exit code is the number of failures.  It also runs on MiNT 1.08 /
+The last lines give the totals and name the tests that failed.  The exit
+code is the number of failures.  It also runs on MiNT 1.08 /
 MultiTOS, which is handy for checking what the real kernel does.
 
 ## Loadable file systems and device drivers
@@ -89,11 +92,17 @@ process 1.
 
 ## Testing in Hatari
 
+On a Mac, `tools/test-st.sh` and `tools/test-falcon.sh` build SpriNT, install
+it on a test drive (`drives/st`, `drives/falcon`: make your own, they are not
+in the repository), start Hatari and keep the logs in `logs/`; see
+`tools/hatari.sh` for the options.  `tools/fastload.py` sets the fastload flag
+on the programs in a folder.  By hand:
+
 1. Point Hatari's GEMDOS drive at `dist/`, or copy `dist/` onto a hard disk
    image; STE, TOS 1.62 or 2.06, 4 MB.
 2. Boot. The banner shows the TOS version, CPU and free memory.
 3. First test with `INIT=` pointing at a simple TOS program, then switch to
-   `GEM=` with XGEM.
+   `GEM=` with your AES.
 4. For trouble, set `DEBUG_LEVEL=2`, and `PREEMPT_KERNEL=NO` to rule out
    kernel preemption.
 
@@ -149,4 +158,7 @@ src/        kernel (C + 68k assembler)
 sprwin/     SprWin
 cnf/        sample SPRINT.CNF
 doc/        DESIGN.md: architecture and the re-entrancy model
+tests/      SPRTEST, the self test
+tools/      scripts for testing in Hatari
+xfs/        RAMFS.XFS, the example file system
 ```

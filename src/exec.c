@@ -47,6 +47,7 @@ struct prghdr {
 };
 
 #define MINSTACK 2048L
+#define RELBUF (32L * 1024)     /* relocation data read at a time */
 #define KERNEL_RESERVE (64L * 1024)
 
 static long env_len(const char *e)
@@ -177,12 +178,23 @@ static long load_prg(const char *name, const char *cmd, const char *env,
         if (rd(fh, &first, 4) == 4 && first != 0) {
             ulong base = (ulong)tb;
             uchar *addr = tb + first;
-            uchar buf[256];
+            uchar *last = tb + h.tlen + h.dlen - 4;
+            /* The relocation bytes are read into the still unused memory
+             * behind the data segment (at least MINSTACK bytes, see
+             * make_bp); the BSS part of it is cleared below. */
+            uchar *buf = (uchar *)(((ulong)bp->p_bbase + 1) & ~1UL);
+            long size = (uchar *)bp->p_hitpa - buf;
             long n, i;
 
+            if (size > RELBUF)
+                size = RELBUF;
+            if (first < 0 || addr > last) {
+                r = EPLFMT;
+                goto fail;
+            }
             *(ulong *)addr += base;
             for (;;) {
-                n = rd(fh, buf, sizeof(buf));
+                n = rd(fh, buf, size);
                 if (n <= 0)
                     break;
                 for (i = 0; i < n; i++) {
@@ -193,7 +205,7 @@ static long load_prg(const char *name, const char *cmd, const char *env,
                         addr += 254;
                     } else {
                         addr += c;
-                        if (addr >= tb + h.tlen + h.dlen) {
+                        if (addr > last) {
                             r = EPLFMT;
                             goto fail;
                         }
@@ -210,6 +222,7 @@ relocated:
         kmemset(bp->p_bbase, 0, h.blen);
     else
         kmemset(bp->p_bbase, 0, bp->p_hitpa - bp->p_bbase);
+    icache_flush();               /* the text was just loaded and relocated */
     *bpout = bp;
     return E_OK;
 fail:
@@ -298,6 +311,7 @@ static struct proc *spawn(struct basepage *bp, struct mregion *tpa,
     proc_setup_frame(c, &tf);
     c->ctx.usp = usp;
     bp->p_parent = curproc->base;
+    icache_flush();               /* Pexec 4/6: the caller wrote the code */
     return c;
 }
 
@@ -443,9 +457,13 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         {
             struct tframe nt;
             start_frame(&nt, bp, &usp);
+            sr = spl7();
             kmemcpy(tf, &nt, TF_SIZE_BYTES);
             if (cpu_level)
                 tf->fmt = 0;
+            if (curproc->wtf)           /* changed on purpose: tell the watch */
+                frame_note(curproc, tf, 0x4b);
+            spl(sr);
         }
         __asm__ volatile ("move.l %0,%%usp" :: "a"(usp));
         return 0;

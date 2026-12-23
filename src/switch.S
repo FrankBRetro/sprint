@@ -25,7 +25,7 @@
 |
 | A fresh process has a hand-built kernel stack (proc_setup_frame):
 |     11 longs d2-d7/a2-a6, SR word, return address fork_trampoline,
-|     then a struct tframe that kreturn will rte through.
+|     then the address of a struct tframe that kreturn will rte through.
 
 #include "asm.h"
 
@@ -66,4 +66,8 @@ SYM(switch_to):
 | then leave through the normal exit path.
 SYM(fork_trampoline):
 	jsr	SYM(fork_child_start)
+	move.l	(sp),a1			| the tframe, on the supervisor stack
+	move.l	SYM(curproc),a0
+	clr.w	PR_SYSBUSY(a0)
+	move.l	a1,sp
 	bra	SYM(kreturn)

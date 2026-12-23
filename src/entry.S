@@ -45,17 +45,17 @@
 | ---------------------------------------------------------------------
 #define PASS_TEST(lbl)		\
 	tst.w	SYM(kernel_ready);	\
-	beq.s	lbl;			\
+	beq	lbl;			\
 	btst	#5,(sp);		\
 	beq.s	9f;			\
 	tst.w	SYM(rom_depth);		\
-	bne.s	lbl;			\
+	bne	lbl;			\
 	btst	#0,(sp);		\
-	bne.s	lbl;			\
+	bne	lbl;			\
 	btst	#1,(sp);		\
-	bne.s	lbl;			\
+	bne	lbl;			\
 	btst	#2,(sp);		\
-	bne.s	lbl;			\
+	bne	lbl;			\
 9:
 
 | GEMDOS variant: never called from interrupt code, and a program in
@@ -64,11 +64,11 @@
 | matter here.
 #define PASS_TEST1(lbl)		\
 	tst.w	SYM(kernel_ready);	\
-	beq.s	lbl;			\
+	beq	lbl;			\
 	btst	#5,(sp);		\
 	beq.s	9f;			\
 	tst.w	SYM(rom_depth);		\
-	bne.s	lbl;			\
+	bne	lbl;			\
 9:
 
 | compute the argument pointer into a0 from the saved frame (sp -> tframe)
@@ -83,18 +83,96 @@ lbl1:	lea	TF_PC+4(sp),a0;		\
 	addq.l	#2,a0;			\
 lbl2:
 
+| ---------------------------------------------------------------------
+| ENTER / LEAVE: run the kernel on the process's own system stack, with
+| its own copy of the caller's registers and exception frame.
+|
+| The caller may be in supervisor mode on a stack that is small, and that
+| other processes use too.  The MultiTOS AES is: its trap #2 handler
+| switches to a private stack, around Pexec it leaves only 128 bytes, and
+| while a process waits in an AES call (Pmsg, Psemaphore) others run the
+| AES on the same stack.  That works on MiNT because it copies the frame
+| into the process structure and puts it back just before returning; the
+| memory in between may be overwritten.  So we do the same: only the
+| struct tframe goes on the caller's stack, the kernel works on a copy at
+| the top of the system stack, and LEAVE writes that back.
+|
+| We stay on the current stack, without a copy, when it already is the
+| system stack (an interrupt or a trap from kernel code), or when the
+| system stack is in use and the code running now has a stack of its own
+| (the ROM, or a Supexec function).  A trap from user mode always starts
+| afresh.
+|
+| ENTER: sp -> tframe.  Afterwards a1 and 4(sp) = the tframe to use, and
+|        (sp) = where it came from, or 0 if it was not copied.
+|        Keeps a0, uses all the other registers.
+| LEAVE: undoes it; sp -> the caller's tframe again.  Uses all registers.
+| An interrupt at any point in either sees a consistent state: sp is
+| inside the system stack before sysbusy is set and after it is cleared.
+| ---------------------------------------------------------------------
+#define ENTER				\
+	move.l	sp,a1;			\
+	move.l	SYM(curproc),a2;	\
+	btst	#5,TF_SR(sp);		\
+	beq.s	7f;			\
+	move.l	sp,d0;			\
+	sub.l	PR_SYSLO(a2),d0;	\
+	cmp.l	#SYSSTACK_SIZE,d0;	\
+	bls.s	8f;			\
+	tst.w	PR_SYSBUSY(a2);		\
+	bne.s	8f;			\
+7:	move.l	PR_SYSTOP(a2),sp;	\
+	move.w	#1,PR_SYSBUSY(a2);	\
+	lea	-TF_FULL(sp),sp;	\
+	movem.l	(a1),d0-d7/a2-a6;	\
+	movem.l	d0-d7/a2-a6,(sp);	\
+	movem.l	52(a1),d0-d3;		\
+	movem.l	d0-d3,52(sp);		\
+	move.l	sp,d0;			\
+	move.l	d0,-(sp);		\
+	move.l	a1,-(sp);		\
+	move.l	d0,a1;			\
+	bra.s	9f;			\
+8:	move.l	a1,-(sp);		\
+	clr.l	-(sp);			\
+9:
+
+| The format word at 66 exists only on the 68010 and up; on a 68000 the
+| caller's arguments start there.
+#define LEAVE				\
+	move.l	(sp),d0;		\
+	beq.s	8f;			\
+	move.l	d0,a1;			\
+	lea	8(sp),a2;		\
+	movem.l	(a2),d0-d7/a3-a6;	\
+	movem.l	d0-d7/a3-a6,(a1);	\
+	movem.l	48(a2),d0-d3;		\
+	movem.l	d0-d3,48(a1);		\
+	move.w	64(a2),64(a1);		\
+	tst.w	SYM(cpu_level);		\
+	beq.s	7f;			\
+	move.w	66(a2),66(a1);		\
+7:	move.l	SYM(curproc),a0;	\
+	clr.w	PR_SYSBUSY(a0);		\
+	move.l	a1,sp;			\
+	bra.s	9f;			\
+8:	move.l	4(sp),sp;		\
+9:
+
 SYM(trap1_entry):
 	PASS_TEST1(t1pass)
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t1a, t1b)
 	cmp.w	#0x20,(a0)		| Super() is done right here
 	beq	t1super
+	ENTER
 	move.l	a0,-(sp)
-	pea	4(sp)
+	move.l	a1,-(sp)
 	jsr	SYM(dos_dispatch)
 	addq.l	#8,sp
-	move.l	d0,TF_D0(sp)
-	bra	SYM(kreturn)
+	move.l	4(sp),a1		| tframe
+	move.l	d0,TF_D0(a1)
+	bra	kexit
 t1pass:
 	move.l	SYM(old_trap1),-(sp)
 	rts
@@ -143,12 +221,14 @@ SYM(trap13_entry):
 	PASS_TEST(t13pass)
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t13a, t13b)
+	ENTER
 	move.l	a0,-(sp)
-	pea	4(sp)
+	move.l	a1,-(sp)
 	jsr	SYM(bios_dispatch)
 	addq.l	#8,sp
-	move.l	d0,TF_D0(sp)
-	bra	SYM(kreturn)
+	move.l	4(sp),a1		| tframe
+	move.l	d0,TF_D0(a1)
+	bra	kexit
 t13pass:
 	move.l	SYM(old_trap13),-(sp)
 	rts
@@ -157,25 +237,30 @@ SYM(trap14_entry):
 	PASS_TEST(t14pass)
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t14a, t14b)
+	ENTER
 	move.l	a0,-(sp)
-	pea	4(sp)
+	move.l	a1,-(sp)
 	jsr	SYM(xbios_dispatch)
 	addq.l	#8,sp
-	move.l	d0,TF_D0(sp)
-	bra	SYM(kreturn)
+	move.l	4(sp),a1		| tframe
+	move.l	d0,TF_D0(a1)
+	bra	kexit
 t14pass:
 	move.l	SYM(old_trap14),-(sp)
 	rts
 
 | ---------------------------------------------------------------------
-| kreturn: common exit.  sp -> struct tframe.
+| kreturn: common exit.  sp -> struct tframe.  kexit: the same after ENTER.
 | kernel_exit() delivers signals, may reschedule, and may request a
 | Super() stack switch through super_req / super_sp.
 | ---------------------------------------------------------------------
 SYM(kreturn):
-	move.l	sp,-(sp)
+	ENTER
+kexit:
+	move.l	4(sp),-(sp)		| tframe
 	jsr	SYM(kernel_exit)
 	addq.l	#4,sp
+	LEAVE
 	tst.w	SYM(super_req)
 	bne.s	do_super
 	movem.l	(sp)+,d0-d7/a0-a6
@@ -238,11 +323,13 @@ SYM(timerc_entry):
 	rts
 tc_back:
 	tst.w	SYM(kernel_ready)
-	beq.s	tc_out
+	beq	tc_out
 	movem.l	d0-d7/a0-a6,-(sp)
-	move.l	sp,-(sp)
+	ENTER
+	move.l	a1,-(sp)
 	jsr	SYM(timer_tick)
 	addq.l	#4,sp
+	LEAVE
 	movem.l	(sp)+,d0-d7/a0-a6
 tc_out:
 	rte
@@ -260,7 +347,7 @@ group0:
 	tst.w	SYM(kernel_ready)
 	beq	pass_old
 	tst.w	SYM(cpu_level)
-	bne.s	normalise
+	bne	normalise
 	| 68000 group 0 frame: fc.w addr.l ir.w sr.w pc.l -> sr at 8(sp)
 	btst	#5,8(sp)
 	bne	pass_old
@@ -269,18 +356,32 @@ group0:
 
 SYM(illegal_entry):
 	move.w	#4,SYM(exc_vec)
-	bra.s	group12
+	bra	group12
 SYM(zerodiv_entry):
 	move.w	#5,SYM(exc_vec)
-	bra.s	group12
+	bra	group12
 SYM(chk_entry):
 	move.w	#6,SYM(exc_vec)
-	bra.s	group12
+	bra	group12
 SYM(trapv_entry):
 	move.w	#7,SYM(exc_vec)
-	bra.s	group12
+	bra	group12
 SYM(priv_entry):
 	move.w	#8,SYM(exc_vec)
+	| MOVE SR,<ea> is legal in user mode on the 68000 but privileged on
+	| the 68010 and up.  TOS emulates it in its own handler, so pass it
+	| on instead of killing the program with SIGPRIV.
+	tst.w	SYM(cpu_level)
+	beq	group12
+	btst	#5,(sp)
+	bne	group12
+	movem.l	d0/a0,-(sp)
+	move.l	10(sp),a0		| PC of the instruction
+	move.w	(a0),d0
+	and.w	#0xffc0,d0
+	cmp.w	#0x40c0,d0		| move sr,<ea>
+	movem.l	(sp)+,d0/a0		| leaves the flags alone
+	beq	pass_old
 group12:
 	tst.w	SYM(kernel_ready)
 	beq	pass_old
@@ -316,13 +417,14 @@ normalise:
 	move.l	SYM(exc_d0),d0
 user_exc:
 	movem.l	d0-d7/a0-a6,-(sp)
-	move.l	sp,-(sp)
+	ENTER
+	move.l	a1,-(sp)
 	move.w	SYM(exc_vec),d0
 	ext.l	d0
 	move.l	d0,-(sp)
 	jsr	SYM(exception_signal)
 	addq.l	#8,sp
-	bra	SYM(kreturn)
+	bra	kexit
 
 pass_old:
 	subq.l	#4,sp

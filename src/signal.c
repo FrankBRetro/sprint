@@ -141,7 +141,32 @@ static void stop_me(short sig)
     spl(sr);
 }
 
-/* Act on pending signals before returning to user mode. */
+/* If tf is the copy of the caller's frame that ENTER (entry.S) made on the
+ * system stack: the place where the caller's frame is, which LEAVE writes
+ * it back to and the CPU then returns through.  Changing it changes the
+ * supervisor stack pointer the caller resumes with.  NULL if not a copy. */
+#define TF_FULL 68
+static ulong *frame_home(struct proc *p, struct tframe *tf)
+{
+    return (ulong)tf == p->systop - TF_FULL ? (ulong *)tf - 2 : NULL;
+}
+
+/* Some system calls are not cut short by a caught signal: the handler runs
+ * and then the call goes on, as on MiNT.  sig_restart() makes the caller's
+ * trap #1 instruction run again after the handler; return its result as the
+ * result of the call.  Not possible if the handler cannot run now. */
+short sig_can_restart(struct proc *p)
+{
+    return p->tf && (!(p->tf->sr & SR_SUPER) || frame_home(p, p->tf));
+}
+
+long sig_restart(struct proc *p)
+{
+    p->tf->pc -= 2;
+    return (long)p->tf->d[0];       /* registers as they were */
+}
+
+/* Act on pending signals before returning to the caller. */
 void check_sigs(struct tframe *tf)
 {
     struct proc *p = curproc;
@@ -174,17 +199,21 @@ void check_sigs(struct tframe *tf)
         if (sa->handler == SIG_IGN)
             continue;
 
-        /* caught: only deliver to code running in user mode */
-        if (tf->sr & SR_SUPER) {
+        /* Caught: the handler runs in the mode, and on the stack, of the
+         * code it interrupts.  That includes supervisor mode, as on MiNT:
+         * the MultiTOS AES never leaves it, and learns from SIGCHLD that
+         * a program has ended.  Not in the middle of kernel code, though. */
+        if ((tf->sr & SR_SUPER) && !frame_home(p, tf)) {
             sr = spl7();
             p->sigpending |= 1UL << sig;
             spl(sr);
             return;
         }
         {
-            ulong usp = get_usp();
             struct sigctx *ctx;
             short fsize = (short)(TF_SIZE_BYTES + (cpu_level ? 2 : 0));
+            ulong usp = (tf->sr & SR_SUPER) ? *frame_home(p, tf) + fsize
+                                            : get_usp();
 
             usp -= sizeof(struct sigctx);
             usp &= ~1UL;
@@ -204,7 +233,10 @@ void check_sigs(struct tframe *tf)
             *(long *)usp = sig;
             usp -= 4;
             *(ulong *)usp = (ulong)sig_tramp;
-            set_usp(usp);
+            if (tf->sr & SR_SUPER)
+                *frame_home(p, tf) = usp - fsize;
+            else
+                set_usp(usp);
             tf->pc = (ulong)sa->handler;
             tf->sr &= ~SR_TRACE;
             p->sigmask |= sa->mask | (1UL << sig);
@@ -223,8 +255,10 @@ void kernel_exit(struct tframe *tf)
     if (!p || !kernel_ready)
         return;
     p->kpreempt = 0;
-    if ((tf->sr & SR_SUPER) && (tf->sr & SR_IPLMASK) > 0x0300)
+    if ((tf->sr & SR_SUPER) && (tf->sr & SR_IPLMASK) > 0x0300) {
+        p->wtf = NULL;
         return;                         /* interrupt code */
+    }
     /* user code at IPL 3 is normal on the ST (TOS's HBL handler puts
      * it there), so a user frame's IPL is left alone */
     if (!(tf->sr & SR_SUPER) && (rom_depth || p->in_rom)) {
@@ -236,8 +270,23 @@ void kernel_exit(struct tframe *tf)
         rom_depth = 0;
         p->in_rom = 0;
     }
-    if (need_resched)
+    if (debug_level >= 3) {
+        frame_check(p, tf);
+        frame_note(p, tf, p->wfn);
+    }
+    /* Switch here only on the way back to user mode.  A program in
+     * supervisor mode keeps the CPU until it blocks or calls Syield, as on
+     * MiNT, and the MultiTOS AES relies on it: serving a client, it runs on
+     * the client's stack, replies with Pmsg, and is still on that stack when
+     * it releases the _UMI semaphore the client is waiting for.  Otherwise
+     * need_resched stays set for the next exit or tick in user mode. */
+    if (need_resched && !(tf->sr & SR_SUPER))
         schedule();
+    if (p->wtf) {
+        frame_check(NULL, tf);
+        frame_report();
+        p->wtf = NULL;
+    }
     if (p->sigpending) {
         if (debug_level >= 3 && sig_deliverable(p) &&
             (p->sigpending != p->sig_noted)) {
@@ -351,6 +400,17 @@ long p_sigreturn(void)
     if (p->sigdepth <= 0)
         return E_OK;
     p->sigdepth--;
+    if (ctx && (p->tf->sr & SR_SUPER) && frame_home(p, p->tf) &&
+        ctx->magic == SIGCTX_MAGIC && (ctx->tf.sr & SR_SUPER)) {
+        /* a handler that interrupted supervisor code: back to its stack */
+        ctx->magic = 0;
+        kmemcpy(p->tf, &ctx->tf, fsize);
+        if (cpu_level)
+            p->tf->fmt = 0;
+        p->sigmask = ctx->oldmask & ~UNMASKABLE;
+        *frame_home(p, p->tf) = (ulong)ctx + sizeof(struct sigctx) - fsize;
+        return (long)p->tf->d[0];
+    }
     if (ctx && ctx->magic == SIGCTX_MAGIC && !(p->tf->sr & SR_SUPER)) {
         ushort keep = p->tf->sr & SR_SUPER;
         ctx->magic = 0;

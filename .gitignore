@@ -7,3 +7,8 @@
 
 # macOS
 .DS_Store
+
+# test drives and logs: local only (other software, large)
+/drives/
+/logs/
+/doc/HANDOFF.md

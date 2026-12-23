@@ -133,6 +133,11 @@ void kmain(struct basepage *bp)
     super_on();
     kbase = bp;
 
+    /* Before the first ROM call: rom_trapcall() builds the exception frame
+     * from cpu_level.  With the 68000 frame a 68010+ ROM reads its arguments
+     * one word too far on, and the Mshrink below became Pterm0. */
+    detect_machine();
+
     /* give back the part of our TPA we don't use (the boot stack is BSS) */
     keep = 256 + bp->p_tlen + bp->p_dlen + bp->p_blen;
     old_trap1 = *(long (**)(void))0x84;
@@ -140,7 +145,15 @@ void kmain(struct basepage *bp)
     old_trap14 = *(long (**)(void))0xb8;
     rom_dos("wwll", 0x4a, 0, bp, keep);
 
-    detect_machine();
+    /* The drive we were started from: TOS runs \AUTO\*.PRG on the current
+     * drive.  _bootdev ($446) can still say A: when that is C:, seen on an
+     * ST with TOS 2.06 in Hatari. */
+    {
+        long d = rom_dos("w", 0x19);
+        if (d >= 0 && d < 26)
+            boot_drive = (short)d;
+    }
+
     mem_init();
     kmalloc_init();
     proc_init();

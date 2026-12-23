@@ -39,7 +39,11 @@
 #define MIN_HANDLE  (-5)        /* -1 CON -2 AUX -3 PRN -4 MIDIIN -5 MIDIOUT */
 #define NHANDLES    (MAX_OPEN - MIN_HANDLE)
 #define MAXPROC     64
-#define KSTACK_SIZE 4096        /* per-process supervisor stack          */
+/* Per-process stacks, one block: the system stack the kernel runs on, and
+ * above it the initial supervisor stack (trap frames, ROM VDI, the trap #2
+ * handler of an AES).  They must be separate: see ENTER in entry.S. */
+#define SYSSTACK_SIZE 4096
+#define KSTACK_SIZE (SYSSTACK_SIZE + 4096)
 #define PATH_MAX    128
 #define NAME_MAX    32
 #define NDRIVES     32
@@ -291,10 +295,25 @@ struct context {
     ulong usp;
     uchar fpu[332];        /* fsave + fp0-7 + control regs                */
     short fpu_used;
+    short pad;             /* keep the size a multiple of 4           */
+};
+
+/* a process waiting in Pmsg (proc.c) */
+struct msgslot {
+    struct msgslot *next;
+    long mbox;
+    short writer;
+    short done;
+    struct proc *p;
+    long m1, m2;
+    short pid;
+    short then_read;             /* mode 2: wait for the reply next     */
 };
 
 struct proc {
     struct context ctx;          /* must stay first: used by switch.S  */
+    ulong syslo, systop;         /* system stack; used by entry.S       */
+    short sysbusy;               /* system stack in use                 */
     short pid, ppid, pgrp;
     short uid, gid, euid, egid;
     short state;
@@ -352,6 +371,14 @@ struct proc {
     char *env_copy;
     void *mintview;              /* MiNT 1.08 style proc image (procfs)  */
     ulong start_tick;            /* when the process was created         */
+    struct msgslot msg;          /* Pmsg: the wait, while a signal handler */
+    short msg_active, msg_depth; /* runs (see msg_wait)                    */
+    short msg_mode;
+    long msg_mbox, *msg_buf;
+    struct tframe *wtf;          /* frame watch (proc.c), debugging only */
+    ulong wpc;
+    ushort wsr, wfmt, wfn;
+    short lost;                  /* turn time owed, 1/192 tick (sched.c) */
 };
 
 extern struct proc *curproc;
@@ -372,6 +399,27 @@ extern struct basepage *kbase;   /* our own basepage                    */
 extern char sig_tramp[];         /* user mode signal return stub        */
 
 typedef char context_fpu_at_8[(offsetof(struct context, fpu) == 8) ? 1 : -1];
+typedef char proc_syslo_at_344[(offsetof(struct proc, syslo) == 344) ? 1 : -1];
+typedef char proc_systop_at_348[(offsetof(struct proc, systop) == 348) ? 1 : -1];
+typedef char proc_sysbusy_at_352[(offsetof(struct proc, sysbusy) == 352) ? 1 : -1];
+typedef char sysstack_size_is_4096[(SYSSTACK_SIZE == 4096) ? 1 : -1];
+
+/* ---------- instruction cache ---------- */
+
+/* Call after writing code to memory (loading, relocating, swapping):
+ * the 68020 and up may still hold the old instructions.  Supervisor mode
+ * only.  Opcode words, so the kernel still builds for the 68000. */
+INLINE void icache_flush(void)
+{
+    if (cpu_level >= 40)
+        __asm__ volatile (".word 0xf4f8" ::: "memory");   /* cpusha bc */
+    else if (cpu_level >= 20)
+        __asm__ volatile (
+            ".word 0x4e7a,0x0002\n\t"           /* movec cacr,d0 */
+            "or.w #0x0008,%%d0\n\t"             /* CI: clear instruction cache */
+            ".word 0x4e7b,0x0002"               /* movec d0,cacr */
+            ::: "d0", "cc", "memory");
+}
 
 /* ---------- spl / atomic ---------- */
 
@@ -440,6 +488,7 @@ long  m_addalt(ulong start, long len);
 long  mem_fork_copy(struct proc *parent, struct proc *child);
 void  mem_swap_in(struct proc *p);
 long  mem_total_free(void);
+long  mem_total(void);
 
 /* lock.c */
 void  klock(void);
@@ -478,6 +527,10 @@ struct proc *pid2proc(short pid);
 NORETURN void do_exit(struct proc *p, long code);
 void  proc_free(struct proc *p);
 void  proc_setup_frame(struct proc *p, struct tframe *tf);
+void  frame_note(struct proc *p, struct tframe *tf, ushort fn);
+void  frame_check(struct proc *skip, struct tframe *now);
+void  frame_report(void);
+void  msg_cancel(struct proc *p);
 long  p_getpid(void); long p_getppid(void); long p_getpgrp(void);
 long  p_setpgrp(short pid, short grp);
 long  p_getuid(void); long p_getgid(void); long p_geteuid(void); long p_getegid(void);
@@ -508,6 +561,8 @@ struct basepage *create_basepage(struct proc *owner, const char *cmd,
 
 /* signal.c */
 void  kernel_exit(struct tframe *tf);
+short sig_can_restart(struct proc *p);
+long  sig_restart(struct proc *p);
 long  p_kill(short pid, short sig);
 long  p_signal(short sig, long handler);
 long  p_sigblock(ulong mask);

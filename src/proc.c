@@ -52,6 +52,9 @@ void proc_init(void)
     p->pid = 0;
     p->state = S_RUN;
     p->kstack = (ulong *)boot_stack;
+    p->systop = (ulong)boot_stack + 8192;
+    p->syslo = p->systop - SYSSTACK_SIZE;
+    p->sysbusy = 1;               /* always in the kernel, on boot_stack */
     p->base = kbase;
     p->curdrv = boot_drive;
     p->umask = 0;
@@ -159,7 +162,9 @@ void proc_inherit(struct proc *p, struct proc *parent)
 /*
  * Build the initial kernel stack of a process so that switch_to()
  * "returns" into fork_trampoline, which leaves through kreturn and
- * rte's using the frame *tf.
+ * rte's using the frame *tf.  The frame goes on the supervisor stack, so
+ * that the stack is empty once the process is in user mode; the rest goes
+ * on the system stack.
  */
 void proc_setup_frame(struct proc *p, struct tframe *tf)
 {
@@ -170,6 +175,11 @@ void proc_setup_frame(struct proc *p, struct tframe *tf)
 
     sp = (char *)((ulong)sp & ~3UL);
     kmemcpy(sp, tf, tfsize);
+    p->syslo = (ulong)p->kstack;
+    p->systop = p->syslo + SYSSTACK_SIZE;
+    p->sysbusy = 1;                  /* until fork_trampoline is done  */
+    *(ulong *)(p->systop - 4) = (ulong)sp;
+    sp = (char *)p->systop - 4;
     sp -= 4;
     *(ulong *)sp = (ulong)fork_trampoline;
     sp -= 2;
@@ -186,6 +196,96 @@ void fork_child_start(void)
     spl(0x2000);
     if (curproc->nmem)
         mem_swap_in(curproc);
+}
+
+/* ---------- frame watch (debugging) ---------- */
+
+/*
+ * With DEBUG_LEVEL=3 or more, remember the exception frame of every
+ * process that is inside a GEMDOS call, and check from the clock tick and
+ * from every kernel exit that nobody has written over it meanwhile.  The
+ * frame is the copy on the process's system stack (ENTER in entry.S), so
+ * damage means that stack overflowed or something wrote into the kernel.
+ * The first damage is recorded here and printed by frame_report(), since
+ * the clock interrupt cannot print.
+ */
+static struct {
+    short state;                 /* 0 none, 1 to be printed, 2 printed  */
+    short pid, by;
+    ushort fn, byfn, sr, nsr, fmt, nfmt, bysr;
+    ulong pc, npc, tf, bytf, bypc, syslo;
+    ushort around[24];           /* from 16 bytes below the sr          */
+} fdamage;
+
+void frame_note(struct proc *p, struct tframe *tf, ushort fn)
+{
+    ushort sr = spl7();
+    p->wsr = tf->sr;
+    p->wpc = tf->pc;
+    p->wfmt = cpu_level ? tf->fmt : 0;
+    p->wfn = fn;
+    p->wtf = tf;
+    spl(sr);
+}
+
+void frame_check(struct proc *skip, struct tframe *now)
+{
+    struct proc *p;
+    ushort sr;
+    short i;
+
+    if (fdamage.state)
+        return;
+    sr = spl7();
+    for (p = proclist; p; p = p->gnext) {
+        struct tframe *tf = p->wtf;
+        if (!tf || p == skip || p->state == S_ZOMBIE || p->state == S_FREE)
+            continue;
+        if (tf->sr == p->wsr && tf->pc == p->wpc &&
+            (!cpu_level || tf->fmt == p->wfmt))
+            continue;
+        fdamage.state = 1;
+        fdamage.pid = p->pid;
+        fdamage.fn = p->wfn;
+        fdamage.sr = p->wsr;      fdamage.nsr = tf->sr;
+        fdamage.pc = p->wpc;      fdamage.npc = tf->pc;
+        fdamage.fmt = p->wfmt;    fdamage.nfmt = tf->fmt;
+        fdamage.tf = (ulong)tf;
+        fdamage.syslo = p->syslo;
+        fdamage.by = curproc->pid;
+        fdamage.byfn = curproc->wfn;
+        fdamage.bytf = (ulong)now;
+        fdamage.bypc = now->pc;
+        fdamage.bysr = now->sr;
+        for (i = 0; i < 24; i++)
+            fdamage.around[i] = ((ushort *)((char *)tf + 60 - 16))[i];
+        break;
+    }
+    spl(sr);
+}
+
+void frame_report(void)
+{
+    struct proc *p;
+    short i;
+
+    if (fdamage.state != 1)
+        return;
+    fdamage.state = 2;
+    kprintf("\r\nFRAME DAMAGE: pid %d in GEMDOS 0x%x, frame at %lx (kstack %lx)\r\n",
+            fdamage.pid, fdamage.fn, fdamage.tf, fdamage.syslo);
+    kprintf(" was sr %x pc %lx fmt %x, now sr %x pc %lx fmt %x\r\n",
+            fdamage.sr, fdamage.pc, fdamage.fmt,
+            fdamage.nsr, fdamage.npc, fdamage.nfmt);
+    kprintf(" seen in pid %d, last GEMDOS 0x%x, pc %lx sr %x frame %lx\r\n",
+            fdamage.by, fdamage.byfn, fdamage.bypc, fdamage.bysr, fdamage.bytf);
+    for (i = 0; i < 24; i++)
+        kprintf("%04x%s", fdamage.around[i], (i & 7) == 7 ? "\r\n" : " ");
+    for (p = proclist; p; p = p->gnext)
+        kprintf(" pid %d %s: base %lx-%lx usp %lx kstack %lx frame %lx\r\n",
+                p->pid, p->name, (ulong)p->base,
+                p->base ? (ulong)p->base->p_hitpa : 0UL,
+                p->ctx.usp, p->syslo, (ulong)p->wtf);
 }
 
 /* ---------- termination ---------- */
@@ -229,7 +329,7 @@ static void reap_orphans(struct proc *self)
 
 void do_exit(struct proc *p, long code)
 {
-    struct proc *q, *parent;
+    struct proc *q, *parent, *vforker = NULL;
     ushort sr;
 
     kdebug(2, "pid %d (%s) exits, code %ld", p->pid, p->name, code);
@@ -238,6 +338,7 @@ void do_exit(struct proc *p, long code)
     p->kpreempt = 0;
     close_all_fds(p, 0);
     xfs_proc_gone(p);
+    msg_cancel(p);
     sem_release_all(p);
     mem_release_all(p);
 
@@ -245,6 +346,7 @@ void do_exit(struct proc *p, long code)
     /* a Pvfork parent is waiting for us to exec or exit */
     for (q = proclist; q; q = q->gnext) {
         if (q->vfork_child == p) {
+            vforker = q;
             q->vfork_child = NULL;
             wakeup(&q->vfork_child);
         }
@@ -274,7 +376,13 @@ void do_exit(struct proc *p, long code)
     }
     klock_drop_dead(p);
     if (parent && parent != rootproc) {
-        post_sig(parent, SIGCHLD);
+        /* A parent still blocked in Pvfork gets no SIGCHLD: it knows the
+         * child is done when Pvfork returns, and waits for it then.
+         * MultiTOS's MINIWIN forks twice this way and polls Pwait3 for the
+         * first child; its own SIGCHLD handler would reap the child before
+         * that and leave it polling for ever. */
+        if (parent != vforker)
+            post_sig(parent, SIGCHLD);
         wakeup(parent);
     }
     reap_orphans(p);
@@ -644,7 +752,12 @@ long p_semaphore(short mode, long id, long timeout)
             }
             if (timeout == 0) { r = EACCDN; break; }
             if (timeout < 0) {
-                if (sleep(s, S_WAIT) == EINTR) { r = EINTR; break; }
+                if (sleep(s, S_WAIT) == EINTR) {
+                    /* run the handler, then try again: the MultiTOS AES does
+                     * not check, and would go on without its semaphore */
+                    r = sig_can_restart(curproc) ? sig_restart(curproc) : EINTR;
+                    break;
+                }
             } else {
                 if (sleep_timeout(s, MS2TICKS(timeout)) == EINTR) {
                     r = EINTR; break;
@@ -682,16 +795,6 @@ void sem_release_all(struct proc *p)
 
 /* ---------- Pmsg ---------- */
 
-struct msgslot {
-    struct msgslot *next;
-    long mbox;
-    short writer;
-    short done;
-    struct proc *p;
-    long m1, m2;
-    short pid;
-};
-
 static struct msgslot *msgwait;
 
 static void slot_unlink(struct msgslot *s)
@@ -704,78 +807,149 @@ static void slot_unlink(struct msgslot *s)
         }
 }
 
-static long msg_xfer(short writing, long mbox, long *msg, short nowait)
+/* The slot stays valid, and in the list, while a signal handler runs in the
+ * middle of the wait: it lives in struct proc then. */
+void msg_cancel(struct proc *p)
 {
-    struct msgslot *s, me;
     ushort sr = spl7();
+    slot_unlink(&p->msg);
+    p->msg_active = 0;
+    spl(sr);
+}
 
+/* Wait until somebody has served our slot.  Called at spl7.
+ *
+ * A caught signal does not end the wait: the handler runs, then the call
+ * goes on.  The MultiTOS AES depends on it.  Its clients wait here for the
+ * answer to every AES call, without looking at the result, so a client
+ * whose wait was cut short went on while the AES still worked for it. */
+static long msg_wait(struct msgslot *me, long *msg)
+{
+    struct proc *p = curproc;
+
+    while (!me->done) {
+        if (sleep(me, S_WAIT) == EINTR && !me->done) {
+            if (me == &p->msg && sig_can_restart(p)) {
+                p->msg_active = 1;
+                p->msg_depth = p->sigdepth;
+                return sig_restart(p);
+            }
+            slot_unlink(me);
+            return EINTR;
+        }
+    }
+    if (!me->writer) {              /* a read, or a mode 2 write answered */
+        msg[0] = me->m1;
+        msg[1] = me->m2;
+        ((short *)msg)[4] = me->pid;
+    }
+    return E_OK;
+}
+
+#define REPLY_MBOX(p) ((long)(0xffff0000UL | (ushort)(p)->pid))
+
+/* then_read (Pmsg mode 2): write, then read the reply from our own reply
+ * mailbox.  There must be no moment at which the message has been taken
+ * but we are not yet waiting for the reply: the MultiTOS AES answers at
+ * once with a non-blocking write, and the reply would be lost.  So the
+ * reader that takes the message turns our slot into the read itself, or,
+ * if a reader was waiting already, we go on to the read without leaving
+ * spl7.  Called at spl7. */
+static long msg_xfer(short writing, long mbox, long *msg, short nowait,
+                     short then_read)
+{
+    struct proc *p = curproc;
+    struct msgslot *s, *me, tmp;
+
+again:
     for (s = msgwait; s; s = s->next) {
         if (s->mbox == mbox && s->writer != writing && !s->done) {
             if (writing) {
                 s->m1 = msg[0];
                 s->m2 = msg[1];
-                s->pid = curproc->pid;
+                s->pid = p->pid;
             } else {
                 msg[0] = s->m1;
                 msg[1] = s->m2;
                 ((short *)msg)[4] = s->pid;
+                if (s->then_read) {
+                    s->then_read = 0;
+                    s->writer = 0;
+                    s->mbox = REPLY_MBOX(s->p);
+                    return E_OK;        /* it sleeps on, now as a reader */
+                }
             }
             s->done = 1;
             slot_unlink(s);
             wakeup(s);
-            spl(sr);
+            if (writing && then_read) {
+                writing = 0;
+                then_read = 0;
+                nowait = 0;
+                mbox = REPLY_MBOX(p);
+                goto again;
+            }
             return E_OK;
         }
     }
-    if (nowait) {
-        spl(sr);
+    if (nowait)
         return -1L;
-    }
-    me.mbox = mbox;
-    me.writer = writing;
-    me.done = 0;
-    me.p = curproc;
+    /* the slot in struct proc is taken if this is a Pmsg in a handler that
+     * interrupted another Pmsg */
+    me = p->msg_active ? &tmp : &p->msg;
+    me->mbox = mbox;
+    me->writer = writing;
+    me->done = 0;
+    me->p = p;
+    me->then_read = then_read;
     if (writing) {
-        me.m1 = msg[0];
-        me.m2 = msg[1];
-        me.pid = curproc->pid;
+        me->m1 = msg[0];
+        me->m2 = msg[1];
+        me->pid = p->pid;
     }
-    me.next = msgwait;
-    msgwait = &me;
-    while (!me.done) {
-        if (sleep(&me, S_WAIT) == EINTR && !me.done) {
-            slot_unlink(&me);
-            spl(sr);
-            return EINTR;
-        }
-    }
-    spl(sr);
-    if (!writing) {
-        msg[0] = me.m1;
-        msg[1] = me.m2;
-        ((short *)msg)[4] = me.pid;
-    }
-    return E_OK;
+    me->next = msgwait;
+    msgwait = me;
+    return msg_wait(me, msg);
 }
 
 long p_msg(short mode, long mbox, long *msg)
 {
+    struct proc *p = curproc;
     short nowait = (mode & 0x8000) != 0;
     long r;
+    ushort sr;
 
     if (!msg)
         return ERANGE;
+    sr = spl7();
+    if (p->msg_active && p->sigdepth <= p->msg_depth) {
+        /* no longer in the handler that interrupted a wait */
+        if (mode == p->msg_mode && mbox == p->msg_mbox && msg == p->msg_buf) {
+            p->msg_active = 0;
+            r = msg_wait(&p->msg, msg);     /* the same call again: go on */
+            spl(sr);
+            return r;
+        }
+        msg_cancel(p);                      /* it jumped out of the call */
+    }
+    if (!p->msg_active) {
+        p->msg_mode = mode;
+        p->msg_mbox = mbox;
+        p->msg_buf = msg;
+    }
     switch (mode & 0x7fff) {
     case 0:
-        return msg_xfer(0, mbox, msg, nowait);
+        r = msg_xfer(0, mbox, msg, nowait, 0);
+        break;
     case 1:
-        return msg_xfer(1, mbox, msg, nowait);
+        r = msg_xfer(1, mbox, msg, nowait, 0);
+        break;
     case 2:
-        r = msg_xfer(1, mbox, msg, nowait);
-        if (r < 0)
-            return r;
-        return msg_xfer(0, 0xffff0000L | (ushort)curproc->pid, msg, 0);
+        r = msg_xfer(1, mbox, msg, nowait, 1);
+        break;
     default:
-        return EINVFN;
+        r = EINVFN;
     }
+    spl(sr);
+    return r;
 }

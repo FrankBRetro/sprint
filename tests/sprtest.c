@@ -59,6 +59,7 @@
 
 #define E_LOCKED (-58L)
 #define E_ACCDN  (-36L)
+#define E_NSMEM  (-39L)
 
 #define WATCHDOG 20                 /* seconds per test */
 
@@ -292,8 +293,8 @@ static int t_many(void)
 static int t_proc_limit(void)
 {
     enum { MAXN = 24 };
-    long pids[MAXN], free0, free1, err = 0;
-    int n, i, reaped = 0;
+    long pids[MAXN], free0, free1, left = 0, each = 0, err = 0;
+    int n, i, reaped = 0, full = 0;
 
     free0 = free_total();
     for (n = 0; n < MAXN; n++) {
@@ -302,6 +303,12 @@ static int t_proc_limit(void)
             for (;;) Pause();
         if (pids[n] < 0) { err = pids[n]; break; }
     }
+    if (err == E_NSMEM && n > 0) {
+        /* a small machine: fine, if the memory really is used up */
+        left = free_total();
+        each = (free0 - left) / n;
+        full = left < 2 * each;
+    }
     for (i = 0; i < n; i++)
         Pkill((short)pids[i], S_KILL);
     for (i = 0; i < n; i++)
@@ -309,8 +316,10 @@ static int t_proc_limit(void)
             reaped++;
     free1 = free_total();
     note("%d started%s%ld, %d reaped, free %ld -> %ld", n,
-         err ? " then error " : "", err, reaped, free0, free1);
-    return n >= 10 && reaped == n && free1 >= free0 - MEM_SLACK ? PASS : FAIL;
+         err ? " then error " : ", error ", err, reaped, free0, free1);
+    if (err == E_NSMEM)
+        note("%ld left, %ld a child", left, each);
+    return (n >= 10 || full) && reaped == n && free1 >= free0 - MEM_SLACK ? PASS : FAIL;
 }
 
 static int t_cwd(void)
@@ -1309,6 +1318,7 @@ static int run_one(const struct test *t)
 
 int main(int argc, char **argv)
 {
+    static const char *failed[NTESTS];
     int i, first = 1, pass = 0, fail = 0, skip = 0;
 
     /* child modes for the Pexec'd helpers */
@@ -1430,10 +1440,17 @@ int main(int argc, char **argv)
         switch (run_one(&tests[i])) {
         case PASS: pass++; break;
         case SKIP: skip++; break;
-        default:   fail++; break;
+        default:   failed[fail++] = tests[i].name; break;
         }
     }
-    out("\r\n%d passed, %d failed, %d skipped\r\n", pass, fail, skip);
+    /* the result comes last, so that it stays in the window */
     dump_file("memory map at the end", "U:\\KERN\\MEMMAP");
+    out("\r\n%d passed, %d failed, %d skipped\r\n", pass, fail, skip);
+    if (fail) {
+        out("failed:");
+        for (i = 0; i < fail; i++)
+            out(" %s", failed[i]);
+        out("\r\n");
+    }
     return fail;
 }

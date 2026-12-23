@@ -38,10 +38,17 @@
 #define TF_PC   62
 #define TF_FMT  66
 #define TF_SIZE 60      /* the movem'd register block */
+#define TF_FULL 68      /* all of it, with the format word */
 
 /* offsets into struct context */
 #define CTX_KSP 0
 #define CTX_USP 4
 #define CTX_FPU 8
+
+/* offsets into struct proc (checked in sprint.h) */
+#define PR_SYSLO   344
+#define PR_SYSTOP  348
+#define PR_SYSBUSY 352
+#define SYSSTACK_SIZE 4096
 
 #endif

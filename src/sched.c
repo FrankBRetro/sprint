@@ -29,7 +29,8 @@
  * the interrupted code is user mode, or kernel code that is not inside
  * ROM and not at raised IPL (see lock.c for the re-entrancy model).
  * Otherwise need_resched is set and the switch happens at the next
- * kernel exit.
+ * kernel exit to user mode: programs in supervisor mode are never
+ * switched out unless they block or yield (see kernel_exit).
  */
 
 #include "sprint.h"
@@ -140,6 +141,28 @@ static short slice_for(struct proc *p)
     return s;
 }
 
+/*
+ * How much of the current 5 ms tick has gone, in 1/192ths: MFP Timer C
+ * counts down from 192.  A tick that is due but not yet handled counts
+ * in full.  Call at spl7.
+ *
+ * Slices are counted in whole ticks, so a process that is started in
+ * mid-tick (after an AES that polled and yielded, say) gets less than its
+ * slice; and with a steady order of processes it is always the same one.
+ * schedule() adds up what each process missed in p->lost and gives it a
+ * tick more when that comes to a whole one.
+ */
+#define TICK_PARTS 192
+
+static short tick_gone(void)
+{
+    short due = *(volatile uchar *)0xfffffa0dL & 0x20;  /* IPRB, Timer C */
+    short left = *(volatile uchar *)0xfffffa23L;        /* TCDR */
+    short gone = (left >= 1 && left <= TICK_PARTS) ? TICK_PARTS - left : 0;
+
+    return due ? gone + TICK_PARTS : gone;
+}
+
 void make_ready(struct proc *p)
 {
     ushort sr = spl7();
@@ -176,6 +199,8 @@ void schedule(void)
     if (old->state == S_RUN) {
         old->state = S_READY;
         rq_append(old);
+    } else {
+        old->lost = 0;                  /* gave up its turn: nothing owed */
     }
     for (;;) {
         new = rq_pop();
@@ -189,6 +214,11 @@ void schedule(void)
     }
     new->state = S_RUN;
     new->slice = slice_for(new);
+    new->lost += tick_gone();
+    if (new->lost >= TICK_PARTS) {
+        new->lost -= TICK_PARTS;
+        new->slice++;
+    }
     if (new != old) {
         nswitches++;
         curproc = new;
@@ -305,6 +335,7 @@ void select_wake(void *key)
 
 long s_yield(void)
 {
+    curproc->lost = 0;
     schedule();
     return 0;
 }
@@ -322,7 +353,10 @@ static short can_preempt(struct tframe *tf)
         return 1;
     if ((tf->sr & SR_IPLMASK) > 0x0300)
         return 0;                       /* interrupt code */
-    return kernel_preempt && curproc->kpreempt;
+    /* a system call made from supervisor mode is not interrupted either:
+     * the caller may be on a shared stack (see kernel_exit) */
+    return kernel_preempt && curproc->kpreempt && curproc->tf &&
+           !(curproc->tf->sr & SR_SUPER);
 }
 
 void preempt_check(struct tframe *tf)
@@ -339,6 +373,9 @@ void timer_tick(struct tframe *tf)
     ticks++;
     if (!curproc)
         return;
+
+    if (debug_level >= 3)
+        frame_check(curproc, tf);
 
     if (idling)
         idle_ticks++;

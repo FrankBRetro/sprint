@@ -1344,7 +1344,20 @@ long d_free(long *buf, short d)
     long tmp[4], r;
 
     if (drv == U_DRV) {
-        buf[0] = 0; buf[1] = 1; buf[2] = 512; buf[3] = 2;
+        const char *cwd = curproc->cwd[U_DRV];
+
+        while (cwd && *cwd == '\\')
+            cwd++;
+        buf[2] = 512;
+        if (cwd && !kstrnicmp(cwd, "PROC", 4) && (!cwd[4] || cwd[4] == '\\')) {
+            /* as on MiNT, in U:\PROC this is the free memory: the MultiTOS
+             * desktop shows it as "System Free Memory" */
+            buf[0] = mem_total_free() / 512;
+            buf[1] = mem_total() / 512;
+            buf[3] = 1;
+        } else {
+            buf[0] = 0; buf[1] = 1; buf[3] = 2;
+        }
         return E_OK;
     }
     klock();

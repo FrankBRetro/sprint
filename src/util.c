@@ -75,6 +75,30 @@ void *memset(void *d, int c, unsigned long n)
 void kmemset(void *d, int c, ulong n)
 {
     char *dp = d;
+
+    if (n >= 16) {
+        ulong v = (ulong)c & 0xff;
+        ulong *lp, i;
+
+        v |= v << 8;
+        v |= v << 16;
+        if ((ulong)dp & 1) {
+            *dp++ = (char)c;
+            n--;
+        }
+        lp = (ulong *)dp;
+        /* Exec clears the BSS, or a whole TPA, with this: 32 bytes per
+         * turn.  The empty asm keeps gcc from turning the loop into a
+         * call of memset(), which calls us. */
+        for (i = n >> 5; i; i--) {
+            lp[0] = v; lp[1] = v; lp[2] = v; lp[3] = v;
+            lp[4] = v; lp[5] = v; lp[6] = v; lp[7] = v;
+            lp += 8;
+            __asm__ volatile ("" : : : "memory");
+        }
+        dp = (char *)lp;
+        n &= 31;
+    }
     while (n--)
         *dp++ = (char)c;
 }
