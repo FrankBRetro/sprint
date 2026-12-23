@@ -50,3 +50,20 @@ SYM(rom_trapcall):
 4:	move.l	a3,sp
 	movem.l	(sp)+,d2-d7/a2-a6
 	rts
+
+| long super_call(long (*f)(void), struct tframe *tf)
+|
+| Supexec: call f with d0-d7/a0-a6 as the caller of the trap had them.
+| What it leaves in them, d0 excepted, does not get back to the caller.
+	.globl	SYM(super_call)
+
+SYM(super_call):
+	movem.l	d2-d7/a2-a6,-(sp)	| 44 bytes
+	move.l	48(sp),a0		| f
+	move.l	52(sp),a1		| tf, d0-d7/a0-a6 come first in it
+	pea	1f(pc)			| f returns here
+	move.l	a0,-(sp)
+	movem.l	(a1),d0-d7/a0-a6
+	rts				| to f
+1:	movem.l	(sp)+,d2-d7/a2-a6
+	rts

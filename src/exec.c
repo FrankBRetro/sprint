@@ -283,6 +283,22 @@ static void start_frame(struct tframe *tf, struct basepage *bp, ulong *usp)
     *usp = sp;
 }
 
+/* A new program has none of the signal handlers of the one before it, or
+ * of its parent: they are addresses in that program.  Ignored signals stay
+ * ignored.  (The MultiTOS AES catches every signal; its children used to
+ * run its handlers.) */
+static void sig_newprog(struct proc *p)
+{
+    short i;
+
+    for (i = 0; i < NSIG; i++) {
+        if (p->sa[i].handler != SIG_IGN)
+            p->sa[i].handler = SIG_DFL;
+        p->sa[i].mask = 0;
+        p->sa[i].flags = 0;
+    }
+}
+
 static struct proc *spawn(struct basepage *bp, struct mregion *tpa,
                           struct mregion *envr, short share, const char *fname)
 {
@@ -293,6 +309,7 @@ static struct proc *spawn(struct basepage *bp, struct mregion *tpa,
     if (!c)
         return NULL;
     proc_inherit(c, curproc);
+    sig_newprog(c);
     copy_fds(curproc, c);
     close_all_fds(c, 1);          /* FD_CLOEXEC handles stay behind */
     c->base = bp;
@@ -422,7 +439,6 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         struct tframe *tf = curproc->tf;
         struct proc *q;
         ulong usp;
-        short i;
         ushort sr;
 
         r = load_prg(name, cmd, env, &bp, &tpa, &envr);
@@ -442,12 +458,7 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         curproc->vfork_parent = NULL;
         spl(sr);
         close_all_fds(curproc, 1);
-        for (i = 0; i < NSIG; i++) {
-            if (curproc->sa[i].handler != SIG_IGN)
-                curproc->sa[i].handler = SIG_DFL;
-            curproc->sa[i].mask = 0;
-            curproc->sa[i].flags = 0;
-        }
+        sig_newprog(curproc);
         curproc->sigdepth = 0;
         bp->p_parent = curproc->base ? curproc->base->p_parent : NULL;
         curproc->base = bp;

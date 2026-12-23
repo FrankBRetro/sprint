@@ -416,6 +416,64 @@ static int t_sig_handler(void)
     return got_sig == S_USR1 ? PASS : FAIL;
 }
 
+/* a program started by Pexec must not have our handlers */
+static int t_sig_exec(void)
+{
+    long pid, st;
+
+    Psignal(S_USR1, (long)h_usr1);
+    Psignal(S_USR2, SIG_IGN_);
+    pid = spawn("-sigs");
+    if (pid == -33 || pid == -34) { note("cannot start myself"); return SKIP; }
+    if (pid < 0) { note("Pexec %ld", pid); return FAIL; }
+    st = reap(pid);
+    note("child %lx (1: has our handler, 2: does not ignore)", st);
+    return st == 0 ? PASS : FAIL;
+}
+
+/* Supexec calls the function with our registers: d0 = 1 if so */
+static long sup_regs(void)
+{
+    register long r __asm__("d0");
+
+    __asm__ volatile (
+        "movem.l %%d2-%%d7/%%a2-%%a6,-(%%sp)\n\t"
+        "move.l #0x11223344,%%d3\n\t"
+        "move.l #0x55667788,%%d7\n\t"
+        "move.l #0x01020304,%%a2\n\t"
+        "move.l #0x05060708,%%a4\n\t"
+        "move.l #0x090a0b0c,%%a5\n\t"
+        "pea 1f(%%pc)\n\t"
+        "move.w #38,-(%%sp)\n\t"
+        "trap #14\n\t"
+        "addq.l #6,%%sp\n\t"
+        "bra.s 3f\n"
+        "1:\tmoveq #0,%%d0\n\t"
+        "cmp.l #0x11223344,%%d3\n\t"
+        "bne.s 2f\n\t"
+        "cmp.l #0x55667788,%%d7\n\t"
+        "bne.s 2f\n\t"
+        "cmp.l #0x01020304,%%a2\n\t"
+        "bne.s 2f\n\t"
+        "cmp.l #0x05060708,%%a4\n\t"
+        "bne.s 2f\n\t"
+        "cmp.l #0x090a0b0c,%%a5\n\t"
+        "bne.s 2f\n\t"
+        "moveq #1,%%d0\n"
+        "2:\trts\n"
+        "3:\tmovem.l (%%sp)+,%%d2-%%d7/%%a2-%%a6"
+        : "=d"(r) : : "d1", "a0", "a1", "memory", "cc");
+    return r;
+}
+
+static int t_supexec(void)
+{
+    long r = sup_regs();
+
+    note("registers %s", r == 1 ? "ours" : "not ours");
+    return r == 1 ? PASS : FAIL;
+}
+
 static int t_sig_block(void)
 {
     long old, pend, before;
@@ -1177,6 +1235,8 @@ static const struct test tests[] = {
     { "sigterm",       t_sig_term,      "SIGTERM default action" },
     { "sigignore",     t_sig_ignore,    "ignored SIGTERM, then SIGKILL" },
     { "sighandler",    t_sig_handler,   "Psignal handler runs" },
+    { "sigexec",       t_sig_exec,      "new program has no old handlers" },
+    { "supexec",       t_supexec,       "Supexec keeps the registers" },
     { "sigblock",      t_sig_block,     "Psigblock/Psigpending/Psigsetmask" },
     { "sigchld",       t_sig_chld,      "SIGCHLD on child exit" },
     { "alarm",         t_alarm,         "Talarm + Pause" },
@@ -1406,6 +1466,9 @@ int main(int argc, char **argv)
         memcpy(b, "hello", 5);
         return 0;
     }
+    if (argc >= 2 && !strcmp(argv[1], "-sigs"))
+        return (Psignal(S_USR1, SIG_DFL_) != SIG_DFL_ ? 1 : 0) |
+               (Psignal(S_USR2, SIG_DFL_) != SIG_IGN_ ? 2 : 0);
     if (argc >= 4 && !strcmp(argv[1], "-late")) {
         nap((short)atoi(argv[3]));
         Fwrite((short)atoi(argv[2]), 1, "x");
