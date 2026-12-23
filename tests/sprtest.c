@@ -63,6 +63,10 @@
 
 #define WATCHDOG 20                 /* seconds per test */
 
+/* MiNTLib's usual 64 KB would be too much: up to six of us run at once, and
+ * Pfork copies the stack as well. */
+long _stksize = 24L * 1024;
+
 static char self[128];              /* our own file name, for Pexec */
 static char detail[200];            /* what the child reports back */
 static short detail_fd = -1;
@@ -1127,6 +1131,86 @@ static int have_ramfs(void)
 
 #define STEP(cond, what) do { if (!(cond)) { note("%s", what); goto fail; } } while (0)
 
+/* EXT2.XFS with an image as E: (see ext2/README.md) */
+#define XD "E:\\Folder of the self test"
+#define XF XD "\\Letter with a long name.text"
+static int t_ext2(void)
+{
+    enum { SIZE = 9000 };
+    char *data, *back, *name;       /* not static: sprtest runs many times
+                                     * over in some tests */
+    unsigned char *dta = (unsigned char *)Fgetdta();
+    char sh[14];
+    long h, n, dh, r, t;
+    int i, found;
+
+    if (Dpathconf("E:\\", 3) != 124) { note("E: is not an ext2 image"); return SKIP; }
+    data = (char *)Malloc(2L * SIZE + 300);
+    if (!data) { note("no memory"); return FAIL; }
+    back = data + SIZE;
+    name = back + SIZE;
+    Fdelete(XF);
+    Fdelete(XD "\\Other name.txt");
+    Ddelete(XD);
+    r = Dcreate(XD);
+    if (r != 0) { note("Dcreate %ld", r); Mfree(data); return FAIL; }
+    STEP(Dcreate("E:\\FOLDER OF THE SELF TEST") < 0, "made the folder twice");
+    for (i = 0; i < SIZE; i++)
+        data[i] = (char)(i * 7 + (i >> 8));
+    t = ticks();
+    h = Fcreate(XF, 0);
+    STEP(h >= 0, "Fcreate failed");
+    n = Fwrite((short)h, SIZE, data);
+    Fclose((short)h);
+    STEP(n == SIZE, "Fwrite short");
+    t = ticks() - t;
+
+    found = 0;
+    dh = Dopendir(XD, 0);
+    STEP(dh > 0 || dh < -1000, "Dopendir failed");
+    while (Dreaddir(300, dh, name) == 0)
+        if (!strcmp(name + 4, "Letter with a long name.text"))
+            found = 1;
+    Dclosedir(dh);
+    STEP(found, "Dreaddir does not show the long name");
+
+    sh[0] = 0;
+    STEP(Fsfirst(XD "\\*.*", 0) == 0, "Fsfirst found nothing");
+    do {
+        if (!strncmp((char *)dta + 30, "LETT", 4))
+            strcpy(sh, (char *)dta + 30);
+    } while (Fsnext() == 0);
+    STEP(strlen(sh) == 12 && !strcmp(sh + 8, ".TEX"), "Fsfirst: no good short name");
+    sprintf(name, XD "\\%s", sh);
+    h = Fopen(name, 0);
+    STEP(h >= 0, "cannot open it by the short name");
+    STEP(Fseek(1000, (short)h, 0) == 1000, "Fseek failed");
+    n = Fread((short)h, SIZE, back);
+    Fclose((short)h);
+    STEP(n == (long)SIZE - 1000 && !memcmp(back, data + 1000, n), "data differs");
+
+    STEP(Frename(0, name, XD "\\Other name.txt") == 0, "Frename failed");
+    STEP(Fattrib(XF, 0, 0) < 0, "old name still there");
+    STEP(Ddelete(XD) < 0, "deleted a folder that is not empty");
+    STEP(Fdelete(XD "\\OTHER NAME.TXT") == 0, "Fdelete failed");
+    STEP(Ddelete(XD) == 0, "Ddelete failed");
+    /* the image itself, on the TOS disk, must be safe from everybody */
+    r = Fdelete("C:\\IMAGES\\TEST.E2F");
+    STEP(r == E_ACCDN || r == -33 || r == -34, "could delete the mounted image!");
+    h = Fopen("C:\\IMAGES\\TEST.E2F", 2);
+    if (h >= 0) Fclose((short)h);
+    STEP(h < 0, "could open the mounted image for writing!");
+    note("short name %s, 9000 bytes written in %ld ms", sh, t * 5);
+    Mfree(data);
+    return PASS;
+fail:
+    Fdelete(XF);
+    Fdelete(XD "\\Other name.txt");
+    Ddelete(XD);
+    Mfree(data);
+    return FAIL;
+}
+
 static int t_ramfs(void)
 {
     static char data[3000];
@@ -1265,6 +1349,7 @@ static const struct test tests[] = {
     { "shm",           t_shm,           "U:\\SHM shared memory between programs" },
     { "ulink",         t_ulink,         "links in U: (Fsymlink, sln)" },
     { "ramfs",         t_ramfs,         "RAMFS.XFS on R: (loadable fs)" },
+    { "ext2",          t_ext2,          "EXT2.XFS: an image as drive E:", 60 },
     { "ctrlc",         t_ctrl_c,        "Control-C sends SIGINT (-i)" },
 };
 #define NTESTS (sizeof tests / sizeof tests[0])
@@ -1442,9 +1527,19 @@ int main(int argc, char **argv)
         char cmd[16];
         cmd[0] = 4;
         strcpy(cmd + 1, "-c 0");
-        for (k = 0; k < n; k++)
-            if (Pexec(0, self[0] ? self : "SPRTEST.TTP", cmd, 0L) != 0)
-                return 4;
+        for (k = 0; k < n; k++) {
+            /* On 4 MB there may be no room until another of us has ended:
+             * wait for it, but not for ever.  With too little a program
+             * may start and then find no space for its stack. */
+            long r, tries = 0;
+            while ((long)Malloc(-1L) < 300L * 1024 && tries++ < 100)
+                nap(250);
+            while ((r = Pexec(0, self[0] ? self : "SPRTEST.TTP", cmd, 0L)) == E_NSMEM &&
+                   tries++ < 100)
+                nap(250);
+            if (r != 0)
+                return r == E_NSMEM ? 5 : 4;
+        }
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "-spin")) {

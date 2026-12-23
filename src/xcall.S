@@ -98,6 +98,8 @@ cb_common:
 	CB(kcb_wakeselect, xk_wakeselect, "l")
 	CB(kcb_denyshare,  xk_denyshare,  "ll")
 	CB(kcb_denylock,   xk_denylock,   "ll")
+	CB(kcb_tosio,      xk_tosio,      "wllll")
+	CB(kcb_everysec,   xk_everysec,   "l")
 
 | ---------------------------------------------------------------------
 | dos_tab / bios_tab: one 8 byte thunk per function number; the table

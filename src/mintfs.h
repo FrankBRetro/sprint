@@ -175,8 +175,31 @@ struct kerinfo {
     void (*wakeselect)(long param);
     short (*denyshare)(FILEPTR *list, FILEPTR *f);
     LOCK *(*denylock)(LOCK *list, LOCK *l);
-    long res2[9];
+    struct sprint_ext *sprint;  /* SpriNT only, 0 on MiNT */
+    long res2[8];
 } MFS_PACKED;
+
+/* What SpriNT offers its own drivers besides.  Check the magic: MiNT may
+ * have anything in that place. */
+#define SPRINT_EXT_MAGIC 0x53705846UL   /* "SpXF" */
+struct sprint_ext {
+    unsigned long magic;
+    short version;                      /* 1 */
+    const char *confdir;                /* "C:\\SPRINT\\": where drivers are */
+    /* TOS files that belong to the kernel, not to the process that happens
+     * to call the driver.  See SPR_IO_... */
+    long (*tosio)(short op, long h, long pos, long n, void *buf);
+    /* call fn(), no arguments, about once a second, from process 0 */
+    long (*every_second)(long (*fn)(void));
+} MFS_PACKED;
+
+#define SPR_IO_OPEN   0     /* buf: absolute path, pos: 0 read, 2 both.  While
+                             * it is open nobody can delete, rename or write
+                             * to the file by its name.  Returns the handle  */
+#define SPR_IO_CLOSE  1
+#define SPR_IO_READ   2     /* n bytes at pos; returns how many              */
+#define SPR_IO_WRITE  3
+#define SPR_IO_SIZE   4
 
 /* Dcntl codes for drivers */
 #define DEV_NEWTTY   0xde00

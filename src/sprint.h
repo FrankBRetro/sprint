@@ -45,7 +45,7 @@
 #define SYSSTACK_SIZE 4096
 #define KSTACK_SIZE (SYSSTACK_SIZE + 4096)
 #define PATH_MAX    128
-#define NAME_MAX    32
+#define NAME_MAX    PATH_MAX     /* one name can take up the whole path */
 #define NDRIVES     32
 #define HZ          200         /* Timer C rate                          */
 #define PIPESIZ     4096
@@ -646,6 +646,8 @@ long  pipe_write_nb(struct fdesc *f, const char *buf, long n);
 struct dev_descr;
 void  xfs_load_all(const char *dir);
 short xfs_drive(short drv);
+short xfs_busy(const char *abs);
+void  xfs_second(void);
 long  xfs_open(const char *abs, short mode, short create, short attr, struct fdesc **out);
 long  xfs_delete(const char *abs);
 long  xfs_rename(const char *a, const char *b);

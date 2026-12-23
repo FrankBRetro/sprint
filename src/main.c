@@ -196,12 +196,16 @@ void kmain(struct basepage *bp)
      * ACIA, and a lost key-up byte leaves the ROM auto-repeating. */
     for (;;) {
         extern short vectors_lost;
-        static short reported;
+        static short reported, fifths;
         ushort sr = spl7();
         sleep_timeout(&idle_chan, HZ / 5);
         spl(sr);
         klock();
         procfs_tick();
+        if (++fifths >= 5) {            /* this comes round 5 times a second */
+            fifths = 0;
+            xfs_second();
+        }
         kunlock();
         if (vectors_lost & ~reported) {
             kprintf("SpriNT: trap vector(s) replaced behind our back:%s%s%s "

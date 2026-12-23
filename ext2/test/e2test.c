@@ -10,6 +10,8 @@
  *                                      EVERYth block written: e2fsck must be
  *                                      able to repair it, and nothing that
  *                                      was synced and left alone may change
+ *   e2test selfcheck SEED OPS BS EVERY  like crash, but e2_check() repairs it
+ *                                      and e2fsck must then find nothing
  *   e2test names                       short names
  *   e2test foreign IMAGE               work on an image mke2fs made
  */
@@ -18,7 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
-#include "../e2core.h"
+#include "../e2check.h"
 
 static unsigned char *disk;
 static unsigned long dsize;
@@ -187,6 +189,8 @@ static void start(int bs, unsigned long k, short nbuf)
     if ((e = e2_mount(&fs, &dev, 0, mem, ml, 1700000000))) DIE("mount %d", e);
     fs.in_use = used; root = calloc(1, sizeof *root); root->v = calloc(1, sizeof *root->v); root->v->isdir = 1; root->ino = 2;
 }
+static int own; static void said(void *c, short k, e2u32 a, e2u32 b) { char *o = c; sprintf(o + strlen(o), "[%d %u %u]", k, a, b); }
+static int check(short fix, char *o, struct e2ckres *res) { e2u32 ml = e2_memsize(dev.size_k, 1024, 24) + e2_checkmem(dev.size_k, 1024, dev.size_k / 4 + 4000); void *m = malloc(ml); short e; *o = 0; e = e2_check(&dev, fix, m, ml, 1700009999, said, o, res); free(m); return e; }
 static int isbad(const char *o)  /* what must never be needed after a crash */
 {
     return strstr(o, "multiply-claimed") || strstr(o, "deleted/unused") || strstr(o, "illegal block") || strstr(o, "corrupt") || strstr(o, "invalid inode") || strstr(o, "salvage");
@@ -206,11 +210,12 @@ int main(int c, char **v)
         for (i = 0; i < ops; i++) { op(); if (i % 500 == 499) check_all(root); }
         check_all(root); if ((e = e2_unmount(&fs))) DIE("unmount %d", e);
         save(f, disk); i = fsck(f, "-fn", o, sizeof o); if (i) { printf("%s", o); DIE("e2fsck -fn says %ld (%s)", i, f); }
+        { struct e2ckres res; if ((e = check(0, o, &res)) || res.problems) DIE("own check: %d %s", e, o); }
         if ((e = e2_mount(&fs, &dev, E2_RDONLY, mem, e2_memsize(dev.size_k, fs.bs, 8), 0))) DIE("remount %d", e);
         check_all(root); nall = 0; collect(root);
         printf("ok random seed %s bs %s %s KB: %ld ops, %d files left, %ld disk full, %ld clashes, %ld reads %ld writes\n", v[2], v[4], v[5], ops, nall, nospc, clash, nreads, nwrites); unlink(f); return 0;
     }
-    if (c == 6 && !strcmp(v[1], "crash")) {
+    if (c == 6 && (!strcmp(v[1], "crash") || (own = !strcmp(v[1], "selfcheck")))) {
         unsigned char *img, *work; long cut, every = atol(v[5]), done = 0, fixed = 0, kept = 0; struct snap { struct node *n; struct data v; } *sn; int ns = 0; struct data *vs;
         rs = atol(v[2]) * 104729 + 3; ops = atol(v[3]); start(atoi(v[4]), 9000, 10 + rnd(20));
         for (i = 0; i < 1500; i++) op();
@@ -230,7 +235,11 @@ int main(int c, char **v)
               struct e2fs s2; unsigned char *keep = disk; int r;
               if (cut) memcpy(work + wl[cut - 1].off, wl[cut - 1].d, 1024);
               if (cut % every) continue;
-              save(f, work); r = fsck(f, "-fy", o, sizeof o); done++;
+              done++;
+              if (own) { static char o2[200000]; struct e2ckres res; long was; disk = malloc(dsize); memcpy(disk, work, dsize); e = check(0, o, &res); was = res.problems; if (e || res.serious) DIE("cut %ld: look %d %s", cut, e, o); if (memcmp(disk, work, dsize)) DIE("cut %ld: looking changed it", cut);
+                if ((e = check(1, o, &res)) || res.serious) DIE("cut %ld: repair %d %s", cut, e, o); if (was == 0 && cut && cut < nw) DIE("cut %ld: saw nothing", cut); save(f, disk); if (fsck(f, "-fn", o2, sizeof o2)) { printf("%s\nours: %s\n", o2, o); DIE("cut %ld: e2fsck still unhappy (%s)", cut, f); }
+                if ((e = check(0, o, &res)) || res.problems) DIE("cut %ld: second look %d %s", cut, e, o); free(disk); disk = keep; r = 1; o[0] = 0; }
+              else { save(f, work); r = fsck(f, "-fy", o, sizeof o); }
               if (r > 1) { printf("%s", o); DIE("cut %ld of %ld: e2fsck %d (%s)", cut, nw, r, f); }
               if (isbad(o)) { printf("%s", o); DIE("cut %ld of %ld: bad damage", cut, nw); }
               fixed += r == 1;
@@ -242,6 +251,14 @@ int main(int c, char **v)
             } } }
         printf("ok crash seed %s bs %s: %ld block writes, stopped at %ld points, %ld needed repair, %d files left alone checked each time (%ld checks)\n", v[2], v[4], nw, done, fixed, ns, kept); unlink(f); return 0;
     }
+    if (c == 5 && !strcmp(v[1], "fuzz")) {      /* fuzz SEED ROUNDS BS */
+        long n = atol(v[3]), r, clean = 0, ser = 0, fixed = 0; unsigned char *good; static char o2[200000]; rs = atol(v[2]) * 31337 + 5; start(atoi(v[4]), 3000, 24); for (i = 0; i < 400; i++) op(); if (e2_unmount(&fs)) DIE("unmount"); good = malloc(dsize); memcpy(good, disk, dsize);
+        for (r = 0; r < n; r++) { struct e2ckres res; int k = 1 + rnd(4); memcpy(disk, good, dsize); while (k--) { unsigned long at; int w = rnd(4); at = w == 0 ? rnd(dsize) : w == 1 ? 1024 + rnd(200) : w == 2 ? rnd(40) * fs.bs + rnd(fs.bs) : rnd(120) * fs.bs + rnd(fs.bs); disk[at] = rnd(2) ? rnd(256) : disk[at] ^ (1 << rnd(8)); }
+            e = check(1, o, &res); if (e) { ser++; continue; } if (res.serious) { ser++; continue; } fixed += res.problems != 0;
+            if ((e = check(0, o, &res)) || res.problems) DIE("round %ld: second look %d %s", r, e, o);
+            save(f, disk); if (fsck(f, "-fn", o2, sizeof o2)) { clean++; if (strstr(o2, "multiply") || strstr(o2, "Block bitmap differences") || strstr(o2, "ref count") || strstr(o2, "Unattached")) { printf("%s", o2); DIE("round %ld: missed (%s)", r, f); } } }
+        printf("ok fuzz seed %s bs %s: %ld rounds, %ld refused, %ld repaired, %ld with small things only e2fsck minds\n", v[2], v[4], n, ser, fixed, clean); unlink(f); return 0;
+    }
     if (c == 3 && !strcmp(v[1], "foreign")) {
         FILE *in = fopen(v[2], "rb"); e2u32 ml, ino; struct e2dir p = { 0 }; char nm[256]; int k = 0; fseek(in, 0, SEEK_END); dsize = ftell(in); rewind(in); disk = malloc(dsize); if (fread(disk, 1, dsize, in) != dsize) DIE("read"); fclose(in);
         dev.size_k = dsize / 1024; ml = e2_memsize(dev.size_k, 1024, 32) + 200000; mem = malloc(ml); if ((e = e2_mount(&fs, &dev, 0, mem, ml, 1700000000))) DIE("mount %d", e); fs.in_use = used;
@@ -251,7 +268,7 @@ int main(int c, char **v)
         /* names among the many of the big folder */
         if ((e = e2_lookup(&fs, 2, "many", &ino)) == 0) { for (i = 0; i < 300; i++) { e2u32 x; sprintf(nm, "new entry number %ld", i); if ((e = e2_create(&fs, ino, nm, 0644, &x)) && e != E2_ECLASH) DIE("create %d", e); sprintf(nm, "file with a long name %ld", i * 2); if ((e = e2_unlink(&fs, ino, nm))) DIE("unlink %s %d", nm, e); } }
         for (i = 0; i < 2000; i++) op(); check_all(root); if ((e = e2_unmount(&fs))) DIE("unmount");
-        save(f, disk); i = fsck(f, "-fn", o, sizeof o); if (i) { printf("%s", o); DIE("e2fsck %ld", i); } printf("ok foreign %s: %d entries in the root\n", v[2], k); unlink(f); return 0;
+        save(f, disk); i = fsck(f, "-fn", o, sizeof o); if (i) { printf("%s", o); DIE("e2fsck %ld", i); } { struct e2ckres res; if ((e = check(0, o, &res)) || res.problems) DIE("own check: %d %s", e, o); } printf("ok foreign %s: %d entries in the root\n", v[2], k); unlink(f); return 0;
     }
     return 2;
 }

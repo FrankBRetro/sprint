@@ -587,7 +587,9 @@ static long open_common(const char *name, short mode, short create, short attr)
     /* MiNT's Fopen also takes O_CREAT, O_TRUNC and O_EXCL (shells use
      * them for "> file"); the ROM only knows plain open and create. */
     klock();
-    if (create) {
+    if ((create || (mode & (O_ACCMODE | O_CREAT | O_TRUNC))) && xfs_busy(abs)) {
+        r = EACCDN;                         /* a mounted image */
+    } else if (create) {
         r = rom_dos("wlw", 0x3c, abs, attr);
     } else {
         r = rom_dos("wlw", 0x3d, abs, mode & O_ACCMODE);
@@ -1088,7 +1090,8 @@ long f_delete(const char *name)
     if ((r = path_op(name, abs)) < 0)
         return r;
     klock();
-    r = xfs_drive(abs[0] - 'A') ? xfs_delete(abs) : rom_dos("wl", 0x41, abs);
+    r = xfs_busy(abs) ? EACCDN :
+        xfs_drive(abs[0] - 'A') ? xfs_delete(abs) : rom_dos("wl", 0x41, abs);
     kunlock();
     return r;
 }
@@ -1103,7 +1106,8 @@ long f_rename(short z, const char *o, const char *n)
     if (a[0] != b[0])
         return ENSAME;
     klock();
-    r = xfs_drive(a[0] - 'A') ? xfs_rename(a, b) : rom_dos("wwll", 0x56, 0, a, b);
+    r = xfs_busy(a) ? EACCDN :
+        xfs_drive(a[0] - 'A') ? xfs_rename(a, b) : rom_dos("wwll", 0x56, 0, a, b);
     kunlock();
     return r;
 }

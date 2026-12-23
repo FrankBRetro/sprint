@@ -347,7 +347,8 @@ extern char kcb_drvchng[], kcb_trace[], kcb_debug[], kcb_alert[], kcb_fatal[],
     kcb_kmalloc[], kcb_kfree[], kcb_umalloc[], kcb_ufree[], kcb_strnicmp[],
     kcb_stricmp[], kcb_strlwr[], kcb_strupr[], kcb_sprintf[], kcb_millis[],
     kcb_unixtim[], kcb_dostim[], kcb_nap[], kcb_sleep[], kcb_wake[],
-    kcb_wakeselect[], kcb_denyshare[], kcb_denylock[];
+    kcb_wakeselect[], kcb_denyshare[], kcb_denylock[],
+    kcb_tosio[], kcb_everysec[];
 
 static Func dos_tab[0x140], bios_tab[12];
 static struct kerinfo kinfo;
@@ -372,6 +373,97 @@ long xfs_bios_call(long fn, const ushort *argp)
         a[i + 1] = argp[i];
     return bios_dispatch(curproc->tf, a);
 }
+
+/* ---------------- SpriNT's own services for drivers ---------------- */
+
+/* files that drivers have open, such as mounted images */
+#define NBUSY 8
+static struct {
+    long h;                             /* ROM handle + 1, 0: free */
+    char *name;
+} busy[NBUSY];
+
+/* Is abs a file that a driver has open for itself?  The ROM would let
+ * anybody delete it, and use its clusters for something else. */
+short xfs_busy(const char *abs)
+{
+    short i;
+
+    for (i = 0; i < NBUSY; i++)
+        if (busy[i].h && busy[i].name && !kstricmp(busy[i].name, abs))
+            return 1;
+    return 0;
+}
+
+/* Called by drivers, so with the big lock held. */
+long xk_tosio(long op, long h, long pos, long n, long buf)
+{
+    short i;
+    long r;
+
+    switch ((short)op) {
+    case SPR_IO_OPEN:
+        if (xfs_busy((const char *)buf))
+            return EACCDN;
+        for (i = 0; i < NBUSY && busy[i].h; i++)
+            ;
+        if (i == NBUSY)
+            return ENHNDL;
+        r = rom_dos("wlw", 0x3d, buf, (short)pos);
+        if (r < 0)
+            return r;
+        busy[i].name = kstrdup((const char *)buf);
+        if (!busy[i].name) {
+            rom_dos("ww", 0x3e, (short)r);
+            return ENSMEM;
+        }
+        busy[i].h = r + 1;
+        return r;
+    case SPR_IO_CLOSE:
+        for (i = 0; i < NBUSY; i++)
+            if (busy[i].h == h + 1) {
+                kfree(busy[i].name);
+                busy[i].name = NULL;
+                busy[i].h = 0;
+            }
+        return rom_dos("ww", 0x3e, (short)h);
+    case SPR_IO_READ:
+    case SPR_IO_WRITE:
+        r = rom_dos("wlww", 0x42, pos, (short)h, 0);
+        if (r < 0)
+            return r;
+        return rom_dos("wwll", (short)op == SPR_IO_READ ? 0x3f : 0x40, (short)h, n, buf);
+    case SPR_IO_SIZE:
+        return rom_dos("wlww", 0x42, 0L, (short)h, 2);
+    }
+    return EINVFN;
+}
+
+#define NEVERY 4
+static void *every[NEVERY];
+
+long xk_everysec(long fn)
+{
+    short i;
+
+    for (i = 0; i < NEVERY; i++)
+        if (!every[i]) {
+            every[i] = (void *)fn;
+            return E_OK;
+        }
+    return ENSMEM;
+}
+
+/* from process 0, with the big lock held */
+void xfs_second(void)
+{
+    short i;
+
+    for (i = 0; i < NEVERY && every[i]; i++)
+        xcall(every[i], "");
+}
+
+static struct sprint_ext spr_ext;
 
 static void kinfo_init(void)
 {
@@ -409,6 +501,12 @@ static void kinfo_init(void)
     kinfo.wakeselect = (void *)kcb_wakeselect;
     kinfo.denyshare = (void *)kcb_denyshare;
     kinfo.denylock = (void *)kcb_denylock;
+    spr_ext.magic = SPRINT_EXT_MAGIC;
+    spr_ext.version = 1;
+    spr_ext.confdir = cnf_dir;
+    spr_ext.tosio = (void *)kcb_tosio;
+    spr_ext.every_second = (void *)kcb_everysec;
+    kinfo.sprint = &spr_ext;
 }
 
 /* ---------------- loading ---------------- */
@@ -582,15 +680,22 @@ static long walk(const char *abs, fcookie *out, char *last, short follow,
         if ((!final || last || follow) &&
             xcall((void *)nx.fs->getxattr, "ll", &nx, &x) == E_OK &&
             (x.mode & MFS_S_IFMT) == MFS_S_IFLNK) {
-            /* splice the link's text into the path and start again */
-            char target[PATH_MAX], np[PATH_MAX * 2], fixed[PATH_MAX];
+            /* splice the link's text into the path and start again.  Not
+             * on the stack: links to links come through here again. */
+            struct {
+                char target[PATH_MAX], np[PATH_MAX * 2], fixed[PATH_MAX];
+            } *w = kmalloc(sizeof(*w));
+            char *target = w->target, *np = w->np, *fixed = w->fixed;
             long l;
 
-            r = xcall((void *)nx.fs->readlink, "llw", &nx, target, (long)sizeof(target));
+            r = w ? xcall((void *)nx.fs->readlink, "llw", &nx, target,
+                          (long)PATH_MAX) : ENSMEM;
             rel(&nx);
             rel(&cur);
-            if (r < 0)
+            if (r < 0) {
+                kfree(w);
                 return r;
+            }
             if (target[0] && target[1] == ':') {
                 kstrcpy(np, target);
             } else if (target[0] == '\\' || target[0] == '/') {
@@ -603,18 +708,22 @@ static long walk(const char *abs, fcookie *out, char *last, short follow,
                 kstrcat(np, target);
             }
             l = kstrlen(np);
-            kstrncpy(np + l, e, sizeof(np) - l - 1);
+            kstrncpy(np + l, e, sizeof(w->np) - l - 1);
+            np[sizeof(w->np) - 1] = 0;
             if (last) {
+                if (kstrlen(np) + kstrlen(last) + 2 > (long)sizeof(w->np)) {
+                    kfree(w);
+                    return ERANGE;
+                }
                 kstrcat(np, "\\");
                 kstrcat(np, last);
             }
-            np[sizeof(np) - 1] = 0;
             r = make_abs(np, fixed);
-            if (r < 0)
-                return r;
-            if (fixed[0] != abs[0])
-                return ENSAME;          /* links to other drives: later */
-            return walk(fixed, out, last, follow, depth + 1);
+            if (r >= 0)                 /* links to other drives: later */
+                r = fixed[0] != abs[0] ? ENSAME :
+                    walk(fixed, out, last, follow, depth + 1);
+            kfree(w);
+            return r;
         }
         rel(&cur);
         cur = nx;

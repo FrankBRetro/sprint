@@ -112,6 +112,9 @@ if [ $install = 1 ]; then
     cp sprwin/sprwin.prg "$DRIVE/SPRINT/SPRWIN.PRG" &&
     cp tests/sprtest.ttp "$DRIVE/sprtest.ttp" &&
     cp xfs/ramfs.xfs "$DRIVE/SPRINT/ramfs.xfs" || die "install failed"
+    [ ! -f ext2/e2tool.ttp ] || cp ext2/e2tool.ttp "$DRIVE/e2tool.ttp" || die "install failed"
+    cp tools/test.sh tools/speed.sh "$DRIVE/" || die "install failed"
+    [ ! -f ext2/ext2.xfs ] || cp ext2/ext2.xfs "$DRIVE/SPRINT/ext2.xfs" || die "install failed"
 fi
 
 # DEBUG_LEVEL is the one line of SPRINT.CNF this script changes

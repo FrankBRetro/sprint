@@ -35,7 +35,8 @@ KC      := main proc sched lock exec signal mem kmalloc file pipe con \
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp \
+     ext2/ext2.xfs
 
 src/%.o: src/%.S src/asm.h
 	$(CC) $(KCFLAGS) -c $< -o $@
@@ -63,6 +64,17 @@ tests/sprtest.ttp: tests/sprtest.c
 	$(CC) $(UCFLAGS) -o $@ tests/sprtest.c
 	$(STRIP) $@
 
+# ext2 images on plain TOS (e2check.c includes e2core.c)
+ext2/e2tool.ttp: ext2/e2tool.c ext2/e2img.c ext2/e2img.h ext2/e2check.c \
+                 ext2/e2check.h ext2/e2core.c ext2/e2core.h
+	$(CC) $(UCFLAGS) -o $@ ext2/e2tool.c ext2/e2img.c ext2/e2check.c
+	$(STRIP) $@
+
+ext2/ext2.xfs: ext2/ext2xfs.c ext2/e2check.c ext2/e2check.h ext2/e2core.c \
+               ext2/e2core.h src/mintfs.h
+	$(CC) $(XFSFLAGS) -nostdlib -nostartfiles -o $@ ext2/ext2xfs.c -lgcc
+	$(STRIP) $@
+
 # Boot drive layout, all names 8.3
 dist: all
 	mkdir -p dist/AUTO dist/SPRINT
@@ -72,9 +84,11 @@ dist: all
 	cp COPYING dist/SPRINT/COPYING
 	cp tests/sprtest.ttp dist/SPRINT/SPRTEST.TTP
 	cp xfs/ramfs.xfs dist/SPRINT/RAMFS.XFS
+	cp ext2/e2tool.ttp dist/SPRINT/E2TOOL.TTP
+	cp ext2/ext2.xfs dist/SPRINT/EXT2.XFS
 
 clean:
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all dist clean

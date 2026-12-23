@@ -76,6 +76,7 @@
 #define S_ROCOMPAT  100
 #define S_UUID      104
 #define S_LABEL     120
+#define S_LASTMNT   136        /* 64 bytes: where it was mounted last       */
 
 #define INCOMPAT_OK 0x0002UL        /* file type in directory entries     */
 #define ROCOMPAT_OK 0x0003UL        /* sparse superblocks, large files    */
@@ -104,6 +105,9 @@
 #define I_ACL    104
 #define I_SIZEHI 108
 #define FL_INDEX 0x1000UL
+/* inodes laid out in ways this code does not know: compressed, encrypted,
+ * extents, data in the inode, names without case */
+#define FL_ALIEN 0x50080e04UL
 
 struct inode {
     e2u32 ino;
@@ -184,6 +188,7 @@ static short flush(struct e2fs *fs)
                 b->cls = 0;
             }
         }
+    fs->gone = 0;
     return E2_OK;
 }
 
@@ -315,6 +320,8 @@ static short ilive(struct e2fs *fs, e2u32 ino, struct inode *ip)
     short e = iget(fs, ino, ip);
     if (e < 0)
         return e;
+    if (g32(ip->r + I_FLAGS) & FL_ALIEN)
+        return E2_EFORMAT;
     return g16(ip->r + I_MODE) == 0 ? E2_ENOENT : E2_OK;
 }
 
@@ -337,6 +344,45 @@ static short hasblocks(struct inode *ip)
     /* a short symbolic link is kept in the inode */
     return f == E2_S_IFLNK && (g32(ip->r + I_SIZE) >= 60 ||
                                (!ea && g32(ip->r + I_BLOCKS) != 0));
+}
+
+/* ---------------- in use, and clean ---------------- */
+
+/* The superblock is the 1024 bytes at offset 1024. */
+static short sb_write(struct e2fs *fs)
+{
+    e2u32 sblk = 1024 / fs->bs;
+    short e = 0;
+    struct e2buf *b;
+
+    if (sblk) {
+        return fs->dev->write(fs->dev->ctx, 1, 1, 1024, fs->sb) < 0 ? E2_EIO : E2_OK;
+    }
+    /* inside block 0, which bget() does not hand out: borrow a buffer */
+    b = bget(fs, fs->gdblk, 1, &e);
+    if (!b)
+        return e;
+    if (fs->dev->read(fs->dev->ctx, 0, 1, fs->bs, b->data) < 0)
+        e = E2_EIO;
+    copy(b->data + 1024, fs->sb, 1024);
+    if (e == 0 && fs->dev->write(fs->dev->ctx, 0, 1, fs->bs, b->data) < 0)
+        e = E2_EIO;
+    b->hold = 0;
+    b->blk = 0;
+    b->cls = 0;
+    return e;
+}
+
+/* every function that changes something calls this first */
+static short modify(struct e2fs *fs)
+{
+    if (fs->rdonly)
+        return E2_EROFS;
+    if (fs->changed)
+        return E2_OK;
+    fs->changed = 1;
+    p16(fs->sb + S_STATE, (e2u16)(g16(fs->sb + S_STATE) & ~1));
+    return sb_write(fs);
 }
 
 /* ---------------- giving back ---------------- */
@@ -499,6 +545,8 @@ static short commit(struct e2fs *fs)
                              (fmt(&in) == E2_S_IFDIR ? 0x40000000UL : 0UL);
                 e = idelete(fs, &in);
             } else {
+                if (g16(in.r + I_LINKS) == 0)
+                    fs->orphans++;
                 e = iputback(fs, &in);
             }
             if (e < 0)
@@ -927,8 +975,8 @@ e2s32 e2_write(struct e2fs *fs, e2u32 ino, e2u32 pos, const void *buf, e2u32 n)
     e2s32 r;
     short e;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((e = ilive(fs, ino, &in)) < 0)
         return e;
     if (fmt(&in) != E2_S_IFREG)
@@ -948,6 +996,12 @@ e2s32 e2_write(struct e2fs *fs, e2u32 ino, e2u32 pos, const void *buf, e2u32 n)
     r = rdwr(fs, &in, pos, (e2u8 *)buf, n, 1);
     if (r > 0 && pos + (e2u32)r > g32(in.r + I_SIZE))
         p32(in.r + I_SIZE, pos + (e2u32)r);
+    if (r < (e2s32)n) {
+        /* full: give back what was taken for the part that did not fit */
+        e = trunc_blocks(fs, &in, (g32(in.r + I_SIZE) + fs->bs - 1) / fs->bs);
+        if (e < 0)
+            return e;
+    }
     p32(in.r + I_MTIME, fs->now);
     p32(in.r + I_CTIME, fs->now);
     if ((e = iputback(fs, &in)) < 0)
@@ -961,8 +1015,8 @@ short e2_truncate(struct e2fs *fs, e2u32 ino, e2u32 size)
     e2u32 old, blk, goal = 0;
     short e, fresh;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if (size > 0x7fffffffUL)
         return E2_EFBIG;
     if (pending(fs, ino) && (e = commit(fs)) < 0)
@@ -1008,17 +1062,25 @@ short e2_release(struct e2fs *fs, e2u32 ino)
         return e;
     if (g16(in.r + I_MODE) == 0 || g16(in.r + I_LINKS) != 0)
         return E2_OK;
-    if ((e = flush(fs)) < 0)
+    if ((e = modify(fs)) < 0 || (e = flush(fs)) < 0)
         return e;
+    if (fs->orphans)
+        fs->orphans--;
     return idelete1(fs, &in);
 }
 
 /* ---------------- names ---------------- */
 
+static short alnum(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+/* allowed in a name that is 8.3 already */
 static short tosch(char c)
 {
     const char *s = "_-!#$%&@()";
-    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+    if (alnum(c))
         return 1;
     while (*s)
         if (*s++ == c)
@@ -1026,15 +1088,26 @@ static short tosch(char c)
     return 0;
 }
 
-static short alnum(char c)
+/* The hash of a name.  It is part of the format now: never change it. */
+static e2u32 hash(const char *name, short len)
 {
-    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    e2u32 h = 5381;
+
+    while (len--) {
+        char c = *name++;
+        if (c >= 'a' && c <= 'z')
+            c = (char)(c - 32);
+        h = ((h << 5) + h) ^ (e2u8)c;
+    }
+    h &= 0xffffffffUL;
+    h ^= h >> 15;
+    return h % 1679616UL;           /* 36 ^ 4 */
 }
 
 short e2_short(const char *name, short len, char *out)
 {
-    short i, dot = -1, o = 0, ok = 1;
-    e2u32 h = 2166136261UL;
+    short i, dot = -1, o = 0, ok = len <= 12;
+    e2u32 h;
 
     if (name[0] == '.' && (len == 1 || (len == 2 && name[1] == '.'))) {
         for (i = 0; i < len; i++)
@@ -1047,7 +1120,7 @@ short e2_short(const char *name, short len, char *out)
             if (dot >= 0)
                 ok = 0;             /* two dots */
             dot = i;
-        } else if (!tosch(up(name[i]))) {
+        } else if (ok && !tosch(up(name[i]))) {
             ok = 0;
         }
     }
@@ -1063,21 +1136,17 @@ short e2_short(const char *name, short len, char *out)
         out[len] = 0;
         return 0;
     }
-    for (i = 0; i < len; i++) {
-        h ^= (e2u8)up(name[i]);
-        h = (h * 16777619UL) & 0xffffffffUL;
-    }
-    h ^= h >> 16;
+    h = hash(name, len);
     if (dot <= 0)
         dot = len;
     for (i = 0; i < dot && o < 4; i++)
         if (alnum(up(name[i])))
             out[o++] = up(name[i]);
-    h %= 1679616UL;                 /* 36 ^ 4 */
     for (i = 3; i >= 0; i--) {
-        short d = (short)(h % 36);
+        e2u32 q = h / 36;
+        short d = (short)(h - q * 36);
         out[o + i] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
-        h /= 36;
+        h = q;
     }
     o += 4;
     {
@@ -1092,6 +1161,26 @@ short e2_short(const char *name, short len, char *out)
     }
     out[o] = 0;
     return 1;
+}
+
+/* Is want[] the short form of the name?  Most are not, and that shows in
+ * the first letters: those are the same in both. */
+static short isshort(const char *name, short len, const char *want)
+{
+    char sh[13];
+    short i;
+
+    for (i = 0; i < 4 && i < len; i++) {
+        char c = up(name[i]);
+        if (!alnum(c))
+            break;
+        if (c != want[i])
+            return 0;
+    }
+    e2_short(name, len, sh);
+    for (i = 0; sh[i] && sh[i] == want[i]; i++)
+        ;
+    return sh[i] == want[i];
 }
 
 static short goodname(const char *s)
@@ -1144,7 +1233,7 @@ static short dfind(struct e2fs *fs, struct inode *dp, const char *name, short le
 {
     e2u32 l, nb = g32(dp->r + I_SIZE) / fs->bs, off, prev, goal = 0, blk;
     short e = 0, fresh, rank = 0, r;
-    char want[13], sh[13];
+    char want[13];
     struct e2buf *b;
 
     if (mode == M_CLASH)
@@ -1178,9 +1267,7 @@ static short dfind(struct e2fs *fs, struct inode *dp, const char *name, short le
                     r = 2;
             }
             if (!r && want[0] && rank == 0) {
-                e2_short((const char *)d + 8, d[6], sh);
-                if (slen(sh) == slen(want) && same(sh, want, slen(want), 0))
-                    r = 1;
+                r = isshort((const char *)d + 8, d[6], want);
             }
             if (r > rank) {
                 rank = r;
@@ -1231,6 +1318,10 @@ static short dadd(struct e2fs *fs, struct inode *dp, const char *name, short len
     struct e2buf *b;
     e2u8 *d;
 
+    /* A name that was taken out of another block of this directory may be
+     * the very one that comes in now: out first, or a crash leaves two. */
+    if ((fs->gone == dp->ino || fs->gone == 1) && (e = flush(fs)) < 0)
+        return e;
     need = 8 + (((e2u32)len + 3) & ~3UL);
     goal = fs->first + (dp->ino - 1) / fs->ipg * fs->bpg;
     for (l = 0; ; l++) {
@@ -1303,6 +1394,7 @@ static short dremove(struct e2fs *fs, struct inode *dp, struct slot *s)
         p32(b->data + s->off, 0);
     mark(b, C_DIR);
     bput(b);
+    fs->gone = fs->gone == 0 || fs->gone == dp->ino ? dp->ino : 1;
     return dtouch(fs, dp);
 }
 
@@ -1368,9 +1460,11 @@ short e2_hidden(struct e2fs *fs, e2u32 dir, const char *name)
 {
     struct inode di;
     struct slot a, b;
-    short e = idir(fs, dir, &di), n = slen(name);
+    short e, n = slen(name);
 
-    if (e < 0)
+    if (fs->ours)
+        return 0;
+    if ((e = idir(fs, dir, &di)) < 0)
         return e;
     if ((e = dfind(fs, &di, name, n, M_EXACT, &a)) <= 0)
         return e < 0 ? e : E2_ENOENT;
@@ -1402,8 +1496,8 @@ static short newnode(struct e2fs *fs, e2u32 dir, const char *name, e2u16 mode,
 {
     short e, n;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((n = goodname(name)) < 0)
         return n;
     /* links and parents that are about to go must not be counted on */
@@ -1559,8 +1653,8 @@ short e2_link(struct e2fs *fs, e2u32 ino, e2u32 dir, const char *name)
     e2u32 at;
     short e, n;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((n = goodname(name)) < 0)
         return n;
     if ((pending(fs, ino) || pending(fs, dir)) && (e = commit(fs)) < 0)
@@ -1592,8 +1686,8 @@ short e2_unlink(struct e2fs *fs, e2u32 dir, const char *name)
     struct slot s;
     short e, n;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((n = goodname(name)) < 0)
         return n;
     if ((e = idir(fs, dir, &di)) < 0)
@@ -1654,8 +1748,8 @@ short e2_rmdir(struct e2fs *fs, e2u32 dir, const char *name)
     struct slot s;
     short e, n;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((n = goodname(name)) < 0)
         return n;
     if (fs->nun > E2_NUNLINK - 3 && (e = commit(fs)) < 0)
@@ -1697,26 +1791,31 @@ static short above(struct e2fs *fs, e2u32 what, e2u32 where)
 short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
                 const char *nname)
 {
-    struct inode od, nd, in, tg;
+    /* two inodes at a time: this runs on small kernel stacks.  'in' is the
+     * old directory, then the file, the one in its way, the file again, and
+     * at the end the old directory */
+    struct inode nd, in;
     struct slot os, ns;
     struct e2buf *b;
     e2u32 at, victim = 0;
     short e, on = slen(oname), nn, isdir, self;
+    e2u16 mode;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((e = goodname(oname)) < 0 || (nn = goodname(nname)) < 0)
         return E2_ENAME;
     if ((fs->nun > E2_NUNLINK - 5 || pending(fs, ndir) || pending(fs, odir)) &&
         (e = commit(fs)) < 0)
         return e;
-    if ((e = idir(fs, odir, &od)) < 0 || (e = idir(fs, ndir, &nd)) < 0)
+    if ((e = idir(fs, odir, &in)) < 0 || (e = idir(fs, ndir, &nd)) < 0)
         return e;
-    if ((e = dfind(fs, &od, oname, on, M_ANY, &os)) <= 0)
+    if ((e = dfind(fs, &in, oname, on, M_ANY, &os)) <= 0)
         return e < 0 ? e : E2_ENOENT;
     if ((e = ilive(fs, os.ino, &in)) < 0)
         return e;
     isdir = fmt(&in) == E2_S_IFDIR;
+    mode = g16(in.r + I_MODE);
     if (isdir && odir != ndir) {
         if ((e = above(fs, os.ino, ndir)) != 0)
             return e < 0 ? e : E2_EINVAL;
@@ -1727,16 +1826,30 @@ short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
     if ((e = dfind(fs, &nd, nname, nn, M_CLASH, &ns)) < 0)
         return e;
     self = e && ns.blk == os.blk && ns.off == os.off;
+    if (self && on == nn) {
+        /* to its own name: only if the spelling changes, and then in place */
+        if (!(b = bget(fs, os.blk, 1, &e)))
+            return e;
+        if (same((char *)b->data + os.off + 8, nname, nn, 1)) {
+            copy(b->data + os.off + 8, nname, (e2u32)nn);
+            mark(b, C_DIR);
+            bput(b);
+            if ((e = idir(fs, odir, &in)) < 0)
+                return e;
+            return dtouch(fs, &in);
+        }
+        bput(b);
+    }
     if (e && !self) {
         if ((e = vacant(fs, &nd, nname, nn)) != E2_EEXIST)
             return e;
         if (ns.ino == os.ino)
             return E2_OK;           /* two names of one file: nothing to do */
-        if ((e = ilive(fs, ns.ino, &tg)) < 0)
+        if ((e = ilive(fs, ns.ino, &in)) < 0)
             return e;
-        if (isdir != (fmt(&tg) == E2_S_IFDIR))
+        if (isdir != (fmt(&in) == E2_S_IFDIR))
             return isdir ? E2_ENOTDIR : E2_EISDIR;
-        if (isdir && (e = dempty(fs, &tg)) <= 0)
+        if (isdir && (e = dempty(fs, &in)) <= 0)
             return e < 0 ? e : E2_ENOTEMPTY;
         victim = ns.ino;
     }
@@ -1748,6 +1861,8 @@ short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
     }
     /* While both names exist the file has two links: whoever stops the
      * machine now loses nothing. */
+    if ((e = ilive(fs, os.ino, &in)) < 0)
+        return e;
     add16(in.r + I_LINKS, 1);
     if ((e = iputback(fs, &in)) < 0)
         return e;
@@ -1758,13 +1873,13 @@ short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
             return e;
         p32(b->data + ns.off, os.ino);
         if (g32(fs->sb + S_INCOMPAT) & 2)
-            b->data[ns.off + 7] = ftype(g16(in.r + I_MODE));
+            b->data[ns.off + 7] = ftype(mode);
         copy(b->data + ns.off + 8, nname, (e2u32)nn);
         mark(b, C_DIR);
         bput(b);
         if ((e = dtouch(fs, &nd)) < 0)
             return e;
-    } else if ((e = dadd(fs, &nd, nname, nn, os.ino, g16(in.r + I_MODE), &at)) < 0) {
+    } else if ((e = dadd(fs, &nd, nname, nn, os.ino, mode, &at)) < 0) {
         unref(fs, os.ino);
         if (isdir && odir != ndir)
             unref(fs, ndir);
@@ -1787,7 +1902,7 @@ short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
             return e;
     }
     /* find it again: the new entry may have been cut out of the old one */
-    if ((e = idir(fs, odir, &od)) < 0)
+    if ((e = idir(fs, odir, &in)) < 0)
         return e;
     {
         e2u32 off, prev, stop = 0;
@@ -1806,7 +1921,7 @@ short e2_rename(struct e2fs *fs, e2u32 odir, const char *oname, e2u32 ndir,
         if (!stop)
             return E2_EFORMAT;
     }
-    if ((e = dremove(fs, &od, &os)) < 0)
+    if ((e = dremove(fs, &in, &os)) < 0)
         return e;
     if ((e = unref(fs, os.ino)) < 0)
         return e;
@@ -1848,8 +1963,8 @@ short e2_setattr(struct e2fs *fs, e2u32 ino, e2u16 mode, e2u16 uid, e2u16 gid,
     struct inode in;
     short e;
 
-    if (fs->rdonly)
-        return E2_EROFS;
+    if ((e = modify(fs)) < 0)
+        return e;
     if ((e = ilive(fs, ino, &in)) < 0)
         return e;
     p16(in.r + I_MODE, (e2u16)(fmt(&in) | (mode & 07777)));
@@ -1871,31 +1986,6 @@ void e2_df(struct e2fs *fs, e2u32 *blocks, e2u32 *bfree_, e2u32 *inodes, e2u32 *
     *bfree_ = f;
     *inodes = fs->ninodes;
     *ifree_ = g32(fs->sb + S_FINODES);
-}
-
-/* The superblock is the 1024 bytes at offset 1024. */
-static short sb_write(struct e2fs *fs)
-{
-    e2u32 sblk = 1024 / fs->bs;
-    short e = 0;
-    struct e2buf *b;
-
-    if (sblk) {
-        return fs->dev->write(fs->dev->ctx, 1, 1, 1024, fs->sb) < 0 ? E2_EIO : E2_OK;
-    }
-    /* inside block 0, which bget() does not hand out: borrow a buffer */
-    b = bget(fs, fs->gdblk, 1, &e);
-    if (!b)
-        return e;
-    if (fs->dev->read(fs->dev->ctx, 0, 1, fs->bs, b->data) < 0)
-        e = E2_EIO;
-    copy(b->data + 1024, fs->sb, 1024);
-    if (e == 0 && fs->dev->write(fs->dev->ctx, 0, 1, fs->bs, b->data) < 0)
-        e = E2_EIO;
-    b->hold = 0;
-    b->blk = 0;
-    b->cls = 0;
-    return e;
 }
 
 short e2_sync(struct e2fs *fs)
@@ -1922,14 +2012,45 @@ short e2_sync(struct e2fs *fs)
 
 short e2_unmount(struct e2fs *fs)
 {
-    short e = e2_sync(fs);
+    return e2_idle(fs);
+}
 
-    if (e < 0 || fs->rdonly)
+short e2_idle(struct e2fs *fs)
+{
+    short e;
+
+    if (fs->rdonly || !fs->changed)
+        return E2_OK;
+    if ((e = e2_sync(fs)) < 0)
         return e;
+    if (fs->orphans)
+        return E2_OK;           /* their space is not free yet: not clean */
     if (!fs->unclean)
         p16(fs->sb + S_STATE, (e2u16)(g16(fs->sb + S_STATE) | 1));
     p32(fs->sb + S_WTIME, fs->now);
-    return sb_write(fs);
+    if ((e = sb_write(fs)) < 0)
+        return e;
+    fs->changed = 0;
+    return E2_OK;
+}
+
+void e2_getlabel(struct e2fs *fs, char *out)
+{
+    copy(out, fs->sb + S_LABEL, 16);
+    out[16] = 0;
+}
+
+short e2_setlabel(struct e2fs *fs, const char *label)
+{
+    short i, e = modify(fs);
+
+    if (e < 0)
+        return e;
+    zero(fs->sb + S_LABEL, 16);
+    for (i = 0; i < 16 && label[i]; i++)
+        fs->sb[S_LABEL + i] = (e2u8)label[i];
+    fs->meta_dirty = 1;
+    return E2_OK;
 }
 
 static e2u32 al4(e2u32 n) { return (n + 3) & ~3UL; }
@@ -1967,6 +2088,8 @@ short e2_mount(struct e2fs *fs, struct e2dev *dev, short flags, void *mem,
         if ((g32(fs->sb + S_COMPAT) & 4) && !fs->rdonly)
             return E2_EFEATURE;             /* a journal: ext3 */
         fs->isize = g16(fs->sb + S_ISIZE);
+        if (g32(fs->sb + S_FIRSTINO) != 11)
+            return E2_EFORMAT;
     } else {
         fs->isize = 128;
         zero(fs->sb + S_COMPAT, 12);
@@ -1989,10 +2112,10 @@ short e2_mount(struct e2fs *fs, struct e2dev *dev, short flags, void *mem,
     fs->gdblk = fs->first + 1;
     fs->gdn = (fs->groups * 32 + fs->bs - 1) / fs->bs;
 
-    i = (e2u32)((__SIZE_TYPE__)m & 3);
+    i = (e2u32)((__SIZE_TYPE__)m & 7);
     if (i) {
-        m += 4 - i;
-        memlen -= 4 - i;
+        m += 8 - i;
+        memlen -= 8 - i;
     }
     need = fs->gdn * fs->bs;
     if (memlen < need)
@@ -2027,12 +2150,15 @@ short e2_mount(struct e2fs *fs, struct e2dev *dev, short flags, void *mem,
         if (!fs->rdonly && !(flags & E2_FORCE))
             return E2_ECHECK;
     }
-    if (!fs->rdonly) {
-        p16(fs->sb + S_STATE, (e2u16)(g16(fs->sb + S_STATE) & ~1));
-        p32(fs->sb + S_MTIME, now);
-        add16(fs->sb + S_MNT, 1);
-        return sb_write(fs);
-    }
+    /* Linux puts the folder it mounts it on here.  While our own mark is
+     * there no other program has made files in it, so no folder has two
+     * names with the same short form. */
+    fs->ours = 1;
+    for (i = 0; i < 7; i++)
+        if (fs->sb[S_LASTMNT + i] != (e2u8)"SpriNT"[i])
+            fs->ours = 0;
+    p32(fs->sb + S_MTIME, now);         /* written with the first change */
+    add16(fs->sb + S_MNT, 1);
     return E2_OK;
 }
 
@@ -2186,6 +2312,7 @@ again:
         p32(sb + S_INCOMPAT, 2);
         p32(sb + S_ROCOMPAT, 1);
         copy(sb + S_UUID, uuid, 16);
+        copy(sb + S_LASTMNT, "SpriNT", 6);
         for (i = 0; i < 16 && label && label[i]; i++)
             sb[S_LABEL + i] = (e2u8)label[i];
         if (g == 0) {

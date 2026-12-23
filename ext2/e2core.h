@@ -88,6 +88,8 @@ struct e2fs {
     void *use_ctx;
     short rdonly;
     short unclean;          /* was not unmounted cleanly                  */
+    short changed;          /* marked "in use" on the disk since the last
+                             * e2_idle()                                  */
     /* private from here */
     e2u32 nblocks, ninodes, first, bpg, ipg, isize, groups, ptrs;
     e2u32 gdblk, gdn;       /* where the group descriptors are            */
@@ -102,6 +104,9 @@ struct e2fs {
     e2u32 un[E2_NUNLINK];
     short nun;
     short committing;
+    short orphans;          /* deleted files that are still open          */
+    short ours;             /* only this code has written to it           */
+    e2u32 gone;             /* directory that lost a name not yet written; 1: several */
 };
 
 struct e2stat {
@@ -138,6 +143,12 @@ short e2_mount(struct e2fs *fs, struct e2dev *dev, short flags, void *mem,
                e2u32 memlen, e2u32 now);
 short e2_sync(struct e2fs *fs);
 short e2_unmount(struct e2fs *fs);
+/* Nothing has happened for a while: write everything and mark the file
+ * system clean, so that the machine can be switched off.  The next change
+ * marks it in use again. */
+short e2_idle(struct e2fs *fs);
+void e2_getlabel(struct e2fs *fs, char *out);       /* 17 bytes */
+short e2_setlabel(struct e2fs *fs, const char *label);
 
 short e2_stat(struct e2fs *fs, e2u32 ino, struct e2stat *st);
 short e2_setattr(struct e2fs *fs, e2u32 ino, e2u16 mode, e2u16 uid, e2u16 gid,

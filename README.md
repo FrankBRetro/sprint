@@ -17,7 +17,7 @@ Public License, version 2 or (at your option) any later version — see
 | Phase | Contents | State |
 |---|---|---|
 | 1 | Boot, preemptive scheduler, processes (Pexec all modes, Pfork, Pvfork, Pwait3/Pwaitpid), signals, memory (Malloc/Mxalloc/Maddalt, TT RAM), GEMDOS/BIOS/XBIOS traps, TOS file systems via the ROM, pipes and named pipes, Fselect, Fcntl, Flock, Psemaphore, Pmsg, Talarm, Dopendir/Dreaddir, Fxattr, Dcntl, Dlock, cookie jar, MINT.CNF, FPU context switching, SprWin | **done**: boots and runs XGEM, MSH, MSTerm, Task Manager; passes all 39 self tests in Hatari |
-| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (46 tests: 45 pass, the interactive ^C test is skipped); kernel preemption and SprWin still to do |
+| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (47 tests: 46 pass, the interactive ^C test is skipped); kernel preemption and SprWin still to do |
 | 3 | 68030 PMMU memory protection (`MEMPROT=`, prgflags protection modes) | planned; regions already record their protection mode |
 
 Tested on 23 December 2026 in Hatari with the MultiTOS AES and desktop,
@@ -60,6 +60,10 @@ directories, symbolic links) written to that interface, both as a test and
 as an example.  Copy it next to `SPRINT.CNF` and reboot; `sprtest ramfs`
 exercises it.
 
+`EXT2.XFS` (`ext2/`) makes drives out of ext2 image files on TOS disks: names
+of over 100 characters, repaired by itself after a crash.  `E2TOOL.TTP` makes, fills
+and checks such images on plain TOS.  See `ext2/README.md`.
+
 ## Building
 
 Needs the MiNT cross toolchain (`m68k-atari-mint-gcc`, with gemlib for SprWin).
@@ -95,7 +99,8 @@ process 1.
 On a Mac, `tools/test-st.sh` and `tools/test-falcon.sh` build SpriNT, install
 it on a test drive (`drives/st`, `drives/falcon`: make your own, they are not
 in the repository), start Hatari and keep the logs in `logs/`; see
-`tools/hatari.sh` for the options.  `tools/fastload.py` sets the fastload flag
+`tools/hatari.sh` for the options.  In MShell there, `. c:/test.sh` runs all the
+tests.  `tools/fastload.py` sets the fastload flag
 on the programs in a folder.  By hand:
 
 1. Point Hatari's GEMDOS drive at `dist/`, or copy `dist/` onto a hard disk
@@ -161,5 +166,5 @@ doc/        DESIGN.md: architecture and the re-entrancy model
 tests/      SPRTEST, the self test
 tools/      scripts for testing in Hatari
 xfs/        RAMFS.XFS, the example file system
-ext2/       ext2 in an image file: the common code and its tests, so far
+ext2/       EXT2.XFS and E2TOOL.TTP: long file names in ext2 image files
 ```
