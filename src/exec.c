@@ -150,9 +150,45 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
     return bp;
 }
 
-static long rd(short h, void *buf, long n)
+/* The program file: of the ROM's file system or of a loaded one */
+struct prgfile {
+    struct fdesc *f;            /* NULL: ROM handle h */
+    short h;
+};
+
+static long prg_open(struct prgfile *pf, const char *path)
 {
-    return rom_dos("wwll", 0x3f, h, n, buf);
+    long r;
+
+    pf->f = NULL;
+    if (xfs_drive(path[0] - 'A'))
+        return xfs_open(path, O_RDONLY, 0, 0, &pf->f);
+    r = rom_dos("wlw", 0x3d, path, 0);
+    pf->h = (short)r;
+    return r < 0 ? r : E_OK;
+}
+
+static long rd(struct prgfile *pf, void *buf, long n)
+{
+    if (pf->f)
+        return pf->f->ops->read(pf->f, buf, n);
+    return rom_dos("wwll", 0x3f, pf->h, n, buf);
+}
+
+static void prg_seek(struct prgfile *pf, long pos)
+{
+    if (pf->f)
+        pf->f->ops->lseek(pf->f, pos, 0);
+    else
+        rom_dos("wlww", 0x42, pos, pf->h, 0);
+}
+
+static void prg_close(struct prgfile *pf)
+{
+    if (pf->f)
+        fdesc_put(pf->f, curproc->pid);
+    else
+        rom_dos("ww", 0x3e, pf->h);
 }
 
 /* Load a program file into a fresh TPA.  Caller holds the big lock. */
@@ -164,24 +200,23 @@ static long load_prg(const char *name, const char *cmd, const char *env,
     struct prghdr h;
     struct basepage *bp;
     long r, need;
-    short fh;
+    struct prgfile fh;
     uchar *tb;
 
     r = make_abs(name, path);
     if (r < 0)
         return r;
-    r = rom_dos("wlw", 0x3d, path, 0);
+    r = prg_open(&fh, path);
     if (r < 0)
         return r;
-    fh = (short)r;
-    if (rd(fh, &h, 28) != 28 || h.magic != 0x601a) {
-        rom_dos("ww", 0x3e, fh);
+    if (rd(&fh, &h, 28) != 28 || h.magic != 0x601a) {
+        prg_close(&fh);
         return EPLFMT;
     }
     need = 256 + h.tlen + h.dlen + h.blen;
     bp = make_bp(cmd, env, h.prgflags, need, tpa, envr);
     if (!bp) {
-        rom_dos("ww", 0x3e, fh);
+        prg_close(&fh);
         return ENSMEM;
     }
     tb = (uchar *)bp->p_tbase;
@@ -191,14 +226,14 @@ static long load_prg(const char *name, const char *cmd, const char *env,
     bp->p_bbase = bp->p_dbase + h.dlen;
     bp->p_blen = h.blen;
 
-    if (rd(fh, tb, h.tlen + h.dlen) != h.tlen + h.dlen) {
+    if (rd(&fh, tb, h.tlen + h.dlen) != h.tlen + h.dlen) {
         r = EPLFMT;
         goto fail;
     }
     if (h.absflag == 0) {
         long first;
-        rom_dos("wlww", 0x42, 28 + h.tlen + h.dlen + h.slen, fh, 0);
-        if (rd(fh, &first, 4) == 4 && first != 0) {
+        prg_seek(&fh, 28 + h.tlen + h.dlen + h.slen);
+        if (rd(&fh, &first, 4) == 4 && first != 0) {
             ulong base = (ulong)tb;
             uchar *addr = tb + first;
             uchar *last = tb + h.tlen + h.dlen - 4;
@@ -217,7 +252,7 @@ static long load_prg(const char *name, const char *cmd, const char *env,
             }
             *(ulong *)addr += base;
             for (;;) {
-                n = rd(fh, buf, size);
+                n = rd(&fh, buf, size);
                 if (n <= 0)
                     break;
                 for (i = 0; i < n; i++) {
@@ -239,7 +274,7 @@ static long load_prg(const char *name, const char *cmd, const char *env,
         }
     }
 relocated:
-    rom_dos("ww", 0x3e, fh);
+    prg_close(&fh);
     /* clear BSS, and the rest of the TPA unless fastload is set */
     if (h.prgflags & 1)
         kmemset(bp->p_bbase, 0, h.blen);
@@ -249,7 +284,7 @@ relocated:
     *bpout = bp;
     return E_OK;
 fail:
-    rom_dos("ww", 0x3e, fh);
+    prg_close(&fh);
     mem_free_region(*tpa);
     mem_free_region(*envr);
     return r;

@@ -866,7 +866,8 @@ long pipe_open_named(const char *name, short mode, short create, short attr)
         kstrcpy(p->name, name);
         p->named = 1;
         p->oneway = (attr & 0x01) != 0;
-        p->tty = (attr & 0x02) || !kstrnicmp(name, "TTY", 3);
+        /* FA_SYSTEM: a terminal.  (FA_HIDDEN, 0x02, is something else.) */
+        p->tty = (attr & 0x04) || !kstrnicmp(name, "TTY", 3);
         f = end_new(p, 0, O_RDWR);
         if (!f) {
             kfree(p);

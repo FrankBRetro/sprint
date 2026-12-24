@@ -728,6 +728,30 @@ static int t_named_pipe(void)
     return n == 2 && buf[0] == 'o' && buf[1] == 'k' && st == 0 ? PASS : FAIL;
 }
 
+/* Attribute 4 (system) makes a pipe a terminal: seeking gives 0, by which
+ * libcmini's isatty() goes, and the terminal calls work.  Others do not. */
+static int t_tty_pipe(void)
+{
+    char sg[6];
+    long h, t, g, s0, s1;
+
+    h = Fcreate("U:\\PIPE\\SPRTEST1", 0x04);
+    if (h < 0) { note("Fcreate %ld", h); return FAIL; }
+    t = Fseek(1L, (short)h, 0);
+    g = Fcntl((short)h, (long)sg, ('T' << 8) | 0);      /* TIOCGETP */
+    Fclose((short)h);
+    h = Fcreate("U:\\PIPE\\SPRTEST2", 0);
+    if (h < 0) { note("Fcreate %ld", h); return FAIL; }
+    s0 = Fseek(1L, (short)h, 0);
+    Fclose((short)h);
+    h = Fcreate("U:\\PIPE\\SPRTEST3", 0x02);
+    if (h < 0) { note("Fcreate %ld", h); return FAIL; }
+    s1 = Fseek(1L, (short)h, 0);
+    Fclose((short)h);
+    note("terminal: Fseek %ld, TIOCGETP %ld; others: %ld %ld", t, g, s0, s1);
+    return t == 0 && g == 0 && s0 < 0 && s1 < 0 ? PASS : FAIL;
+}
+
 /* ------------------------------------------------------------------ */
 /* locks, semaphores, messages                                         */
 /* ------------------------------------------------------------------ */
@@ -1195,6 +1219,54 @@ static int have_ramfs(void)
 /* EXT2.XFS with an image as E: (see ext2/README.md) */
 #define XD "E:\\Folder of the self test"
 #define XF XD "\\Letter with a long name.text"
+/* No long name may ever get to a TOS drive */
+static int t_name83(void)
+{
+    unsigned char *dta = (unsigned char *)Fgetdta();
+    char name[14];
+    long h, r;
+
+    if (Dpathconf("C:\\", 3) != 12) { note("C: is not a TOS drive"); return SKIP; }
+    h = Fcreate("C:\\sprtest name.that is long.text", 0);
+    if (h < 0) { note("Fcreate %ld", h); return FAIL; }
+    Fclose((short)h);
+    r = Fsfirst("C:\\SPRTEST *.*", 0);
+    strncpy(name, (char *)dta + 30, 13);
+    name[13] = 0;
+    note("became [%s]", r ? "?" : name);
+    r = Fdelete("C:\\sprtest name.that is long.text");
+    if (r) { note("Fdelete %ld", r); return FAIL; }
+    return stricmp(name, "SPRTEST .THA") ? FAIL : PASS;
+}
+
+/* Pexec from a drive of a loaded file system */
+static int t_ext2_run(void)
+{
+    static const char prog[] = "E:\\Self test to run.ttp";
+    enum { SIZE = 8192 };
+    char cmd[128], *buf;
+    long in, on, n, r;
+
+    if (Dpathconf("E:\\", 3) != 124) { note("E: is not an ext2 image"); return SKIP; }
+    if (!self[0]) { note("own name unknown"); return SKIP; }
+    in = Fopen(self, 0);
+    if (in < 0) { note("%s: %ld", self, in); return SKIP; }
+    on = Fcreate(prog, 0);
+    buf = (char *)Malloc((long)SIZE);
+    if (on < 0 || !buf) { note("Fcreate %ld", on); return FAIL; }
+    while ((n = Fread((short)in, SIZE, buf)) > 0)
+        if (Fwrite((short)on, n, buf) != n)
+            break;
+    Mfree(buf);
+    Fclose((short)in);
+    Fclose((short)on);
+    make_cmd(cmd, "-c 5");
+    r = Pexec(0, prog, cmd, 0L);
+    Fdelete(prog);
+    note("copied %s, -c 5 -> %ld", n ? "badly" : "all", r);
+    return r == 5 && n == 0 ? PASS : FAIL;
+}
+
 static int t_ext2(void)
 {
     enum { SIZE = 9000 };
@@ -1393,6 +1465,7 @@ static const struct test tests[] = {
     { "selready",      t_select_ready,  "Fselect ready handles" },
     { "selwakeup",     t_select_wakeup, "Fselect woken by a writer" },
     { "namedpipe",     t_named_pipe,    "U:\\PIPE named pipe" },
+    { "ttypipe",       t_tty_pipe,      "U:\\PIPE with attribute 4: a terminal" },
     { "flock",         t_flock,         "Flock between processes" },
     { "semaphore",     t_semaphore,     "Psemaphore create/get/release" },
     { "semfair",       t_sem_fair,      "Psemaphore shared out equally" },
@@ -1413,6 +1486,8 @@ static const struct test tests[] = {
     { "ulink",         t_ulink,         "links in U: (Fsymlink, sln)" },
     { "ramfs",         t_ramfs,         "RAMFS.XFS on R: (loadable fs)" },
     { "ext2",          t_ext2,          "EXT2.XFS: an image as drive E:", 60 },
+    { "name83",        t_name83,        "long names cut to 8.3 on C:" },
+    { "ext2run",       t_ext2_run,      "a program on E: (ext2) runs", 60 },
     { "ctrlc",         t_ctrl_c,        "Control-C sends SIGINT (-i)" },
 };
 #define NTESTS (sizeof tests / sizeof tests[0])

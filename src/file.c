@@ -200,6 +200,31 @@ long make_abs_nf(const char *in, char *out)
 
 static long make_abs0(const char *in, char *out);
 
+/* A TOS drive only has 8.3 names, and the ROM is not to be trusted with
+ * anything else: cut every part of the path down, as MiNT does.  "My long
+ * name.text" is "My long .tex", "a.b.c" is "a.b". */
+static void clip83(char *path)
+{
+    char *s = path, *d = path;
+    short n = 0, max = 8;
+
+    for (; *s; s++) {
+        if (*s == '\\') {
+            n = 0;
+            max = 8;
+        } else if (*s == '.' && max == 8) {
+            n = 0;
+            max = 3;
+        } else if (*s == '.') {
+            max = 0;                    /* a second dot: that's it */
+            continue;
+        } else if (n++ >= max)
+            continue;
+        *d++ = *s;
+    }
+    *d = 0;
+}
+
 static long make_abs1(const char *in, char *out, short follow, short depth)
 {
     char np[PATH_MAX * 2];
@@ -214,7 +239,12 @@ static long make_abs1(const char *in, char *out, short follow, short depth)
         kstrcat(np, out + 2);
         return make_abs1(np, out, follow, depth + 1);
     }
-    if (drv != U_DRV || !out[3])
+    if (drv != U_DRV) {
+        if (!xfs_drive((short)drv))
+            clip83(out + 2);
+        return drv;
+    }
+    if (!out[3])
         return drv;
     rest = kstrchr(out + 3, '\\');
     i = ulink_find(out + 3, rest ? rest - (out + 3) : (long)kstrlen(out + 3));

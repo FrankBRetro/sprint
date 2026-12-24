@@ -89,7 +89,7 @@
 #define TIOCSPGRP  (('T' << 8) | 7)
 #define TIOCSWINSZ (('T' << 8) | 12)
 #endif
-#define FA_TTY 0x02                 /* Fcreate in U:\PIPE: a pseudo terminal */
+#define FA_TTY 0x04                 /* Fcreate in U:\PIPE: a pseudo terminal */
 #define TOSRUN "U:\\PIPE\\TOSRUN"
 
 struct wsize { short ws_row, ws_col, ws_xpixel, ws_ypixel; };
@@ -1325,7 +1325,8 @@ int main(int argc, char **argv)
     update_win_menu();
     menu_bar(menu, 1);
     graf_mouse(ARROW, NULL);
-    shel_write(9, 1, 0, NULL, NULL);       /* we understand AP_TERM */
+    if (aes_global[0] >= 0x0400)           /* older ones would start a program */
+        shel_write(9, 1, 0, NULL, NULL);   /* we understand AP_TERM */
     tosrun_open();
     if (start_cmd[0])
         tosrun_command(start_cmd);
