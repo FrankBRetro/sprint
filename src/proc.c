@@ -694,7 +694,8 @@ long s_ysconf(short n)
 
 long s_alert(const char *msg)
 {
-    kprintf("\r\nALERT: %s\r\n", msg ? msg : "");
+    if (msg && !kalert(msg))
+        kprintf("\r\nALERT: %s\r\n", msg);
     return E_OK;
 }
 

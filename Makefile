@@ -36,7 +36,11 @@ KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
 all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp \
-     ext2/ext2.xfs
+     ext2/ext2.xfs accs
+
+# ALERT.ACC, the control panel and its extensions
+accs:
+	$(MAKE) -C acc CROSS=$(CROSS)
 
 src/%.o: src/%.S src/asm.h
 	$(CC) $(KCFLAGS) -c $< -o $@
@@ -86,9 +90,14 @@ dist: all
 	cp xfs/ramfs.xfs dist/SPRINT/RAMFS.XFS
 	cp ext2/e2tool.ttp dist/SPRINT/E2TOOL.TTP
 	cp ext2/ext2.xfs dist/SPRINT/EXT2.XFS
+	mkdir -p dist/CPX
+	cp acc/alert.acc dist/ALERT.ACC
+	cp acc/sprpanel.acc dist/SPRPANEL.ACC
+	cp acc/general.cpx dist/CPX/GENERAL.CPX
 
 clean:
+	$(MAKE) -C acc clean
 	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
-.PHONY: all dist clean
+.PHONY: all accs dist clean

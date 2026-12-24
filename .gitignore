@@ -12,3 +12,6 @@
 /drives/
 /logs/
 /doc/HANDOFF.md
+acc/*.acc
+acc/*.cpx
+acc/*.prg

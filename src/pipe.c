@@ -917,3 +917,74 @@ long pipe_write_nb(struct fdesc *f, const char *buf, long n)
     long r = fifo_write(WFIFO(e), buf, n, 1, 0);
     return r < 0 ? 0 : r;
 }
+
+/*
+ * Tell the user something: an AES alert string goes to the pipe
+ * U:\\PIPE\\ALERT, which ALERT.ACC (or another program) has created and
+ * reads.  Text that is no alert string yet is split into lines.  Returns 0
+ * if nobody is listening.  A message for a full pipe is lost.
+ */
+#define ALERT_LINE  30
+#define ALERT_LINES 5
+
+short kalert(const char *msg)
+{
+    char buf[ALERT_LINE * ALERT_LINES + 40];
+    const char *word;
+    short n = 0, line = 0, lines = 1, len;
+    struct fdesc *f;
+    struct fifo *q;
+    long r;
+
+    if (msg[0] == '[')
+    {
+        for (; msg[n] && n < (short)sizeof(buf) - 1; n++)
+            buf[n] = msg[n];
+    }
+    else
+    {
+        kstrcpy(buf, "[1][");
+        n = 4;
+        while (*msg)
+        {
+            while (*msg && (uchar)*msg <= ' ')
+                msg++;
+            for (word = msg, len = 0; (uchar)*msg > ' '; msg++)
+                len++;
+            if (!len)
+                break;
+            if (len > ALERT_LINE)
+                len = ALERT_LINE;
+            if (line && line + 1 + len > ALERT_LINE)
+            {
+                if (++lines > ALERT_LINES)
+                    break;
+                buf[n++] = '|';
+                line = 0;
+            }
+            if (line)
+            {
+                buf[n++] = ' ';
+                line++;
+            }
+            line += len;
+            for (; len; len--, word++)
+                buf[n++] = (*word == '|' || *word == '[' || *word == ']') ? '/' : *word;
+        }
+        kstrcpy(buf + n, "][ OK ]");
+        n += 7;
+    }
+    buf[n++] = '\0';
+
+    r = pipe_open_named("ALERT", O_WRONLY, 0, 0);
+    if (r <= 0)
+        return 0;
+    f = (struct fdesc *)r;
+    q = WFIFO((struct pend *)f->data);
+    if (q->readers <= 0)
+        n = 0;
+    else if (PIPESIZ - q->count >= n)
+        pipe_write_nb(f, buf, n);
+    fdesc_put(f, curproc->pid);
+    return n != 0;
+}

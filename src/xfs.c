@@ -218,7 +218,8 @@ long xk_alert(long fmt, long ap)
 {
     char buf[200];
     mvsprintf(buf, sizeof(buf), (const char *)fmt, (const uchar *)ap);
-    kprintf("SpriNT driver: %s\r\n", buf);
+    if (!kalert(buf))
+        kprintf("SpriNT driver: %s\r\n", buf);
     return 0;
 }
 long xk_fatal(long fmt, long ap)

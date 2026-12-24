@@ -1,0 +1,27 @@
+ALERT.ACC and SPRPANEL.ACC
+==========================
+
+Two small accessories (source in acc/, no C library).  Copy them to the root
+folder of the boot drive.
+
+ALERT.ACC shows what programs say with Salert(), and when a program has
+crashed.  The kernel writes these messages to U:\PIPE\ALERT; without a reader
+they go to the console.
+
+SPRPANEL.ACC is the "Control Panel" in the Desk menu.  It runs control panel
+extensions (.CPX), those written for XControl too, from the folder \CPX of
+the boot drive.  Click an icon to open one; "Reload" looks into the folder
+again.  An extension renamed to .CPZ is not used.  When the computer starts,
+each extension puts its saved settings into effect.
+
+  GENERAL.CPX   ours: key delay and repeat, key click, bell, double click,
+                blitter, date and time
+  FCOLOUR.CPX   colours and themes, from EdWord (extra/cpx there)
+
+Not supported: Atari's CONFIG.CPX (Configure CPXs), which works with XControl
+only.
+
+For writers of extensions: xcpb->handle is a VDI workstation that belongs to
+the panel, not the one the AES draws with.  On a vertical slider the largest
+value is at the top.  A pointer result comes in both a0 and d0; cpx_init() may
+use either.

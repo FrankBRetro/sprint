@@ -566,6 +566,7 @@ long  p_msg(short mode, long mbox, long *msg);
 void  sem_release_all(struct proc *p);
 long  s_ysconf(short n);
 long  s_alert(const char *msg);
+short kalert(const char *msg);
 
 /* exec.c */
 short someone_starting(void);

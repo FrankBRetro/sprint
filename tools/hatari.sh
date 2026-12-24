@@ -134,6 +134,15 @@ if [ $install = 1 ]; then
     [ ! -f ext2/e2tool.ttp ] || cp ext2/e2tool.ttp "$DRIVE/e2tool.ttp" || die "install failed"
     cp tools/test.sh tools/speed.sh "$DRIVE/" || die "install failed"
     [ ! -f ext2/ext2.xfs ] || cp ext2/ext2.xfs "$DRIVE/SPRINT/ext2.xfs" || die "install failed"
+    # our own accessories, only on the drive without MultiTOS (and XControl)
+    if [ -f "$DRIVE/GEM/GEMAES.SYS" ] && [ -f acc/sprpanel.acc ]; then
+        mkdir -p "$DRIVE/CPX" &&
+        cp acc/alert.acc "$DRIVE/ALERT.ACC" &&
+        cp acc/sprpanel.acc "$DRIVE/SPRPANEL.ACC" || die "install failed"
+        # not over the settings that were saved in it
+        [ "$DRIVE/CPX/GENERAL.CPX" -nt acc/general.cpx ] ||
+            cp acc/general.cpx "$DRIVE/CPX/GENERAL.CPX" || die "install failed"
+    fi
 fi
 
 # the kernel in the AUTO folder of drives/emutos: SpriNT or MultiTOS's MiNT

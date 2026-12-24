@@ -490,6 +490,13 @@ void exception_signal(short vec, struct tframe *tf)
     /* a blocked or ignored fault would just fault again */
     if (p->sa[sig].handler == SIG_IGN || (p->sigmask & (1UL << sig)) ||
         p->sa[sig].handler == SIG_DFL)
+    {
+        char buf[100];
+
+        ksprintf(buf, "%s has crashed (%s at %lx) and was ended.", p->name,
+                 vec <= 8 ? names[vec] : "exception", tf->pc);
+        kalert(buf);
         do_exit(p, (long)sig << 8);
+    }
     post_sig(p, sig);
 }
