@@ -23,7 +23,8 @@
  * Round robin over one ready queue.  A process's time slice is
  * SLICES ticks (MINT.CNF, default 2 = 10 ms) adjusted by its nice
  * value.  Processes woken from sleep with nice <= 0 go to the front of
- * the queue, which keeps GEM applications responsive.
+ * the queue, which keeps GEM applications responsive; those whose
+ * timeout ran out wait for their turn at the back.
  *
  * Preemption happens in the Timer C tick when the slice is used up and
  * the interrupted code is user mode, or kernel code that is not inside
@@ -176,7 +177,11 @@ void make_ready(struct proc *p)
             rq_push(p);
         else
             rq_append(p);
-        if (p != curproc)
+        /* A process that only wanted to wait for a while does not cut the
+         * running one's slice short either: with a few programs polling
+         * the AES every 10 ms, one that had work to do got half the
+         * processor (MiNT lets it finish its slice, too). */
+        if (p != curproc && !p->timed_out)
             need_resched = 1;
     }
     spl(sr);
@@ -276,6 +281,23 @@ long sleep_timeout(void *chan, long tmo)
     return r;
 }
 
+/* Let the others run for a tick.  Signals wait (a shell gets one for each
+ * background program that ends): this is never for long. */
+void pause_tick(void)
+{
+    ushort sr = spl7();
+
+    curproc->tmo_when = ticks + 1;
+    curproc->timed_out = 0;
+    ntimeouts++;
+    sleep(&proclist, S_IOWAIT);
+    if (curproc->tmo_when) {
+        curproc->tmo_when = 0;
+        ntimeouts--;
+    }
+    spl(sr);
+}
+
 void wakeup_proc(struct proc *p)
 {
     ushort sr = spl7();
@@ -331,6 +353,109 @@ void select_wake(void *key)
         }
     }
     spl(sr);
+}
+
+/* ---------- waiting without polling ----------
+ *
+ * For an AES whose programs all wait for each other, for the mouse, the
+ * keyboard and timers (the EmuTOS AES).  On MiNT each of them has to look
+ * 100 times a second whether something has happened.
+ *
+ * SPR_SLEEP returns when one of these is so, or after ms milliseconds:
+ *  - *own is not 0: somebody has work for this very process (SPR_WAKE)
+ *  - *shared is not 0: something for whoever comes first, set by an
+ *    interrupt (the AES's queue of mouse and timer events)
+ *  - keys >= 0, and a key is waiting or the shift keys are not as in keys
+ *  - a process has ended; its parent, if that waits here, is always told
+ * For the last three one of the waiting processes is woken, not all.  The
+ * clock interrupt looks at them, so interrupt code need not know of us.
+ * All callers must name the same 'shared' (there is one AES). */
+static char ev_chan;
+static short ev_waiters;                /* processes in SPR_SLEEP           */
+static volatile short *ev_shared;
+static short ev_keys = -1;
+static short ev_ended;                  /* a process has ended              */
+static ulong ev_given;                  /* tick somebody was sent to look   */
+
+long spr_sleep(short *own, volatile short *shared, short keys, long ms)
+{
+    ushort sr = spl7();
+    ulong end = ticks + MS2TICKS(ms);
+    long r, e = 0;
+
+    ev_given = 0;                       /* here we are: looking */
+    for (;;) {
+        long left = (long)(end - ticks);
+
+        r = 0;
+        if (own && *own)
+            r |= SPR_EV_OWN;
+        if (shared && *shared)
+            r |= SPR_EV_SHARED;
+        if (keys >= 0 && con_keyevent(keys))
+            r |= SPR_EV_KEYS;
+        if (ev_ended || curproc->evexit)
+            r |= SPR_EV_EXIT;
+        if (r || left <= 0 || e == EINTR)
+            break;
+        ev_shared = shared;
+        ev_keys = keys;
+        curproc->evown = own;
+        ev_waiters++;
+        e = sleep_timeout(&ev_chan, left);
+        ev_waiters--;
+    }
+    ev_ended = 0;
+    curproc->evexit = 0;
+    spl(sr);
+    return r;
+}
+
+long spr_wake(short *own)
+{
+    struct proc *p;
+    ushort sr = spl7();
+
+    *own = 1;
+    for (p = proclist; p; p = p->gnext)
+        if (p->wchan == &ev_chan && p->evown == own)
+            wakeup_proc(p);
+    spl(sr);
+    return E_OK;
+}
+
+/* A process has become a zombie. */
+void spr_exited(struct proc *parent)
+{
+    ushort sr = spl7();
+
+    ev_ended = 1;                       /* the clock interrupt sends somebody */
+    if (parent) {
+        parent->evexit = 1;
+        if (parent->wchan == &ev_chan)
+            wakeup_proc(parent);
+    }
+    spl(sr);
+}
+
+/* From the clock interrupt: something to look at?  Send the one that has
+ * been in the list longest; another if it does not turn up in 20 ms. */
+static void ev_check(void)
+{
+    struct proc *p, *q = NULL;
+
+    if (ev_given && ticks - ev_given < 4)
+        return;
+    if (!ev_ended && !(ev_shared && *ev_shared) &&
+        !(ev_keys >= 0 && con_keyevent(ev_keys)))
+        return;
+    for (p = proclist; p; p = p->gnext)
+        if (p->wchan == &ev_chan && p->state == S_WAIT)
+            q = p;
+    if (q) {
+        ev_given = ticks | 1;
+        wakeup_proc(q);
+    }
 }
 
 long s_yield(void)
@@ -402,6 +527,9 @@ void timer_tick(struct tframe *tf)
             post_sig(p, SIGALRM);
         }
     }
+
+    if (ev_waiters)
+        ev_check();
 
     if (++loadtick >= 5 * HZ) {
         loadtick = 0;

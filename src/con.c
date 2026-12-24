@@ -382,6 +382,18 @@ long con_capture(short h)
 
 /* ---------- job control keys, from the timer tick ---------- */
 
+/* Is a key waiting, or are Shift, Control, Alternate not as in 'shift'?
+ * Called from the clock interrupt. */
+short con_keyevent(short shift)
+{
+    uchar *ks = sysbase->os_version >= 0x0102 ? (uchar *)sysbase->pkbshift
+                                              : (uchar *)0xe1b;
+
+    if (kbd_iorec && kbd_iorec->ibufhd != kbd_iorec->ibuftl)
+        return 1;
+    return (*ks & 0x0f) != shift;
+}
+
 void con_checkkeys(void)
 {
     struct iorec *io = kbd_iorec;

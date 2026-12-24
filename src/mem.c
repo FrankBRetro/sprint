@@ -228,6 +228,23 @@ static struct mregion *arena_alloc_top(struct mregion *arena, ulong len)
     return best;
 }
 
+/* A small Malloc: in a gap if there is one, else at the top.  Right behind
+ * the running program it would cut free memory in two if it stays when
+ * the program ends (the AES's own records, for example). */
+#define SMALL_ALLOC (16L * 1024)
+#define SMALL_GAP   (64L * 1024)
+static struct mregion *arena_alloc_small(struct mregion *arena, ulong len)
+{
+    struct mregion *r;
+    ulong q = mem_quantum;
+
+    len = (len + q - 1) & ~(q - 1);
+    for (r = arena; r; r = r->next)
+        if (!(r->flags & M_INUSE) && r->len >= len && r->len < SMALL_GAP)
+            return arena_alloc(r, len);     /* r is the first that fits */
+    return arena_alloc_top(arena, len);
+}
+
 /* mode: 0 ST only, 1 TT only, 2 ST preferred, 3 TT preferred */
 struct mregion *mem_alloc(ulong len, short mode, short flags)
 {
@@ -265,6 +282,25 @@ done:
     return r;
 }
 
+static struct mregion *mem_alloc_small(ulong len, short mode)
+{
+    struct mregion *r = NULL;
+    ushort sr = spl7();
+
+    if (mode == 3 || mode == 1)
+        r = arena_alloc_small(tt_arena, len);
+    if (!r && mode != 1)
+        r = arena_alloc_small(st_arena, len);
+    if (!r && mode == 2)
+        r = arena_alloc_small(tt_arena, len);
+    if (r)
+        r->prot = PROT_PRIVATE;
+    spl(sr);
+    if (r)
+        mmu_note_region(r);
+    return r;
+}
+
 static void arena_merge(struct mregion *arena)
 {
     struct mregion *r = arena, *n;
@@ -281,9 +317,13 @@ static void arena_merge(struct mregion *arena)
     }
 }
 
+static short mem_forked;            /* how many regions are M_FORKED */
+
 void mem_free_region(struct mregion *r)
 {
     ushort sr = spl7();
+    if (r->flags & M_FORKED)
+        mem_forked--;
     r->flags &= M_TT;
     r->links = 0;
     r->in_place = NULL;
@@ -296,7 +336,7 @@ void mem_free_region(struct mregion *r)
 static void *save_alloc(ulong len)
 {
     /* From the bottom, like a program's Malloc: these come and go, and
-     * the top of memory is kept for the kernel heap, which never shrinks.
+     * the top of memory is kept for the kernel heap, which rarely shrinks.
      * Heap blocks placed while copies filled the top would otherwise end
      * up stranded in the middle of free memory. */
     struct mregion *r = mem_alloc(len, 3, 0);
@@ -320,6 +360,21 @@ static void save_free(void *p)
                 return;
             }
     kdebug(1, "save_free: %lx is not a block", (ulong)p);
+}
+
+/* kfree(): give the piece of the heap at 'base' back if it is a whole one */
+short mem_free_kernel(ulong base, ulong len)
+{
+    struct mregion *r;
+
+    for (r = st_arena; r; r = r->next)
+        if (r->base == base) {
+            if (!(r->flags & M_INUSE) || !(r->flags & M_KERNEL) || r->len != len)
+                return 0;
+            mem_free_region(r);
+            return 1;
+        }
+    return 0;
 }
 
 static long arena_largest(struct mregion *r)
@@ -517,10 +572,19 @@ long m_xalloc(long n, short mode)
 {
     struct mregion *r;
     short prot = (mode >> 4) & 7;
-    long left = limit_left();
+    long left = limit_left(), l;
+
+    /* A program that is just starting owns nearly everything for a moment
+     * (see make_bp()): wait for the rest of it rather than fail. */
+    while ((n == -1L || (n > 0 && n <= left)) && someone_starting()) {
+        l = mem_largest(mode & 3);
+        if (n > 0 && n <= l)
+            break;
+        pause_tick();
+    }
 
     if (n == -1L) {
-        long l = mem_largest(mode & 3);
+        l = mem_largest(mode & 3);
         /* keep a little back for the kernel's own records, so a program
          * that takes "everything" does not stop new processes starting */
         if (l > 256L * 1024)
@@ -531,7 +595,8 @@ long m_xalloc(long n, short mode)
         return 0;
     if (n > left)
         return 0;
-    r = mem_alloc((ulong)n, mode & 3, 0);
+    r = n <= SMALL_ALLOC ? mem_alloc_small((ulong)n, mode & 3)
+                         : mem_alloc((ulong)n, mode & 3, 0);
     if (!r)
         return 0;
     if (prot)
@@ -574,6 +639,8 @@ long m_shrink(ulong addr, long newlen)
     newlen = (newlen + q - 1) & ~(q - 1);
     if (newlen == 0)
         newlen = q;
+    if ((void *)addr == (void *)curproc->base)
+        curproc->starting = 0;          /* see make_bp() */
     sr = spl7();
     if (r->len - newlen >= MIN_SPLIT && !(r->flags & M_FORKED)) {
         struct mregion *rest = newreg();
@@ -646,6 +713,8 @@ long mem_fork_copy(struct proc *parent, struct proc *child)
             if (!pr->save)
                 return ENSMEM;
         }
+        if (!(r->flags & M_FORKED))
+            mem_forked++;
         r->flags |= M_FORKED;
         if (!r->in_place)
             r->in_place = parent;
@@ -669,7 +738,7 @@ static struct pregion *find_slot(struct proc *p, struct mregion *r)
  * copying a whole TPA can take a while. */
 ulong nswaps, swap_bytes, swap_ticks;     /* U:\KERN\sched */
 
-void mem_swap_in(struct proc *p)
+static void swap_in(struct proc *p)
 {
     ulong t0 = ticks, bytes = 0;
     /* A Pvfork child runs in its parent's memory: for swapping it *is*
@@ -679,13 +748,13 @@ void mem_swap_in(struct proc *p)
 
     for (i = 0; i < p->nmem; i++) {
         struct mregion *r = p->mem[i].reg;
-        struct pregion *pr = find_slot(me, r);
-        struct pregion *other;
+        struct pregion *pr, *other;
 
+        if (!(r->flags & M_FORKED) || r->in_place == me)
+            continue;                   /* nearly always: every switch */
+        pr = find_slot(me, r);
         if (!pr)
             pr = &p->mem[i];
-        if (!(r->flags & M_FORKED) || r->in_place == me)
-            continue;
         p->in_rom++;
         other = find_slot(r->in_place, r);
         if (other && other->save)
@@ -695,6 +764,7 @@ void mem_swap_in(struct proc *p)
         r->in_place = me;
         if (r->links <= 1) {
             r->flags &= ~M_FORKED;
+            mem_forked--;
             save_free(pr->save);
             pr->save = NULL;
         }
@@ -709,4 +779,11 @@ void mem_swap_in(struct proc *p)
          * (preempting a program), where writing the trace file through
          * the ROM is not safe.  U:\KERN\sched has the totals. */
     }
+}
+
+void mem_swap_in(struct proc *p)
+{
+    if (!mem_forked)                    /* no Pfork copies: nothing to swap */
+        return;
+    swap_in(p);
 }

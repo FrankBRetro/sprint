@@ -202,6 +202,15 @@ struct fdesc {
 #define F_SETLK    6
 #define F_SETLKW   7
 
+/* GEMDOS calls private to SpriNT, for an AES (cookie 'SprT'; other kernels
+ * and older versions answer EINVFN).  See sched.c. */
+#define SPR_SLEEP    0x1f0  /* (short *own, short *shared, short keys, ushort ms) */
+#define SPR_WAKE     0x1f1  /* (short *own) */
+#define SPR_EV_OWN     1    /* what SPR_SLEEP returns: *own is set           */
+#define SPR_EV_SHARED  2    /* *shared is set                                */
+#define SPR_EV_KEYS    4    /* a key is waiting, or the shift state changed  */
+#define SPR_EV_EXIT    8    /* a process has ended                           */
+
 /* Dcntl codes private to SpriNT */
 #define SPR_CONCAP   (('S'<<8)|0x43)   /* arg: handle (pipe) or -1 to stop */
 #define SPR_GETINFO  (('S'<<8)|0x49)   /* arg: struct sprinfo *          */
@@ -371,6 +380,11 @@ struct proc {
     char *env_copy;
     void *mintview;              /* MiNT 1.08 style proc image (procfs)  */
     ulong start_tick;            /* when the process was created         */
+    ulong starting;              /* tick it was loaded, 0 once it has    */
+                                 /* given back what it does not need     */
+    short *evown;                /* SPR_SLEEP: its own flag              */
+    short evexit;                /* a child has ended, tell SPR_SLEEP    */
+    ulong semturn;               /* Psemaphore: place in the queue       */
     struct msgslot msg;          /* Pmsg: the wait, while a signal handler */
     short msg_active, msg_depth; /* runs (see msg_wait)                    */
     short msg_mode;
@@ -554,6 +568,10 @@ long  s_ysconf(short n);
 long  s_alert(const char *msg);
 
 /* exec.c */
+short someone_starting(void);
+short mem_free_kernel(ulong base, ulong len);
+void reap_orphans(struct proc *self);
+void pause_tick(void);
 long  p_exec(short mode, const char *name, const char *cmd, const char *env);
 struct basepage *create_basepage(struct proc *owner, const char *cmd,
                                  const char *env, long prgflags,
@@ -715,6 +733,10 @@ long  con_getc(short dev);
 void  con_putc(short dev, short c);
 long  con_capture(short h);
 void  con_checkkeys(void);
+short con_keyevent(short shift);
+long  spr_sleep(short *own, volatile short *shared, short keys, long ms);
+long  spr_wake(short *own);
+void  spr_exited(struct proc *parent);
 extern struct devops con_ops;
 extern short con_pgrp;
 
@@ -785,3 +807,4 @@ extern struct osheader *sysbase;
 extern struct basepage **p_run;
 
 #endif
+

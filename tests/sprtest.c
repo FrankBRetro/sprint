@@ -738,7 +738,7 @@ static int t_flock(void)
 
 static int t_semaphore(void)
 {
-    long r, pid, st1, st2, mine, gone;
+    long r, pid, st1, st2, mine, again, gone;
 
     Psemaphore(1, SEMID, 0);                /* left over from a crash */
     r = Psemaphore(0, SEMID, 0);
@@ -760,9 +760,39 @@ static int t_semaphore(void)
     Psemaphore(3, SEMID, 0);
     st2 = reap(pid);
     mine = Psemaphore(2, SEMID, 0);
+    again = Psemaphore(2, SEMID, -1L);      /* already ours: -1, no wait */
     gone = Psemaphore(1, SEMID, 0);
-    note("busy -%ld, waiter -%ld, get %ld, destroy %ld", st1, st2, mine, gone);
-    return st1 == -E_ACCDN && st2 == 0 && mine == 0 && gone == 0 ? PASS : FAIL;
+    note("busy -%ld, waiter -%ld, get %ld, again %ld, destroy %ld", st1, st2, mine, again, gone);
+    return st1 == -E_ACCDN && st2 == 0 && mine == 0 && again == -1 && gone == 0 ? PASS : FAIL;
+}
+
+/* Three processes that each take the semaphore, keep it for a moment, give
+ * it back and want it again at once: they must get it equally often.  The
+ * EmuTOS AES has all its programs waiting for one semaphore like this. */
+static int t_sem_fair(void)
+{
+    long pid[3] = { -1, -1, -1 }, n[3];
+    int i, bad = 0;
+
+    Psemaphore(1, SEMID, 0);
+    if (Psemaphore(0, SEMID, 0) != 0) { note("cannot create it"); return FAIL; }
+    for (i = 0; i < 3; i++) {               /* they wait: it is ours */
+        pid[i] = spawn("-sem");
+        if (pid[i] < 0) { note("Pexec %ld", pid[i]); bad = 1; break; }
+        nap(1500);                          /* see t_cpu_share */
+    }
+    Psemaphore(3, SEMID, 0);
+    for (i = 0; i < 3; i++)
+        n[i] = pid[i] > 0 ? reap(pid[i]) : 0;
+    Psemaphore(2, SEMID, 0);
+    Psemaphore(1, SEMID, 0);
+    if (bad)
+        return FAIL;
+    note("got it %ld, %ld and %ld times", n[0], n[1], n[2]);
+    for (i = 0; i < 3; i++)
+        if (n[i] < 5 || n[i] * 2 < n[(i + 1) % 3] || n[i] * 2 < n[(i + 2) % 3])
+            return FAIL;
+    return PASS;
 }
 
 #define MBOX 0x5350544dL                    /* 'SPTM' */
@@ -1333,6 +1363,7 @@ static const struct test tests[] = {
     { "namedpipe",     t_named_pipe,    "U:\\PIPE named pipe" },
     { "flock",         t_flock,         "Flock between processes" },
     { "semaphore",     t_semaphore,     "Psemaphore create/get/release" },
+    { "semfair",       t_sem_fair,      "Psemaphore shared out equally" },
     { "pmsg",          t_pmsg,          "Pmsg write/read" },
     { "pmsgreply",     t_pmsg_reply,    "Pmsg write-and-wait-for-reply" },
     { "malloc",        t_malloc,        "100 Mallocs, freed, memory back" },
@@ -1479,6 +1510,21 @@ int main(int argc, char **argv)
             n++;
         Fwrite((short)atoi(argv[2]), 4, &n);
         return 0;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "-sem")) {     /* t_sem_fair */
+        long t, end = 0;
+        short got = 0;
+        do {
+            if (Psemaphore(2, SEMID, 20000L) != 0)
+                return 0;
+            t = ticks();
+            if (!got++)
+                end = t + 400;              /* 2 s from the first time */
+            while (ticks() - t < 2)
+                ;
+            Psemaphore(3, SEMID, 0);
+        } while (ticks() < end);
+        return got;
     }
     if (argc >= 4 && !strcmp(argv[1], "-echo")) {
         short in = (short)atoi(argv[2]), outh = (short)atoi(argv[3]);

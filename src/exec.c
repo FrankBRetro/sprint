@@ -60,6 +60,20 @@ static long env_len(const char *e)
     return (p - e) + 2;
 }
 
+/* Is a program still starting?  It owns nearly all the free memory until
+ * its startup code gives back what it does not need.  One second at most,
+ * for programs that never do. */
+short someone_starting(void)
+{
+    struct proc *p;
+
+    for (p = proclist; p; p = p->gnext)
+        if (p != curproc && p->starting && p->state != S_ZOMBIE &&
+            p->state != S_STOP && ticks - p->starting < HZ)
+            return 1;
+    return 0;
+}
+
 /*
  * Allocate an environment region and a TPA and fill in a basepage.
  * 'need' is the minimum TPA (0 for mode 5/7).  The regions are not yet
@@ -73,6 +87,14 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
     struct basepage *bp;
     long elen, avail, tpalen, lim;
     short mode = (prgflags & 2) ? 3 : 0;
+
+    /* Two programs started one right after the other (Pexec 100): let the
+     * first one get going.  On MiNT it runs at once; here the caller goes
+     * on, and may be an AES that does not come back to user mode.  Even if
+     * there is a block that would do: it is a leftover, and the program would
+     * have to live in it. */
+    while (someone_starting())
+        pause_tick();
 
     if (!env)
         env = curproc->base ? curproc->base->p_env : NULL;
@@ -380,6 +402,7 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
             mem_free_region(envr);
             return ENSMEM;
         }
+        c->starting = ticks | 1;
         c->state = S_STOP;
         make_ready(c);
         if (mode == 100)
@@ -462,6 +485,7 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         curproc->sigdepth = 0;
         bp->p_parent = curproc->base ? curproc->base->p_parent : NULL;
         curproc->base = bp;
+        curproc->starting = ticks | 1;  /* shells: vfork + exec */
         if (p_run)
             *p_run = bp;
         set_name(curproc, name);
@@ -502,6 +526,57 @@ struct proc *spawn_rom_gem(void)
         initproc = c;
     }
     return c;
+}
+
+struct proc *spawn_file(const char *path, const char *args);
+
+/* Run the programs that come after us in the AUTO folder, as MiNT does: a
+ * GDOS, for example, that wants to know that it is not alone.  Called by
+ * process 0 before the AES starts, with the big lock. */
+void run_auto(void)
+{
+    char path[32];
+    struct {
+        char reserved[21], attr;
+        ushort time, date;
+        long size;
+        char name[14];
+    } dta;
+    long old = rom_dos("w", 0x2f), r;
+    short us = 0, skip, i, pid;
+
+    /* Fsfirst afresh each time: the programs search, too */
+    for (skip = 0; skip < 100; skip++) {
+        kstrcpy(path, "A:\\AUTO\\*.PRG");
+        path[0] += boot_drive;
+        rom_dos("wl", 0x1a, &dta);
+        r = rom_dos("wlw", 0x4e, path, 0x07);
+        for (i = 0; r == 0 && i < skip; i++)
+            r = rom_dos("w", 0x4f);
+        rom_dos("wl", 0x1a, old);
+        if (r != 0)
+            break;
+        if (us) {
+            struct proc *c;
+
+            kstrcpy(path + 8, dta.name);
+            c = spawn_file(path, NULL);
+            if (!c) {
+                kprintf("SpriNT: cannot run %s\r\n", path);
+                continue;
+            }
+            kdebug(1, "running %s", path);
+            pid = c->pid;
+            make_ready(c);
+            /* process 0 is not woken when a child ends */
+            while ((c = pid2proc(pid)) != NULL && c->state != S_ZOMBIE)
+                sleep_timeout(&boot_drive, 4);
+            if (c)
+                proc_free(c);
+        } else if (!kstricmp(dta.name, "SPRINT.PRG")) {
+            us = 1;
+        }
+    }
 }
 
 /* Used by main.c for INIT= / GEM=. */

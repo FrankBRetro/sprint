@@ -17,7 +17,7 @@ Public License, version 2 or (at your option) any later version — see
 | Phase | Contents | State |
 |---|---|---|
 | 1 | Boot, preemptive scheduler, processes (Pexec all modes, Pfork, Pvfork, Pwait3/Pwaitpid), signals, memory (Malloc/Mxalloc/Maddalt, TT RAM), GEMDOS/BIOS/XBIOS traps, TOS file systems via the ROM, pipes and named pipes, Fselect, Fcntl, Flock, Psemaphore, Pmsg, Talarm, Dopendir/Dreaddir, Fxattr, Dcntl, Dlock, cookie jar, MINT.CNF, FPU context switching, SprWin | **done**: boots and runs XGEM, MSH, MSTerm, Task Manager; passes all 39 self tests in Hatari |
-| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (47 tests: 46 pass, the interactive ^C test is skipped); kernel preemption and SprWin still to do |
+| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (48 tests; the interactive ^C test is skipped); kernel preemption and SprWin still to do |
 | 3 | 68030 PMMU memory protection (`MEMPROT=`, prgflags protection modes) | planned; regions already record their protection mode |
 
 Tested on 23 December 2026 in Hatari with the MultiTOS AES and desktop,
@@ -82,7 +82,7 @@ used only when the `_FPU` cookie reports a coprocessor.
 All names are 8.3.
 
 ```
-C:\AUTO\SPRINT.PRG        last program in AUTO (it never returns to TOS)
+C:\AUTO\SPRINT.PRG        never returns to TOS; runs the AUTO programs after it itself
 C:\SPRINT\SPRINT.CNF      configuration (see cnf/SPRINT.CNF)
 C:\SPRINT\SPRWIN.PRG      the console window program
 ```

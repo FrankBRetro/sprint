@@ -982,12 +982,28 @@ long f_cntl(short h, long arg, short cmd)
 long f_select(ushort tmo, long *rf, long *wf, long *xf)
 {
     long rin = rf ? *rf : 0, win = wf ? *wf : 0;
-    long tmo_ticks = tmo ? MS2TICKS(tmo) : 0;
+    /* MS2TICKS, with one divu: a 32 bit division takes 1,000 cycles */
+    long tmo_ticks = tmo > 65530U ? 65535L / (1000 / HZ)
+                   : (ushort)(tmo + (1000 / HZ) - 1) / (ushort)(1000 / HZ);
     ulong deadline = ticks + tmo_ticks;
     short h0;
 
     if (xf)
         *xf = 0;
+    /* No handles: just a pause, which programs that poll make all the
+     * time (the EmuTOS AES 100 times a second).  Without the loops below. */
+    if (!rin && !win) {
+        if (rf) *rf = 0;
+        if (wf) *wf = 0;
+        for (;;) {
+            long left = (long)(deadline - ticks);
+            if (tmo && left <= 0)
+                return 0;
+            if ((tmo ? sleep_timeout(select_chan, left)
+                     : sleep(select_chan, S_WAIT)) == EINTR)
+                return EINTR;
+        }
+    }
     /* say what we wait on, so only changes to those wake us */
     curproc->nselkey = 0;
     curproc->selall = 0;

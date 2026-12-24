@@ -349,6 +349,11 @@ static const struct sysent dos2[0x13d - 0xff] = {
     /* 0x13c */ E(s_alert, "l", S),
 };
 
+static const struct sysent dos_spr[2] = {
+    /* 0x1f0 */ E(spr_sleep, "llwu", S),
+    /* 0x1f1 */ E(spr_wake, "l", S),
+};
+
 /* Decode the caller's arguments according to the layout string. */
 static void decode(const char *fmt, ushort *a, long *out)
 {
@@ -438,6 +443,8 @@ long dos_dispatch(struct tframe *tf, ushort *args)
         e = &dos1[fn];
     else if (fn >= 0xff && fn < 0x13d)
         e = &dos2[fn - 0xff];
+    else if (fn == SPR_SLEEP || fn == SPR_WAKE)
+        e = &dos_spr[fn - SPR_SLEEP];
 
     if ((!e || !e->fn) && fn >= 0x58 && debug_level < 3)
         kdebug(2, "%d (%s): GEMDOS 0x%x not implemented", curproc->pid,

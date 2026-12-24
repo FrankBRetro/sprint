@@ -317,7 +317,7 @@ void proc_free(struct proc *p)
 }
 
 /* reap zombies nobody will wait for (children of pid 0) */
-static void reap_orphans(struct proc *self)
+void reap_orphans(struct proc *self)
 {
     struct proc *p, *n;
     for (p = proclist; p; p = n) {
@@ -352,12 +352,12 @@ void do_exit(struct proc *p, long code)
         }
     }
     p->vfork_parent = NULL;
-    /* orphans go to init (or pid 0, which reaps them) */
+    /* Orphans go to pid 0, which reaps them, as on MiNT.  Not to process 1:
+     * that is the AES, which never waits for them, and each zombie keeps
+     * its kernel stack (12 KB). */
     for (q = proclist; q; q = q->gnext) {
         if (q->ppid == p->pid && q != p) {
-            q->ppid = initproc && initproc != p ? initproc->pid : 0;
-            if (q->state == S_ZOMBIE)
-                wakeup(pid2proc(q->ppid));
+            q->ppid = 0;
         }
     }
     p->exitcode = code;
@@ -385,6 +385,7 @@ void do_exit(struct proc *p, long code)
             post_sig(parent, SIGCHLD);
         wakeup(parent);
     }
+    spr_exited(parent != rootproc ? parent : NULL);
     reap_orphans(p);
     if (p != curproc)
         panic("do_exit on non-current process");
@@ -715,8 +716,26 @@ static struct sem *sem_find(long id)
     return NULL;
 }
 
+/* The owner lets go: the process that has waited longest gets the
+ * semaphore, there and then.  Waking everybody and letting them race for
+ * it could leave one out for as long as the others kept coming back (four
+ * programs polling the EmuTOS AES every 10 ms did that).  At spl7. */
+static void sem_pass_on(struct sem *s)
+{
+    struct proc *p, *next = NULL;
+
+    for (p = proclist; p; p = p->gnext)
+        if (p->wchan == s && p->state == S_WAIT &&
+            (!next || (long)(p->semturn - next->semturn) < 0))
+            next = p;
+    s->owner = next;
+    if (next)
+        wakeup_proc(next);
+}
+
 long p_semaphore(short mode, long id, long timeout)
 {
+    static ulong turn;
     struct sem *s;
     ushort sr = spl7();
     long r = E_OK;
@@ -744,22 +763,35 @@ long p_semaphore(short mode, long id, long timeout)
         for (;;) {
             s = sem_find(id);
             if (!s) { r = ERANGE; break; }
-            if (s->owner == curproc) { r = EACCDN; break; }
+            /* already ours: ERROR, not EACCDN (Compendium 2.113).  The
+             * EmuTOS AES counts its nested locks by it */
+            if (s->owner == curproc) { r = ERROR; break; }
             if (!s->owner) {
                 s->owner = curproc;
                 r = E_OK;
                 break;
             }
             if (timeout == 0) { r = EACCDN; break; }
+            curproc->semturn = ++turn;
             if (timeout < 0) {
-                if (sleep(s, S_WAIT) == EINTR) {
+                long e = sleep(s, S_WAIT);
+                if (s->used && s->id == id && s->owner == curproc) {
+                    r = E_OK;                   /* sem_pass_on() */
+                    break;
+                }
+                if (e == EINTR) {
                     /* run the handler, then try again: the MultiTOS AES does
                      * not check, and would go on without its semaphore */
                     r = sig_can_restart(curproc) ? sig_restart(curproc) : EINTR;
                     break;
                 }
             } else {
-                if (sleep_timeout(s, MS2TICKS(timeout)) == EINTR) {
+                long e = sleep_timeout(s, MS2TICKS(timeout));
+                if (s->used && s->id == id && s->owner == curproc) {
+                    r = E_OK;
+                    break;
+                }
+                if (e == EINTR) {
                     r = EINTR; break;
                 }
                 if (curproc->timed_out) { r = EACCDN; break; }
@@ -770,8 +802,7 @@ long p_semaphore(short mode, long id, long timeout)
         s = sem_find(id);
         if (!s) { r = ERANGE; break; }
         if (s->owner != curproc) { r = EACCDN; break; }
-        s->owner = NULL;
-        wakeup(s);
+        sem_pass_on(s);
         break;
     default:
         r = EINVFN;
@@ -786,8 +817,7 @@ void sem_release_all(struct proc *p)
     ushort sr = spl7();
     for (i = 0; i < NSEM; i++) {
         if (sems[i].used && sems[i].owner == p) {
-            sems[i].owner = NULL;
-            wakeup(&sems[i]);
+            sem_pass_on(&sems[i]);
         }
     }
     spl(sr);

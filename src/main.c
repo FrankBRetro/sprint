@@ -21,8 +21,8 @@
  * main.c - boot.  The entry point is kmain(), not main(): on the a.out
  * MiNT toolchain gcc makes main() call libgcc's __main, which needs libc.
  *
- * SPRINT.PRG must be the last program in the AUTO folder (as MINT.PRG
- * had to be): it never returns to TOS.  Boot sequence:
+ * SPRINT.PRG never returns to TOS.  The programs after it in the AUTO
+ * folder are run as its first processes (run_auto).  Boot sequence:
  *   1. supervisor mode, shrink our TPA, take over free memory
  *   2. process 0, console, handle table, cookies, CPU/MMU detection
  *   3. hook trap #1/#13/#14, Timer C and the CPU exception vectors
@@ -42,6 +42,7 @@ extern struct proc *initproc;
 extern char *init_args, *gem_args;
 extern struct proc *spawn_file(const char *path, const char *args);
 extern struct proc *spawn_rom_gem(void);
+extern void run_auto(void);
 
 struct basepage *kbase;
 struct osheader *sysbase;
@@ -171,6 +172,7 @@ void kmain(struct basepage *bp)
     kdebug(1, "SpriNT %d.%d built " __DATE__ " " __TIME__, SPRINT_MAJOR, SPRINT_MINOR);
 
     klock();
+    run_auto();
     if (init_prog) {
         initproc = spawn_file(init_prog, init_args);
         if (!initproc)
@@ -205,6 +207,7 @@ void kmain(struct basepage *bp)
         if (++fifths >= 5) {            /* this comes round 5 times a second */
             fifths = 0;
             xfs_second();
+            reap_orphans(curproc);
         }
         kunlock();
         if (vectors_lost & ~reported) {

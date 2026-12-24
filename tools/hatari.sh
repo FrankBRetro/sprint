@@ -15,15 +15,17 @@
 # hatari.sh - build SpriNT, install it on a test drive, run Hatari.
 #
 # The test drives belong to this project: drives/falcon (falcon, tt) and
-# drives/st (st, ste).  They hold other people's software: never commit them.
+# drives/st (st, ste) and drives/emutos (emutos).  They hold other people's software: never commit them.
 #
-#   tools/hatari.sh [falcon|tt|ste|st] [options] [-- extra Hatari options]
+#   tools/hatari.sh [falcon|tt|ste|st|emutos] [options] [-- extra Hatari options]
 #
 #   falcon    68030, TOS 4.04, 14 MB, RGB monitor (default)
 #   tt        68030, 10 MB (EmuTOS unless TT_ROM is set)
 #   ste       68000, TOS 2.06, 4 MB: check nothing regressed
 #   st        the same as a plain ST
+#   emutos    STE, 4 MB, with the multitasking AES of an EmuTOS ROM
 #
+#   mint      emutos only: run MultiTOS's MiNT instead of SpriNT, to compare
 #   vga       Falcon with a VGA monitor instead of RGB
 #   nommu     68030 MMU emulation off (it is on by default)
 #   nobuild   install and run what is already built
@@ -32,7 +34,8 @@
 #   debug     SpriNT logs every GEMDOS call (DEBUG_LEVEL=3; slow)
 #
 # Can be overridden from the environment:
-#   DRIVE HATARI ROMS FALCON_ROM TT_ROM STE_ROM CROSSBIN
+#   DRIVE HATARI ROMS FALCON_ROM TT_ROM STE_ROM EMUTOS_ROM CROSSBIN
+#   COUNTRY (emutos: keyboard and language, default uk)
 
 set -u
 top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -40,14 +43,16 @@ ROMS=${ROMS:-$HOME/bin/emulator/Atari/ROMS}
 FALCON_ROM=${FALCON_ROM:-$ROMS/TOS404.IMG}
 TT_ROM=${TT_ROM:-$ROMS/etos512k.img}
 STE_ROM=${STE_ROM:-$ROMS/tos206uk.img}
+EMUTOS_ROM=${EMUTOS_ROM:-$top/../new-aes/emutos-standalone-desktop/split/aes-only/etos1024k.img}
 CROSSBIN=${CROSSBIN:-/opt/cross-mint/bin}
 
 die() { echo "hatari.sh: $*" >&2; exit 1; }
 
-machine=falcon monitor=rgb mmu=on build=1 install=1 trace=1 level=1
+machine=falcon monitor=rgb mmu=on build=1 install=1 trace=1 level=1 kernel=sprint
 while [ $# -gt 0 ]; do
     case $1 in
-    falcon|tt|ste|st) machine=$1 ;;
+    falcon|tt|ste|st|emutos) machine=$1 ;;
+    mint)    kernel=mint; build=0; install=0 ;;
     nommu)   mmu=off ;;
     vga|rgb) monitor=$1 ;;
     nobuild) build=0 ;;
@@ -77,19 +82,33 @@ falcon) rom=$FALCON_ROM
 tt)     rom=$TT_ROM
         set -- --machine tt --cpulevel 3 --addr24 off --mmu $mmu \
                --memsize 10 --ttram 0 --monitor vga --fpu 68882 "$@" ;;
-ste|st) rom=$STE_ROM; mmu=off
-        set -- --machine $machine --cpulevel 0 --addr24 on --mmu off \
+ste|st|emutos)
+        rom=$STE_ROM; mmu=off; model=$machine
+        [ $machine = emutos ] && rom=$EMUTOS_ROM model=ste
+        set -- --machine $model --cpulevel 0 --addr24 on --mmu off \
                --memsize 4 --monitor rgb --fpu none "$@" ;;
 esac
 case $machine in
+emutos) DRIVE=${DRIVE:-$top/drives/emutos} ;;
 st*) DRIVE=${DRIVE:-$top/drives/st} ;;
 *)   DRIVE=${DRIVE:-$top/drives/falcon} ;;
 esac
 [ -f "$rom" ] || die "no ROM image: $rom"
+
+# a multi-language EmuTOS ROM does not say which keyboard it expects: without
+# this Hatari takes a German one, and "-" becomes "/"
+if [ $machine = emutos ]; then
+    set -- --country "${COUNTRY:-uk}" "$@"
+fi
 [ -d "$DRIVE/AUTO" ] || die "no AUTO folder on $DRIVE"
+if [ $kernel = mint ]; then
+    [ $machine = emutos ] || die "mint only works with emutos"
+    [ -f "$DRIVE/MULTITOS/MINTNP.PRG" ] || die "no MULTITOS/MINTNP.PRG on $DRIVE"
+fi
 
 cd "$top" || exit 1
 [ $mmu = on ] && m=mmu || m=nommu
+[ $kernel = mint ] && m=mint
 log=$top/logs/$(date +%Y%m%d-%H%M%S)-$machine-$m
 mkdir -p "$log" || exit 1
 
@@ -117,6 +136,23 @@ if [ $install = 1 ]; then
     [ ! -f ext2/ext2.xfs ] || cp ext2/ext2.xfs "$DRIVE/SPRINT/ext2.xfs" || die "install failed"
 fi
 
+# the kernel in the AUTO folder of drives/emutos: SpriNT or MultiTOS's MiNT
+if [ $machine = emutos ]; then
+    if [ $kernel = mint ]; then
+        rm -f "$DRIVE/AUTO/SPRINT.PRG"
+        cp "$DRIVE/MULTITOS/MINTNP.PRG" "$DRIVE/AUTO/MINTNP.PRG" || die "can't install MiNT"
+    else
+        rm -f "$DRIVE/AUTO/MINTNP.PRG"
+        [ -f "$DRIVE/AUTO/SPRINT.PRG" ] || cp src/sprint.prg "$DRIVE/AUTO/SPRINT.PRG" ||
+            die "can't install SpriNT"
+    fi
+fi
+
+# the desktop that was built together with that ROM
+if [ $machine = emutos ] && [ -f "${EMUTOS_ROM%/*}/../EMUDESK.PRG" ]; then
+    cp "${EMUTOS_ROM%/*}/../EMUDESK.PRG" "$DRIVE/EMUDESK.PRG" || die "can't install EMUDESK.PRG"
+fi
+
 # DEBUG_LEVEL is the one line of SPRINT.CNF this script changes
 cnf=$DRIVE/SPRINT/SPRINT.CNF
 if [ -f "$cnf" ]; then
@@ -130,7 +166,7 @@ set -- --tos "$rom" --harddrive "$DRIVE" --gemdos-drive C \
 
 {
     echo "machine $machine, monitor $monitor (Falcon only), mmu $mmu, rom $rom"
-    echo "kernel: $(ls -l "$DRIVE/AUTO/SPRINT.PRG")"
+    echo "kernel: $(ls -l "$DRIVE"/AUTO/*.PRG)"
     printf '%q ' "$HATARI" "$@"; echo
 } >"$log/run.txt"
 cat "$log/run.txt"
@@ -139,7 +175,7 @@ touch "$log/.start"
 "$HATARI" "$@" 2>&1 | tee "$log/console.txt"
 echo "exit status ${PIPESTATUS[0]}" | tee -a "$log/run.txt"
 
-# keep any logs SpriNT, XGEM or sprtest wrote during this run
-find "$DRIVE" -maxdepth 2 -iname '*.log' -newer "$log/.start" -exec cp -p {} "$log/" \;
+# keep any logs SpriNT, sprtest or the AES tests wrote during this run
+find "$DRIVE" -maxdepth 2 \( -iname '*.log' -o -iname 'aes*.txt' \) -newer "$log/.start" -exec cp -p {} "$log/" \;
 rm -f "$log/.start"
 echo "Logs are in $log"
