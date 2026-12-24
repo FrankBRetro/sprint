@@ -253,6 +253,37 @@ static int t_pexec_async(void)
     return st == 9 ? PASS : FAIL;
 }
 
+/* Two programs one right after the other, within one clock tick if the
+ * machine is fast enough: the second must wait until the first has given
+ * back the memory it does not need, not fail with -39.  In supervisor
+ * mode, like an AES: otherwise the first one gets the CPU at once. */
+static int t_pexec_pair(void)
+{
+    long pid[2], err = 0, ssp;
+    int i, k, bad = 0;
+
+    if (!self[0]) { note("own name unknown"); return SKIP; }
+    for (i = 0; i < 20; i++) {
+        ssp = Super(0L);
+        for (k = 0; k < 2; k++)
+            pid[k] = spawn("-c 0");
+        SuperToUser(ssp);
+        for (k = 0; k < 2; k++) {
+            if (pid[k] > 0)
+                reap(pid[k]);
+            else {
+                bad++;
+                err = pid[k];
+            }
+        }
+    }
+    if (bad)
+        note("%d of 40 not started: %ld", bad, err);
+    else
+        note("20 pairs");
+    return bad ? FAIL : PASS;
+}
+
 static int t_wait_nohang(void)
 {
     long pid = Pfork(), r1, st, r2;
@@ -1339,6 +1370,7 @@ static const struct test tests[] = {
     { "forkmem",       t_fork_mem,      "Pfork child memory is private" },
     { "pexec",         t_pexec,         "Pexec mode 0 of ourselves" },
     { "pexecasync",    t_pexec_async,   "Pexec mode 100 + Pwaitpid" },
+    { "pexecpair",     t_pexec_pair,    "Pexec mode 100 twice at once", 120 },
     { "nohang",        t_wait_nohang,   "Pwaitpid WNOHANG" },
     { "many",          t_many,          "16 children, all reaped, memory back", 120 },
     { "proclimit",     t_proc_limit,    "fork 24 children, kill all", 180 },

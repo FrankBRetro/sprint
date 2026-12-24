@@ -62,14 +62,15 @@ static long env_len(const char *e)
 
 /* Is a program still starting?  It owns nearly all the free memory until
  * its startup code gives back what it does not need.  One second at most,
- * for programs that never do. */
+ * for programs that never do.  ('starting' is ticks | 1, so it can be one
+ * tick ahead: the difference is signed.) */
 short someone_starting(void)
 {
     struct proc *p;
 
     for (p = proclist; p; p = p->gnext)
         if (p != curproc && p->starting && p->state != S_ZOMBIE &&
-            p->state != S_STOP && ticks - p->starting < HZ)
+            p->state != S_STOP && (long)(ticks - p->starting) < HZ)
             return 1;
     return 0;
 }
