@@ -7,7 +7,9 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-all: alert.acc sprpanel.acc general.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx
+
+all: alert.acc sprpanel.acc $(CPX)
 
 alert.acc: start.S traps.S gem.c gem.h alert.c
 	$(LINK) -DSTACKSIZE=2048 -o $@ start.S traps.S gem.c alert.c -lgcc
@@ -17,14 +19,26 @@ sprpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h
 	$(LINK) -DSTACKSIZE=8192 -o $@ start.S traps.S gem.c panel.c -lgcc
 	$(STRIP) $@
 
-# SAVESIZE: room for the settings that Save writes into the file
-general.cpx: cpxstart.S traps.S gem.c gem.h cpx.h general.c general.txt mkcpx.py
-	$(LINK) -DSAVESIZE=14 -o general.prg cpxstart.S traps.S gem.c general.c -lgcc
-	$(STRIP) general.prg
-	python3 mkcpx.py general.prg $@ SGEN General "General Setup" general.txt
-	rm -f general.prg
+# the extensions.  SAVESIZE: room for the settings that Save writes into the file
+CPXSRC   = cpxstart.S traps.S gem.c kit.c
+CPXDEP   = $(CPXSRC) gem.h cpx.h kit.h mkcpx.py
+
+general.cpx: SAVESIZE = 14
+general.cpx: CPXHEAD = SGEN General "General Setup"
+sound.cpx: SAVESIZE = 24
+sound.cpx: CPXHEAD = SSND Sound "Sound Setup"
+serial.cpx: SAVESIZE = 30
+serial.cpx: CPXHEAD = SSER Serial "Serial Ports"
+window.cpx: SAVESIZE = 78
+window.cpx: CPXHEAD = SWIN Window "Window Colours"
+
+%.cpx: %.c %.txt $(CPXDEP)
+	$(LINK) -DSAVESIZE=$(SAVESIZE) -o $*.prg $(CPXSRC) $*.c -lgcc
+	$(STRIP) $*.prg
+	python3 mkcpx.py $*.prg $@ $(CPXHEAD) $*.txt
+	rm -f $*.prg
 
 clean:
-	rm -f alert.acc sprpanel.acc general.cpx general.prg
+	rm -f alert.acc sprpanel.acc $(CPX) *.prg
 
 .PHONY: all clean

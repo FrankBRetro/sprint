@@ -19,6 +19,13 @@ into effect.
 
   GENERAL.CPX   ours: key delay and repeat, key click, bell, double click,
                 blitter, date and time
+  SOUND.CPX     ours: volume, balance, bass and treble of the STE and TT;
+                output and input levels, input and speaker of the Falcon
+  SERIAL.CPX    ours: speed, parity, bits, stop bits and flow control, for
+                each port that the computer has
+  WINDOW.CPX    ours: the colours of the parts of windows, active and in the
+                background.  Click on a part of the sample window.  It is for
+                windows that are opened afterwards (AES 3.3 or later)
   FCOLOUR.CPX   colours and themes, from EdWord (extra/cpx there)
 
 Not supported: Atari's CONFIG.CPX (Configure CPXs), which works with XControl

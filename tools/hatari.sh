@@ -140,8 +140,11 @@ if [ $install = 1 ]; then
         cp acc/alert.acc "$DRIVE/ALERT.ACC" &&
         cp acc/sprpanel.acc "$DRIVE/SPRPANEL.ACC" || die "install failed"
         # not over the settings that were saved in it
-        [ "$DRIVE/CPX/GENERAL.CPX" -nt acc/general.cpx ] ||
-            cp acc/general.cpx "$DRIVE/CPX/GENERAL.CPX" || die "install failed"
+        for c in general:GENERAL sound:SOUND serial:SERIAL window:WINDOW; do
+            to="$DRIVE/CPX/${c#*:}.CPX"
+            [ ! -f "acc/${c%:*}.cpx" ] || [ "$to" -nt "acc/${c%:*}.cpx" ] ||
+                cp "acc/${c%:*}.cpx" "$to" || die "install failed"
+        done
     fi
 fi
 

@@ -94,6 +94,9 @@ dist: all
 	cp acc/alert.acc dist/ALERT.ACC
 	cp acc/sprpanel.acc dist/SPRPANEL.ACC
 	cp acc/general.cpx dist/CPX/GENERAL.CPX
+	cp acc/sound.cpx dist/CPX/SOUND.CPX
+	cp acc/serial.cpx dist/CPX/SERIAL.CPX
+	cp acc/window.cpx dist/CPX/WINDOW.CPX
 
 clean:
 	$(MAKE) -C acc clean

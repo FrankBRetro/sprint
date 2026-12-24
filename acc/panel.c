@@ -1275,27 +1275,27 @@ static void set_digits(WORD which, const char *digits)
 }
 
 
+static WORD differs(const char *a, const char *b)
+{
+    while (*a && (*a == *b))
+        a++, b++;
+    return *a != *b;
+}
+
+
 /* read the clock; TRUE if the texts have changed */
 static WORD clock_step(void)
 {
-    char digits[8], was[8];
-    WORD i, same = 1;
+    char digits[8], was[2][16];
 
-    strcpy(was, time_text);
+    strcpy(was[0], time_text);
+    strcpy(was[1], date_text);
     get_digits(TIME, digits);
     show_digits(TIME, digits);
-    for (i = 0; was[i] || time_text[i]; i++)
-    {
-        if (was[i] != time_text[i])
-        {
-            same = 0;
-            break;
-        }
-    }
     get_digits(DATE, digits);
     show_digits(DATE, digits);
 
-    return !same;
+    return differs(was[0], time_text) || differs(was[1], date_text);
 }
 
 

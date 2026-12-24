@@ -106,6 +106,7 @@ typedef struct { WORD m_out, m_x, m_y, m_w, m_h; } MOBLK;
 #define WF_TOP          10
 #define WF_FIRSTXYWH    11
 #define WF_NEXTXYWH     12
+#define WF_DCOLOR       19
 
 #define END_UPDATE  0
 #define BEG_UPDATE  1
