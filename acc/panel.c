@@ -286,7 +286,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     static TEDINFO ted[MAXROWS];
     GRECT screen, r, out, line;
     MRETS m;
-    WORD i, w, rows, top = 0, sel = -1, now, h, first = 1, start;
+    WORD i, w, rows, top = 0, sel = -1, now, h, first = 1, start, b, arrow, done = 0;
     void *buf;
 
     if (n <= 0)
@@ -352,6 +352,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
      * at once where it went down leaves the menu open
      */
     graf_mkstate(&m);
+    b = m.buttons & 1;
     start = objc_find(t, 0, 1, m.x, m.y);
     for (;;)
     {
@@ -377,32 +378,32 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
             }
             sel = now;
         }
+        if (done)
+            break;
         /* resting on an arrow scrolls */
-        if (((sel == 1) && (top > 0)) || ((sel == rows) && (top + rows < n)))
+        arrow = ((sel == 1) && (top > 0)) || ((sel == rows) && (top + rows < n));
+        if (evnt_mouse(!b, m.x, m.y, arrow ? 80L : 0L, &m))
         {
+            b = !b;
+            if (b)
+                first = 0;
+            else
+            {
+                now = objc_find(t, 0, 1, m.x, m.y);
+                if (!arrow && (!first || ((now > 0) && (now != start))))
+                    done = 1;
+                first = 0;
+            }
+        }
+        else if (arrow)
+        {
+            now = objc_find(t, 0, 1, m.x, m.y);
+            if (now != sel)
+                continue;
             top += (sel == 1) ? -1 : 1;
-            evnt_timer(80L);
             fill_rows(t, ted, items, rows, n, top, def);
             t[sel].ob_state |= SELECTED;
             objc_draw(t, 0, 1, &out);
-        }
-        else
-        {
-            WORD b = m.buttons & 1, dummy, msg[8], x = m.x, y = m.y;
-
-            do
-            {
-                evnt_multi(MU_TIMER, 0, NULL, NULL, msg, 20L, &m, &dummy, &dummy);
-                graf_mkstate(&m);
-            } while (((m.buttons & 1) == b) && (m.x == x) && (m.y == y));
-            if (b && !(m.buttons & 1))
-            {
-                if (!first || ((sel > 0) && (sel != start)))
-                    break;
-                first = 0;
-            }
-            else if (!b && (m.buttons & 1))
-                first = 0;
         }
     }
     if (buf)
@@ -477,17 +478,56 @@ static WORD clamp(long v, WORD lo, WORD hi)
 }
 
 
+/* with the line around it */
+static void wider(GRECT *r)
+{
+    r->g_x--;
+    r->g_y--;
+    r->g_w += 2;
+    r->g_h += 2;
+}
+
+
+/*
+ * only what changes: the ground where the knob has been, and the knob.  (All
+ * of it, from the page up, flickers.)
+ */
 static void slide(OBJECT *tree, WORD base, WORD slider, WORD v, WORD lo, WORD hi, WORD *var,
                   WORD dir, UPDATE f)
 {
+    GRECT was, now, all;
+    WORD d;
+
     if (v == *var)
         return;
     *var = v;
+    obj_rect(tree, slider, &was);
     if (dir == VERTICAL)
         x_sly(tree, base, slider, v, lo, hi, f);
     else
         x_slx(tree, base, slider, v, lo, hi, f);
-    draw_obj(tree, base);
+    obj_rect(tree, slider, &now);
+    obj_rect(tree, base, &all);
+    wider(&was);
+    wider(&now);
+    if (dir == VERTICAL)
+    {
+        d = now.g_y - was.g_y;
+        if (d < 0)
+            was.g_y = max(was.g_y, now.g_y + now.g_h);
+        was.g_h = min(was.g_h, (d < 0) ? -d : d);
+    }
+    else
+    {
+        d = now.g_x - was.g_x;
+        if (d < 0)
+            was.g_x = max(was.g_x, now.g_x + now.g_w);
+        was.g_w = min(was.g_w, (d < 0) ? -d : d);
+    }
+    if (d && rc_intersect(&all, &was))
+        draw_tree(tree, base, 0, &was);
+    if (rc_intersect(&all, &now))
+        draw_tree(tree, slider, 8, &now);
 }
 
 
@@ -516,7 +556,7 @@ static void x_arrow(OBJECT *tree, int base, int slider, int obj, int inc, int lo
 static void drag(OBJECT *tree, WORD base, WORD slider, WORD lo, WORD hi, WORD *var, WORD dir,
                  UPDATE f)
 {
-    WORD bx, by, sx, sy, room, grip, pos;
+    WORD bx, by, sx, sy, room, grip, pos, up;
     MRETS m;
 
     objc_offset(tree, base, &bx, &by);
@@ -529,18 +569,21 @@ static void drag(OBJECT *tree, WORD base, WORD slider, WORD lo, WORD hi, WORD *v
         return;
 
     wind_update(BEG_MCTRL);
+    graf_mouse(4, NULL);                    /* the flat hand */
     graf_mkstate(&m);
+    up = !(m.buttons & 1);
     grip = (dir == VERTICAL) ? m.y - sy : m.x - sx;
-    while (m.buttons & 1)
+    while (!up)
     {
         long d = (long)hi - lo;
+
+        up = evnt_mouse(0, m.x, m.y, 0L, &m);
 
         pos = clamp((dir == VERTICAL) ? room - (m.y - by - grip) : m.x - bx - grip, 0, room);
         d = (d * pos + ((d < 0) ? -room / 2 : room / 2)) / room;
         slide(tree, base, slider, clamp(lo + d, lo, hi), lo, hi, var, dir, f);
-        evnt_timer(20L);
-        graf_mkstate(&m);
     }
+    graf_mouse(0, NULL);
     wind_update(END_MCTRL);
 }
 
@@ -1178,7 +1221,7 @@ static void main_tree(void)
     }
 
     obj(menu, UP, ROOT, G_BOXCHAR, 0, 0x01ff1100L, 235, LISTY, 18, 18);
-    obj(menu, TRACK, ROOT, G_BOX, 0, 0x00ff1111L, 235, LISTY + 17, 18, ROWS * ROWH - 34);
+    obj(menu, TRACK, ROOT, G_BOX, 0, 0x00ff1111L, 235, LISTY + 19, 18, ROWS * ROWH - 38);
     obj(menu, KNOB, TRACK, G_BOX, 0, 0x00ff1100L, 0, 0, 18, 18);
     obj(menu, DOWN, ROOT, G_BOXCHAR, LASTOB, 0x02ff1100L, 235, LISTY + ROWS * ROWH - 18, 18, 18);
     x_size(menu, TRACK, KNOB, max(nshown, 1), ROWS, VERTICAL, 12);
@@ -1186,11 +1229,14 @@ static void main_tree(void)
 }
 
 
+static WORD drawn;                          /* the 'first' that is on the screen */
+
 static void draw_menu(void)
 {
     if (win < 0)
         return;
     main_tree();
+    drawn = first;
     draw_tree(menu, ROOT, 8, &work);
 }
 
@@ -1588,10 +1634,84 @@ static void options(void)
 }
 
 
-/* another row is selected: redraw the two, or all if the list has moved */
+/* the rows, or the parts of them in this area */
+static void draw_rows(const GRECT *area)
+{
+    WORD i;
+
+    for (i = 0; i < ROWS; i++)
+        draw_tree(menu, ROW0 + 3 * i, 8, area);
+}
+
+
+/* the list has moved: what stays in sight is copied, and only the rest drawn */
+static void list_moved(void)
+{
+    GRECT all, r, other, strip;
+    MFDB screen;
+    WORD pxy[8], d = (first - drawn) * ROWH, n = (d < 0) ? -d : d, field;
+
+    drawn = first;
+    if (!d)
+        return;
+    obj_rect(menu, ROW0, &all);
+    all.g_w--;                              /* the line next to it is the bar's */
+    all.g_h = ROWS * ROWH;
+    wind_update(BEG_UPDATE);
+
+    /* one piece of it may be visible, and it must be large enough */
+    r.g_w = r.g_h = 0;
+    for (field = WF_FIRSTXYWH; ; field = WF_NEXTXYWH)
+    {
+        wind_get(win, field, &other);
+        if (!other.g_w || !other.g_h)
+            break;
+        if (!rc_intersect(&work, &other) || !rc_intersect(&all, &other))
+            continue;
+        if (r.g_h)
+        {
+            r.g_h = 0;
+            break;
+        }
+        r = other;
+    }
+    if (r.g_h <= n)
+        draw_rows(&all);
+    else
+    {
+        memset(&screen, 0, sizeof(screen));
+        pxy[0] = pxy[4] = r.g_x;
+        pxy[2] = pxy[6] = r.g_x + r.g_w - 1;
+        pxy[1] = r.g_y + ((d > 0) ? n : 0);
+        pxy[3] = pxy[1] + r.g_h - n - 1;
+        pxy[5] = r.g_y + ((d > 0) ? 0 : n);
+        pxy[7] = pxy[5] + r.g_h - n - 1;
+        graf_mouse(M_OFF, NULL);
+        vro_cpyfm(xcpb.handle, 3, pxy, &screen, &screen);
+        graf_mouse(M_ON, NULL);
+
+        /* the line under the last row is a little lower than the others */
+        strip = r;
+        strip.g_h = n + 2;
+        if (d > 0)
+            strip.g_y = r.g_y + r.g_h - n - 2;
+        draw_rows(&strip);
+        if (d < 0)
+        {
+            strip.g_y = r.g_y + r.g_h - 2;
+            strip.g_h = 2;
+            draw_rows(&strip);
+        }
+    }
+    wind_update(END_UPDATE);
+}
+
+
+/* another row is selected: redraw the two */
 static void select(WORD n)
 {
-    WORD was = sel, top = first, i;
+    WORD was = sel, i;
+    GRECT r;
 
     sel = n;
     if (sel >= 0)
@@ -1600,23 +1720,30 @@ static void select(WORD n)
         first = max(first, sel - ROWS + 1);
     }
     main_tree();
-    for (i = 0; i < ROWS; i++)
-        if ((top != first) || ((was != sel) && ((first + i == was) || (first + i == sel))))
-            draw_obj(menu, ROW0 + 3 * i);
-    if (top != first)
+    if (drawn != first)
+    {
+        list_moved();
         draw_obj(menu, TRACK);
+    }
+    if (was != sel)
+        for (i = 0; i < ROWS; i++)
+            if ((first + i == was) || (first + i == sel))
+            {
+                obj_rect(menu, ROW0 + 3 * i, &r);
+                r.g_w--;
+                draw_rows(&r);
+            }
 }
 
 
 static void scrolled(void)
 {
-    WORD i, up = menu[UP].ob_state, down = menu[DOWN].ob_state;
+    WORD up = menu[UP].ob_state, down = menu[DOWN].ob_state;
 
     main_tree();
     menu[UP].ob_state = up;                 /* one of them is being held */
     menu[DOWN].ob_state = down;
-    for (i = 0; i < ROWS; i++)
-        draw_obj(menu, ROW0 + 3 * i);
+    list_moved();
 }
 
 

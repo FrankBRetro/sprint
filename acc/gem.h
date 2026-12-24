@@ -165,6 +165,7 @@ WORD objc_edit(OBJECT *tree, WORD obj, WORD ch, WORD *idx, WORD kind);
 WORD graf_handle(WORD *cw, WORD *ch, WORD *bw, WORD *bh);
 WORD graf_mouse(WORD form, void *mf);
 void graf_mkstate(MRETS *m);
+WORD evnt_mouse(WORD down, WORD x, WORD y, long ms, MRETS *m);
 WORD wind_create(WORD kind, const GRECT *r);
 WORD wind_open(WORD w, const GRECT *r);
 WORD wind_close(WORD w);

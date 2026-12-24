@@ -194,6 +194,35 @@ WORD graf_mouse(WORD form, void *mf)
     return aes(78, 1, 1, 1);
 }
 
+/*
+ * wait until the left button is down (or up), the mouse is not at x, y any
+ * more, or ms have passed (0: no limit); TRUE if it is the button.  The AES
+ * tells us of every click, however short; graf_mkstate() misses some.
+ */
+WORD evnt_mouse(WORD down, WORD x, WORD y, long ms, MRETS *m)
+{
+    memset(aes_in, 0, sizeof(aes_in));
+    aes_in[0] = MU_BUTTON | MU_M1 | (ms ? MU_TIMER : 0);
+    aes_in[1] = 1;
+    aes_in[2] = 1;
+    aes_in[3] = down ? 1 : 0;
+    aes_in[4] = 1;                          /* leaves this rectangle */
+    aes_in[5] = x;
+    aes_in[6] = y;
+    aes_in[7] = aes_in[8] = 1;
+    aes_in[14] = (WORD)ms;
+    aes_in[15] = (WORD)(ms >> 16);
+    aes_ain[0] = aes_in;                    /* no messages */
+    aes(25, 16, 7, 1);
+    m->x = aes_out[1];
+    m->y = aes_out[2];
+    m->buttons = aes_out[3];
+    m->kstate = aes_out[4];
+
+    return (aes_out[0] & MU_BUTTON) != 0;
+}
+
+
 void graf_mkstate(MRETS *m)
 {
     aes(79, 0, 5, 0);
