@@ -10,6 +10,8 @@ setenv PATH c:\mshell\atari\bin;c:\sprint;c:\
 setenv HOME c:\home
 setenv TERM vt52
 setenv SHELL c:\mshell\atari\bin\msh.ttp
+# TOS programs that are started from the desktop run in a window
+setenv TOSRUN c:\sprint\sprwin.prg
 
 # --- scheduling ---
 # time slice in 5 ms ticks (MultiTOS default 2)
@@ -28,9 +30,8 @@ DEBUG_LEVEL=1
 # GEMDOS drive: the file appears on the host straight away)
 #DEBUG_FILE=c:\sprint\trace.log
 
-# --- start the AES: XGEM ---
-# (point this at wherever your XGEM AES lives)
-GEM=c:\xgem\xgem.prg
+# --- start the AES ---
+GEM=c:\gem\gemaes.sys
 
 # or start a TOS program as process 1 instead of the AES:
 #INIT=c:\mshell\bin\msh.ttp

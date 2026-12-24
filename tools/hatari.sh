@@ -25,7 +25,8 @@
 #   st        the same as a plain ST
 #   emutos    STE, 4 MB, with the multitasking AES of an EmuTOS ROM
 #
-#   mint      emutos only: run MultiTOS's MiNT instead of SpriNT, to compare
+#   mint      run MultiTOS's MiNT instead of SpriNT, to compare: with emutos, or
+#             on a drive with our own AES (GEM/GEMAES.SYS)
 #   vga       Falcon with a VGA monitor instead of RGB
 #   nommu     68030 MMU emulation off (it is on by default)
 #   nobuild   install and run what is already built
@@ -102,8 +103,12 @@ if [ $machine = emutos ]; then
 fi
 [ -d "$DRIVE/AUTO" ] || die "no AUTO folder on $DRIVE"
 if [ $kernel = mint ]; then
-    [ $machine = emutos ] || die "mint only works with emutos"
-    [ -f "$DRIVE/MULTITOS/MINTNP.PRG" ] || die "no MULTITOS/MINTNP.PRG on $DRIVE"
+    [ $machine = emutos ] || [ -f "$DRIVE/GEM/GEMAES.SYS" ] ||
+        die "mint only works with emutos, or with GEM/GEMAES.SYS on the drive"
+    # Atari's, so it is only kept on drives/emutos
+    mintnp=$DRIVE/MULTITOS/MINTNP.PRG
+    [ -f "$mintnp" ] || mintnp=$top/drives/emutos/MULTITOS/MINTNP.PRG
+    [ -f "$mintnp" ] || die "no $mintnp"
 fi
 
 cd "$top" || exit 1
@@ -148,11 +153,19 @@ if [ $install = 1 ]; then
     fi
 fi
 
-# the kernel in the AUTO folder of drives/emutos: SpriNT or MultiTOS's MiNT
-if [ $machine = emutos ]; then
+# the kernel in the AUTO folder of drives where it can be chosen: SpriNT or
+# MultiTOS's MiNT
+if [ $machine = emutos ] || [ -f "$DRIVE/GEM/GEMAES.SYS" ]; then
     if [ $kernel = mint ]; then
         rm -f "$DRIVE/AUTO/SPRINT.PRG"
-        cp "$DRIVE/MULTITOS/MINTNP.PRG" "$DRIVE/AUTO/MINTNP.PRG" || die "can't install MiNT"
+        cp "$mintnp" "$DRIVE/AUTO/MINTNP.PRG" || die "can't install MiNT"
+        if [ $machine != emutos ]; then
+            mkdir -p "$DRIVE/MULTITOS" &&
+            { tr -d '\r' <"$DRIVE/SPRINT/SPRINT.CNF" | grep '^setenv'
+              echo 'GEM=c:\gem\gemaes.sys'
+            } | sed "s/\$/$(printf '\r')/" >"$DRIVE/MULTITOS/MINT.CNF" ||
+                die "can't write MINT.CNF"
+        fi
     else
         rm -f "$DRIVE/AUTO/MINTNP.PRG"
         [ -f "$DRIVE/AUTO/SPRINT.PRG" ] || cp src/sprint.prg "$DRIVE/AUTO/SPRINT.PRG" ||
