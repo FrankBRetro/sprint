@@ -15,11 +15,6 @@
 #define MAXCPX      32
 #define WORKW       256
 #define WORKH       176
-#define COLS        3
-#define ROWS        4
-#define CELLS       (COLS * ROWS)
-#define CELLW       84
-#define CELLH       38
 #define KIND        (NAME | CLOSER | MOVER)
 
 typedef struct
@@ -34,7 +29,7 @@ typedef struct
 
 static CPX *cpx[MAXCPX];        /* one Malloc each */
 static CPX *shown[MAXCPX];      /* those in the window, in this order */
-static WORD ncpx, nshown, page;
+static WORD ncpx, nshown;
 static char cpxpath[] = "C:\\CPX\\*.CPX";
 #define DIRLEN 7                /* "C:\CPX\" */
 static char filename[24];
@@ -250,12 +245,24 @@ static void under(WORD h, const GRECT *r, void *buf, WORD dir)
 
 static char up_text[] = "  \001  ", down_text[] = "  \002  ";
 
-static void fill_rows(OBJECT *t, char **items, WORD rows, WORD n, WORD top, WORD def)
+static void fill_rows(OBJECT *t, TEDINFO *ted, char **items, WORD rows, WORD n, WORD top, WORD def)
 {
     WORD i;
 
     for (i = 0; i < rows; i++)
     {
+        if (t[i + 1].ob_type == G_BOXTEXT)      /* the few that need no scrolling */
+        {
+            memset(ted + i, 0, sizeof(TEDINFO));
+            ted[i].te_ptext = items[i];
+            ted[i].te_ptmplt = ted[i].te_pvalid = "";
+            ted[i].te_font = 3;
+            ted[i].te_color = 0x1180;
+            ted[i].te_thickness = -1;
+            ted[i].te_txtlen = strlen(items[i]) + 1;
+            t[i + 1].ob_spec.ted = ted + i;
+            continue;
+        }
         t[i + 1].ob_spec.string = items[top + i];
         t[i + 1].ob_state = (top + i == def) ? CHECKED : 0;
     }
@@ -272,22 +279,21 @@ static void fill_rows(OBJECT *t, char **items, WORD rows, WORD n, WORD top, WORD
 }
 
 
-static int x_popup(char **items, int n, int def, int font, const GRECT *button,
-                   const GRECT *world)
+/* 'rh': the height of a row; with 20 there are lines between them */
+static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
 {
     static OBJECT t[MAXROWS + 1];
+    static TEDINFO ted[MAXROWS];
     GRECT screen, r, out, line;
     MRETS m;
     WORD i, w, rows, top = 0, sel = -1, now, h, first = 1, start;
     void *buf;
 
-    (void)font;
-    (void)world;
     if (n <= 0)
         return -1;
     wind_get(0, WF_WORKXYWH, &screen);
     rows = min(n, MAXROWS);
-    rows = min(rows, (screen.g_h - 4) / 16);
+    rows = min(rows, (screen.g_h - 4) / rh);
     for (w = 0, i = 0; i < n; i++)
         w = max(w, strlen(items[i]));
     w = max(w * 8, button->g_w);
@@ -295,10 +301,10 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
     if ((def >= rows) && (def < n))
         top = min(def - rows / 2, n - rows);
     r.g_w = w;
-    r.g_h = rows * 16;
+    r.g_h = rows * rh;
     r.g_x = min(button->g_x, screen.g_x + screen.g_w - w - 4);
     r.g_x = max(r.g_x, screen.g_x + 2);
-    r.g_y = button->g_y - ((def >= 0) ? (def - top) * 16 : 0);
+    r.g_y = button->g_y - ((def >= 0) ? (def - top) * rh : 0);
     r.g_y = min(r.g_y, screen.g_y + screen.g_h - r.g_h - 4);
     r.g_y = max(r.g_y, screen.g_y + 2);
 
@@ -317,10 +323,10 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
     {
         t[i].ob_next = (i == rows) ? 0 : i + 1;
         t[i].ob_head = t[i].ob_tail = -1;
-        t[i].ob_type = G_STRING;
-        t[i].ob_y = (i - 1) * 16;
+        t[i].ob_type = (rh == 16) ? G_STRING : G_BOXTEXT;
+        t[i].ob_y = (i - 1) * rh;
         t[i].ob_width = w;
-        t[i].ob_height = 16;
+        t[i].ob_height = rh;
     }
     t[rows].ob_flags = LASTOB;
 
@@ -338,7 +344,7 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
         under(h, &out, buf, 0);
     else
         buf = NULL;
-    fill_rows(t, items, rows, n, top, def);
+    fill_rows(t, ted, items, rows, n, top, def);
     objc_draw(t, 0, 1, &out);
 
     /*
@@ -365,7 +371,7 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
                     line.g_x = r.g_x;
                     line.g_w = r.g_w;
                     line.g_y = r.g_y + t[i].ob_y;
-                    line.g_h = 16;
+                    line.g_h = rh;
                     objc_draw(t, 0, 1, &line);
                 }
             }
@@ -376,7 +382,7 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
         {
             top += (sel == 1) ? -1 : 1;
             evnt_timer(80L);
-            fill_rows(t, items, rows, n, top, def);
+            fill_rows(t, ted, items, rows, n, top, def);
             t[sel].ob_state |= SELECTED;
             objc_draw(t, 0, 1, &out);
         }
@@ -410,6 +416,15 @@ static int x_popup(char **items, int n, int def, int font, const GRECT *button,
         draw_tree(t, 0, 0, &out);
 
     return (sel > 0) ? top + sel - 1 : -1;
+}
+
+
+static int x_popup(char **items, int n, int def, int font, const GRECT *button,
+                   const GRECT *world)
+{
+    (void)font;
+    (void)world;
+    return popup(items, n, def, 16, button);
 }
 
 
@@ -970,7 +985,7 @@ static void forget_all(void)
             Mfree(cpx[i]->mem);
         Mfree(cpx[i]);
     }
-    ncpx = nshown = page = 0;
+    ncpx = nshown = 0;
 }
 
 
@@ -1054,88 +1069,384 @@ static void find_all(void)
 }
 
 
-/* ---- the main view: the extensions' icons ------------------------------ */
+/* ---- the main view ----------------------------------------------------- */
 
-#define O_CELL      1
-#define O_PREV      (O_CELL + CELLS)
-#define O_INFO      (O_PREV + 1)
-#define O_RELOAD    (O_PREV + 2)
-#define O_NEXT      (O_PREV + 3)
-#define NOBJ        (O_NEXT + 1)
+#define ROWS        4
+#define ROWH        33
+#define LISTY       40
 
-static OBJECT menu[NOBJ];
-static ICONBLK icons[CELLS];
+enum
+{
+    ROOT, STRIP, TIME, DATE,
+    OPTIONS,
+    ROW0,                                   /* four times: box, icon, title */
+    UP = ROW0 + 3 * ROWS, TRACK, KNOB, DOWN,
+    NMENU
+};
+
+static OBJECT menu[NMENU];
+static ICONBLK icons[ROWS];
+static TEDINFO titles[ROWS];
+static WORD sel = -1, first;                /* the row that is selected; at the top */
+
+static char time_text[8], date_text[12];
+static TEDINFO time_ted = { time_text, "", "", 3, 0, 2, 0x1100, 0, 0, 8, 1 };
+static TEDINFO date_ted = { date_text, "", "", 3, 0, 2, 0x1100, 0, 0, 12, 1 };
+static TEDINFO option_ted = { "Options", "", "", 3, 0, 2, 0x1180, 0, -1, 8, 1 };
+
+
+static OBJECT *obj(OBJECT *t, WORD i, WORD parent, WORD type, WORD flags, long spec, WORD x, WORD y,
+                   WORD w, WORD h)
+{
+    OBJECT *o = t + i;
+
+    o->ob_next = parent;
+    o->ob_head = o->ob_tail = -1;
+    o->ob_type = type;
+    o->ob_flags = flags;
+    o->ob_state = 0;
+    o->ob_spec.index = spec;
+    o->ob_x = x;
+    o->ob_y = y;
+    o->ob_width = w;
+    o->ob_height = h;
+    if (parent >= 0)
+    {
+        if (t[parent].ob_head < 0)
+            t[parent].ob_head = i;
+        else
+            t[t[parent].ob_tail].ob_next = i;
+        t[parent].ob_tail = i;
+    }
+
+    return o;
+}
+
+
+/* what all our own pages have: the grey ground and the strip with the clock */
+static void page(OBJECT *t)
+{
+    obj(t, ROOT, -1, G_BOX, 0, 0x00001141L, work.g_x, work.g_y, WORKW, WORKH);
+    obj(t, STRIP, ROOT, G_BOX, 0, 0x00ff1100L, -1, -1, WORKW + 2, 17);
+    obj(t, TIME, STRIP, G_TEXT, 0, (long)&time_ted, 17, 0, 102, 16);
+    obj(t, DATE, STRIP, G_TEXT, 0, (long)&date_ted, 143, 0, 104, 16);
+}
+
 
 static void main_tree(void)
 {
-    static const struct { WORD x, w; char *s; } button[4] =
-    {
-        { 4, 24, "\004" }, { 36, 88, "About" }, { 132, 88, "Reload" }, { 228, 24, "\003" }
-    };
-    WORD i, pages = (nshown + CELLS - 1) / CELLS;
-    OBJECT *o;
+    WORD i, n, k;
 
-    memset(menu, 0, sizeof(menu));
-    for (i = 0; i < NOBJ; i++)
-    {
-        menu[i].ob_next = (i == NOBJ - 1) ? 0 : i + 1;
-        menu[i].ob_head = menu[i].ob_tail = -1;
-    }
-    menu[0].ob_next = -1;
-    menu[0].ob_head = 1;
-    menu[0].ob_tail = NOBJ - 1;
-    menu[0].ob_type = G_BOX;
-    menu[0].ob_flags = FL3DBAK;
-    menu[0].ob_spec.index = 0x00001100L;
-    menu[0].ob_x = work.g_x;
-    menu[0].ob_y = work.g_y;
-    menu[0].ob_width = WORKW;
-    menu[0].ob_height = WORKH;
+    page(menu);
+    obj(menu, OPTIONS, ROOT, G_BOXTEXT, 0, (long)&option_ted, 20, 18, 96, 18)->ob_state = SHADOWED;
 
-    for (i = 0; i < CELLS; i++)
+    first = min(first, max(nshown - ROWS, 0));
+    for (i = 0; i < ROWS; i++)
     {
+        CPX *c = (first + i < nshown) ? shown[first + i] : NULL;
         ICONBLK *b = icons + i;
-        CPX *c;
+        TEDINFO *t = titles + i;
+        WORD on = c && (first + i == sel);      /* selected: white on black */
 
-        o = menu + O_CELL + i;
-        o->ob_type = G_ICON;
-        o->ob_x = 2 + (i % COLS) * CELLW;
-        o->ob_y = 3 + (i / COLS) * CELLH;
-        o->ob_width = CELLW;
-        o->ob_height = CELLH - 2;
-        o->ob_spec.icon = b;
-        if (page * CELLS + i >= nshown)
-        {
-            o->ob_flags = HIDETREE;
+        k = ROW0 + 3 * i;
+        obj(menu, k, ROOT, G_BOX, 0, on ? 0x00ff1171L : 0x00ff1100L, 4, LISTY + i * ROWH, 231,
+            ROWH + ((i < ROWS - 1) ? 1 : 0));
+        obj(menu, k + 1, k, G_ICON, c ? 0 : HIDETREE, (long)b, 8, 1, 88, 31);
+        obj(menu, k + 2, k, G_TEXT, c ? 0 : HIDETREE, (long)t, 94, 9, 134, 16);
+        if (!c)
             continue;
-        }
-        o->ob_flags = SELECTABLE | TOUCHEXIT;
-        c = shown[page * CELLS + i];
+        memset(b, 0, sizeof(ICONBLK));
         b->ib_pmask = b->ib_pdata = c->head.icon;
         b->ib_ptext = c->head.i_text;
-        b->ib_char = c->head.i_color & 0xff00;
-        b->ib_xicon = (CELLW - 32) / 2;
+        b->ib_char = on ? 0x0100 : c->head.i_color & 0xff00;
+        b->ib_xicon = 28;
         b->ib_wicon = 32;
         b->ib_hicon = 24;
-        b->ib_wtext = min(strlen(c->head.i_text) * 6 + 2, CELLW);
-        b->ib_xtext = (CELLW - b->ib_wtext) / 2;
-        b->ib_ytext = 26;
-        b->ib_htext = 8;
+        n = min(strlen(c->head.i_text) * 6 + 2, 86);
+        b->ib_wtext = n;
+        b->ib_xtext = (88 - n) / 2;
+        b->ib_ytext = 24;
+        b->ib_htext = 7;
+        c->head.title[17] = '\0';
+        memset(t, 0, sizeof(TEDINFO));
+        t->te_ptext = c->head.title;
+        t->te_ptmplt = t->te_pvalid = "";
+        t->te_font = 3;
+        t->te_color = on ? 0x1000 : 0x1100;
+        t->te_txtlen = 18;
+        t->te_tmplen = 1;
     }
-    for (i = 0; i < 4; i++)
+
+    obj(menu, UP, ROOT, G_BOXCHAR, 0, 0x01ff1100L, 235, LISTY, 18, 18);
+    obj(menu, TRACK, ROOT, G_BOX, 0, 0x00ff1111L, 235, LISTY + 17, 18, ROWS * ROWH - 34);
+    obj(menu, KNOB, TRACK, G_BOX, 0, 0x00ff1100L, 0, 0, 18, 18);
+    obj(menu, DOWN, ROOT, G_BOXCHAR, LASTOB, 0x02ff1100L, 235, LISTY + ROWS * ROWH - 18, 18, 18);
+    x_size(menu, TRACK, KNOB, max(nshown, 1), ROWS, VERTICAL, 12);
+    x_sly(menu, TRACK, KNOB, first, max(nshown - ROWS, 0), 0, NULL);
+}
+
+
+static void draw_menu(void)
+{
+    if (win < 0)
+        return;
+    main_tree();
+    draw_tree(menu, ROOT, 8, &work);
+}
+
+
+/* ---- the clock --------------------------------------------------------- */
+
+static WORD date_order;                     /* 0 mdy, 1 dmy, 2 ymd */
+static char date_sep;
+
+static void two(char *p, WORD v)
+{
+    p[0] = '0' + v / 10;
+    p[1] = '0' + v % 10;
+}
+
+
+/* 'digits' (hhmm, or the date in our order) with its separators */
+static void show_digits(WORD which, const char *digits)
+{
+    char *d = (which == TIME) ? time_text : date_text;
+    WORD i, n = 0;
+
+    for (i = 0; i < ((which == TIME) ? 4 : 6); i++)
     {
-        o = menu + O_PREV + i;
-        o->ob_type = G_BUTTON;
-        o->ob_flags = SELECTABLE | EXIT;
-        o->ob_spec.string = button[i].s;
-        o->ob_x = button[i].x;
-        o->ob_y = WORKH - 20;
-        o->ob_width = button[i].w;
-        o->ob_height = 16;
+        if (i && !(i & 1))
+            d[n++] = (which == TIME) ? ':' : date_sep;
+        d[n++] = digits[i];
     }
-    if (pages < 2)
-        menu[O_PREV].ob_flags = menu[O_NEXT].ob_flags = HIDETREE;
-    menu[O_NEXT].ob_flags |= LASTOB;
+    d[n] = '\0';
+}
+
+
+static void get_digits(WORD which, char *digits)
+{
+    if (which == TIME)
+    {
+        UWORD t = (UWORD)gemdos(0x2c);
+
+        two(digits, t >> 11);
+        two(digits + 2, (t >> 5) & 63);
+    }
+    else
+    {
+        UWORD t = (UWORD)gemdos(0x2a);
+        WORD y = (80 + (t >> 9)) % 100, m = (t >> 5) & 15, d = t & 31;
+
+        two(digits, (date_order == 0) ? m : (date_order == 1) ? d : y);
+        two(digits + 2, (date_order == 1) ? m : (date_order == 0) ? d : m);
+        two(digits + 4, (date_order == 2) ? d : y);
+    }
+}
+
+
+static void set_digits(WORD which, const char *digits)
+{
+    static const char length[13] = { 0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    WORD v[3], i, y, m, d;
+    UWORD dd = (UWORD)gemdos(0x2a), tt = (UWORD)gemdos(0x2c);
+
+    for (i = 0; i < ((which == TIME) ? 2 : 3); i++)
+        v[i] = (digits[2 * i] - '0') * 10 + digits[2 * i + 1] - '0';
+    if (which == TIME)
+    {
+        if ((v[0] > 23) || (v[1] > 59))
+            return;
+        tt = (v[0] << 11) | (v[1] << 5);
+        gemdos(0x2d, (int)tt);
+    }
+    else
+    {
+        y = (date_order == 2) ? v[0] : v[2];
+        m = (date_order == 0) ? v[0] : v[1];
+        d = (date_order == 0) ? v[1] : (date_order == 1) ? v[0] : v[2];
+        if (y < 80)
+            y += 100;
+        if ((m < 1) || (m > 12) || (d < 1) || (d > length[m]) || ((m == 2) && (d == 29) && (y & 3)))
+            return;
+        dd = ((y - 80) << 9) | (m << 5) | d;
+        gemdos(0x2b, (int)dd);
+    }
+    xbios(22, ((long)dd << 16) | tt);       /* Settime(): the clock itself */
+}
+
+
+/* read the clock; TRUE if the texts have changed */
+static WORD clock_step(void)
+{
+    char digits[8], was[8];
+    WORD i, same = 1;
+
+    strcpy(was, time_text);
+    get_digits(TIME, digits);
+    show_digits(TIME, digits);
+    for (i = 0; was[i] || time_text[i]; i++)
+    {
+        if (was[i] != time_text[i])
+        {
+            same = 0;
+            break;
+        }
+    }
+    get_digits(DATE, digits);
+    show_digits(DATE, digits);
+
+    return !same;
+}
+
+
+static void clock_init(void)
+{
+    long v;
+
+    if (getcookie(0x5f494454L /* _IDT */, &v))
+    {
+        date_order = (WORD)(v >> 8) & 15;
+        date_sep = (char)v;
+    }
+    else
+        date_order = xcpb.country ? 1 : 0;
+    if (date_order > 2)
+        date_order = 2;
+    if ((UBYTE)date_sep <= ' ')
+        date_sep = '/';
+}
+
+
+/*
+ * the time or the date has been clicked on: digits replace it from the start,
+ * Return or a click sets it, Esc leaves it.  Returns the message, if one says
+ * that we must end.
+ */
+static WORD edit_clock(WORD which)
+{
+    WORD msg[8], key, clicks, ev, n, len = (which == TIME) ? 4 : 6, end = 0, done = 0, obj;
+    char digits[8];
+    MRETS m;
+
+    get_digits(which, digits);
+    n = len;
+    set_state(menu, which, SELECTED);
+    while (!done)
+    {
+        ev = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD, 1, NULL, NULL, msg, 0L, &m, &key, &clicks);
+        if (ev & MU_MESAG)
+        {
+            end = message(msg, menu);
+            if (end)
+                return end;
+        }
+        if (ev & MU_KEYBD)
+        {
+            WORD c = key & 0xff;
+
+            if ((c >= '0') && (c <= '9'))
+            {
+                if (n == len)
+                {
+                    memset(digits, '_', len);
+                    n = 0;
+                }
+                digits[n++] = c;
+            }
+            else if ((c == 8) && n)
+                digits[--n] = '_';
+            else if (c == 13)
+                done = 1;
+            else if (c == 27)
+                done = 2;
+            show_digits(which, digits);
+            draw_obj(menu, which);
+        }
+        if ((ev & MU_BUTTON) && on_top())
+        {
+            obj = objc_find(menu, ROOT, 8, m.x, m.y);
+            done = (obj == which) ? 0 : 1;
+        }
+    }
+    if ((done == 1) && (n == len))
+        set_digits(which, digits);
+    clock_step();
+    set_state(menu, which, 0);
+
+    return 0;
+}
+
+
+/* ---- About and CPX Info: a page in the window -------------------------- */
+
+#define NLINES  7
+
+static void info_page(char *const *lines)
+{
+    static OBJECT t[OPTIONS + 2 + NLINES];
+    WORD i, n = OPTIONS + 1, msg[8], len, r;
+
+    page(t);
+    obj(t, OPTIONS, ROOT, G_BOX, 0, 0x00ff1100L, 14, 24, 228, 144);
+    for (i = 0; i < NLINES; i++)
+    {
+        if (!lines[i])
+            continue;
+        len = strlen(lines[i]) * 8;
+        obj(t, n++, OPTIONS, G_STRING, 0, (long)lines[i], (228 - len) / 2, 6 + i * 15, len, 16);
+    }
+    obj(t, n, OPTIONS, G_BUTTON, SELECTABLE | DEFAULT | EXIT | LASTOB, (long)"OK", 80, 118, 68, 19);
+    draw_tree(t, ROOT, 8, &work);
+    do
+        r = x_form_do(t, 0, msg);
+    while ((r == -1) && (msg[0] == WM_REDRAW));
+}
+
+
+static void about(void)
+{
+    static char *const lines[NLINES] =
+    {
+        "SpriNT", "Control Panel", NULL, "Version 1.1", "----------------", "Copyright 2026",
+        "Francis C Bullen, GPL"
+    };
+
+    info_page(lines);
+}
+
+
+static void cpx_info(CPX *c)
+{
+    static char name[28], version[28], ident[28], start[28], memory[28];
+    static char *const lines[NLINES] = { "CPX Info", NULL, name, version, ident, start, memory };
+    WORD i, v = c->head.version;
+    char *p;
+
+    strcpy(name, "File:     ");
+    strcat(name, c->name);
+    strcpy(version, "Version:  ");
+    for (p = version + 10, i = 12; i >= 0; i -= 4)
+        *p++ = "0123456789ABCDEF"[(v >> i) & 15];
+    *p = '\0';
+    strcpy(ident, "ID:       ");
+    for (p = ident + 10, i = 0; i < 4; i++)
+    {
+        *p = ((char *)&c->head.id)[i];
+        if ((UBYTE)*p < ' ')
+            *p = '.';
+        p++;
+    }
+    *p = '\0';
+    strcpy(start, "At start: ");
+    strcat(start, (c->head.flags & CPX_BOOTINIT) ? "runs" : "-");
+    strcpy(memory, "Memory:   ");
+    strcat(memory, (c->head.flags & CPX_RESIDENT) ? "resident" : "loaded");
+    for (i = 2; i < NLINES; i++)            /* the same width: they line up */
+    {
+        while (strlen(lines[i]) < 24)
+            strcat(lines[i], " ");
+    }
+    info_page(lines);
 }
 
 
@@ -1155,7 +1466,7 @@ static WORD open_window(void)
     win = wind_create(KIND, &r);
     if (win < 0)
         return 0;
-    wind_name(win, " Control Panel ");
+    wind_name(win, " CONTROL PANEL ");
     wind_open(win, &r);
     wind_get(win, WF_WORKXYWH, &work);
 
@@ -1226,8 +1537,6 @@ static void event_loop(CPX *c)
 
 static void run(CPX *c)
 {
-    static char title[24];
-
     graf_mouse(2, NULL);        /* the bee */
     if (!load(c))
     {
@@ -1238,28 +1547,135 @@ static void run(CPX *c)
     graf_mouse(0, NULL);
     if (c->info && c->info->call)
     {
-        c->head.title[17] = '\0';
-        title[0] = ' ';
-        strcpy(title + 1, c->head.title);
-        strcat(title, " ");
-        wind_name(win, title);
-        main_tree();
-        draw_tree(menu, 0, 0, &work);   /* it may be smaller than the window */
+        /* it may be smaller than the window */
+        obj(menu, ROOT, -1, G_BOX, 0, 0x00001100L, work.g_x, work.g_y, WORKW, WORKH);
+        draw_tree(menu, ROOT, 0, &work);
         ev_mask = 0;
         ev_time = 0;
         if (c->info->call(&work))
             event_loop(c);
-        if (win >= 0)
-            wind_name(win, " Control Panel ");
     }
     unload(c);
     cur = NULL;
 }
 
 
+static void options(void)
+{
+    static char *all[4] = { "  About...      ", "  Reload CPXs...", "  Open CPX...   ",
+                            "  CPX Info...   " };
+    GRECT b;
+    WORD i;
+
+    obj_rect(menu, OPTIONS, &b);
+    i = popup(all, (sel >= 0) ? 4 : 2, -1, 20, &b);
+    if (i == 0)
+        about();
+    else if (i == 1)
+    {
+        graf_mouse(2, NULL);
+        find_all();
+        sel = -1;
+        first = 0;
+        graf_mouse(0, NULL);
+    }
+    else if (i == 2)
+        run(shown[sel]);
+    else if (i == 3)
+        cpx_info(shown[sel]);
+    if ((i >= 0) && !closing)
+        draw_menu();
+}
+
+
+/* another row is selected: redraw the two, or all if the list has moved */
+static void select(WORD n)
+{
+    WORD was = sel, top = first, i;
+
+    sel = n;
+    if (sel >= 0)
+    {
+        first = min(first, sel);
+        first = max(first, sel - ROWS + 1);
+    }
+    main_tree();
+    for (i = 0; i < ROWS; i++)
+        if ((top != first) || ((was != sel) && ((first + i == was) || (first + i == sel))))
+            draw_obj(menu, ROW0 + 3 * i);
+    if (top != first)
+        draw_obj(menu, TRACK);
+}
+
+
+static void scrolled(void)
+{
+    WORD i, up = menu[UP].ob_state, down = menu[DOWN].ob_state;
+
+    main_tree();
+    menu[UP].ob_state = up;                 /* one of them is being held */
+    menu[DOWN].ob_state = down;
+    for (i = 0; i < ROWS; i++)
+        draw_obj(menu, ROW0 + 3 * i);
+}
+
+
+static void clicked(WORD o, WORD clicks)
+{
+    WORD most = max(nshown - ROWS, 0), i;
+
+    if ((o == TIME) || (o == DATE))
+        edit_clock(o);
+    else if (o == OPTIONS)
+        options();
+    else if ((o >= ROW0) && (o < UP))
+    {
+        i = first + (o - ROW0) / 3;
+        if (i >= nshown)
+            return;
+        select(i);
+        if (clicks == 2)
+        {
+            run(shown[i]);
+            if (!closing)
+                draw_menu();
+        }
+    }
+    else if ((o == UP) || (o == DOWN))
+        x_arrow(menu, TRACK, KNOB, o, (o == UP) ? -1 : 1, most, 0, &first, VERTICAL, scrolled);
+    else if (o == KNOB)
+        x_dragy(menu, TRACK, KNOB, most, 0, &first, scrolled);
+    else if (o == TRACK)
+    {
+        MRETS m;
+        WORD x, y;
+
+        graf_mkstate(&m);
+        objc_offset(menu, KNOB, &x, &y);
+        x_arrow(menu, TRACK, KNOB, -1, (m.y < y) ? -ROWS : ROWS, most, 0, &first, VERTICAL, scrolled);
+    }
+}
+
+
+static void typed(WORD key)
+{
+    if ((key == 0x4800) && nshown)
+        select((sel > 0) ? sel - 1 : 0);
+    else if ((key == 0x5000) && nshown)
+        select(min(sel + 1, nshown - 1));
+    else if (((key & 0xff) == 13) && (sel >= 0))
+    {
+        run(shown[sel]);
+        if (!closing)
+            draw_menu();
+    }
+}
+
+
 static void main_view(void)
 {
-    WORD msg[8], obj, i;
+    WORD msg[8], ev, key, clicks, o;
+    MRETS m;
 
     if (win >= 0)
     {
@@ -1273,46 +1689,25 @@ static void main_view(void)
     }
 
     closing = 0;
+    sel = -1;
+    clock_step();
     main_tree();
     while (!closing)
     {
-        obj = x_form_do(menu, 0, msg) & 0x7fff;
-        if (msg[0] == WM_REDRAW && obj == 0x7fff)
-            continue;
-        if (obj == 0x7fff || closing)
-            continue;
-        i = page * CELLS + obj - O_CELL;
-        if ((obj >= O_CELL) && (obj < O_CELL + CELLS) && (i < nshown))
+        ev = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD | MU_TIMER, 2, NULL, NULL, msg, 5000L, &m,
+                        &key, &clicks);
+        if ((ev & MU_MESAG) && message(msg, menu))
+            break;
+        if (ev & MU_KEYBD)
+            typed(key);
+        if (!closing && (ev & MU_BUTTON) && on_top())
         {
-            MRETS m;
-
-            do
-            {
-                evnt_timer(20L);
-                graf_mkstate(&m);
-            } while (m.buttons & 1);
-            run(shown[i]);
+            o = objc_find(menu, ROOT, 8, m.x, m.y);
+            if (o > ROOT)
+                clicked(o, clicks);
         }
-        else if (obj == O_PREV)
-            page = page ? page - 1 : (nshown - 1) / CELLS;
-        else if (obj == O_NEXT)
-            page = ((page + 1) * CELLS < nshown) ? page + 1 : 0;
-        else if (obj == O_RELOAD)
-        {
-            graf_mouse(2, NULL);
-            find_all();
-            graf_mouse(0, NULL);
-        }
-        else if (obj == O_INFO)
-        {
-            form_alert(1, "[0][SpriNT Control Panel 1.0|Francis C Bullen, 2026.  GPL.| "
-                          "|It runs the extensions (.CPX)|in the folder \\CPX.][ OK ]");
-        }
-        if (win >= 0)
-        {
-            main_tree();
-            draw_tree(menu, 0, 8, &work);
-        }
+        if (!closing && clock_step())
+            draw_obj(menu, STRIP);
     }
     close_window();
 }
@@ -1343,6 +1738,7 @@ void gem_main(void)
     xcpb.getcookie = x_getcookie;
     xcpb.country = getcookie(0x5f414b50L /* _AKP */, &v) ? (WORD)((v >> 8) & 0xff) : 3;
     xcpb.mfsave = x_mfsave;
+    clock_init();
     multi = (aes_global[1] != 1);
     /*
      * extensions should open a workstation of their own from this handle, but
