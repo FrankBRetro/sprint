@@ -148,6 +148,12 @@ extern WORD aes_in[16], aes_out[16];
 extern const void *aes_ain[8];
 WORD aes(WORD op, WORD nin, WORD nout, WORD nain);
 
+/* SpriNT's AES: workspaces.  0 with any other */
+#define WSO_MOVE    3
+#define WSO_FOLLOW  4
+WORD ws_mine(WORD *count);          /* our number, and how many there are */
+WORD ws_call(WORD op, WORD n);
+
 WORD appl_init(void);
 WORD appl_exit(void);
 WORD menu_register(WORD id, const char *name);

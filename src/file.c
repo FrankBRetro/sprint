@@ -390,21 +390,74 @@ static short u_is(const char *abs, const char *dir)
 
 /* ---------------- the TOS file system ---------------- */
 
+/*
+ * A file that somebody writes and that is open more than once has one ROM
+ * handle for all (as on MiNT), and each descriptor its own position: with
+ * several handles the ROM would have several ideas of the file's length and
+ * clusters, and lose some of them.  f->data is NULL for all other files.
+ */
+struct tosfile {
+    short links;
+    struct fdesc *who;              /* whose position the handle is at */
+};
+
+static long tos_turn(struct fdesc *f)
+{
+    struct tosfile *t = f->data;
+    long r;
+
+    if (!t || t->who == f)
+        return E_OK;
+    r = rom_dos("wlww", 0x42, f->pos, f->rom, 0);
+    t->who = r < 0 ? NULL : f;
+    return r < 0 ? r : E_OK;
+}
+
+static long tos_moved(struct fdesc *f, long r)
+{
+    if (f->data) {
+        if (r > 0)
+            f->pos += r;
+        else if (r < 0)
+            ((struct tosfile *)f->data)->who = NULL;
+    }
+    return r;
+}
+
 static long tos_read(struct fdesc *f, char *buf, long n)
 {
-    return rom_dos("wwll", 0x3f, f->rom, n, buf);
+    long r = tos_turn(f);
+
+    if (r < 0)
+        return r;
+    return tos_moved(f, rom_dos("wwll", 0x3f, f->rom, n, buf));
 }
 
 static long tos_write(struct fdesc *f, const char *buf, long n)
 {
-    if (f->flags & O_APPEND)
-        rom_dos("wlww", 0x42, 0L, f->rom, 2);
-    return rom_dos("wwll", 0x40, f->rom, n, buf);
+    long r;
+
+    if (f->flags & O_APPEND) {
+        r = rom_dos("wlww", 0x42, 0L, f->rom, 2);
+        if (f->data && r >= 0) {
+            f->pos = r;
+            ((struct tosfile *)f->data)->who = f;
+        }
+    } else if ((r = tos_turn(f)) < 0)
+        return r;
+    return tos_moved(f, rom_dos("wwll", 0x40, f->rom, n, buf));
 }
 
 static long tos_lseek(struct fdesc *f, long where, short how)
 {
-    return rom_dos("wlww", 0x42, where, f->rom, how);
+    long r = tos_turn(f);
+
+    if (r < 0)
+        return r;
+    r = rom_dos("wlww", 0x42, where, f->rom, how);
+    if (f->data && r >= 0)
+        f->pos = r;
+    return r;
 }
 
 static long tos_xattr_name(const char *abs, struct xattr *x);
@@ -415,6 +468,8 @@ static long tos_ioctl(struct fdesc *f, short cmd, void *arg)
     long cur, end;
     switch (cmd) {
     case FIONREAD:
+        if ((cur = tos_turn(f)) < 0)
+            return cur;
         cur = rom_dos("wlww", 0x42, 0L, f->rom, 1);
         end = rom_dos("wlww", 0x42, 0L, f->rom, 2);
         rom_dos("wlww", 0x42, cur, f->rom, 0);
@@ -432,7 +487,17 @@ static long tos_ioctl(struct fdesc *f, short cmd, void *arg)
 
 static long tos_close(struct fdesc *f, short pid)
 {
+    struct tosfile *t = f->data;
+
     (void)pid;
+    if (t) {
+        if (t->who == f)
+            t->who = NULL;
+        if (--t->links > 0)
+            return E_OK;
+        kfree(t);
+        f->data = NULL;
+    }
     return rom_dos("ww", 0x3e, f->rom);
 }
 
@@ -450,6 +515,15 @@ static long tos_datime(struct fdesc *f, ushort *td, short set)
 struct devops tos_ops = {
     "tosfs", tos_read, tos_write, tos_lseek, tos_ioctl, tos_close,
     tos_select, tos_datime, 1
+};
+
+/* a file that was deleted or created anew under its handle (file_in_use()) */
+static long gone_rw(void) { return EIHNDL; }
+static long gone_close(void) { return E_OK; }
+
+static struct devops gone_ops = {
+    "gone", (void *)gone_rw, (void *)gone_rw, (void *)gone_rw, (void *)gone_rw,
+    (void *)gone_close, tos_select, NULL, 0
 };
 
 /* null device */
@@ -534,10 +608,118 @@ static long install(struct fdesc *f)
     return h;
 }
 
+/*
+ * Files that are open.  The ROM's GEMDOS looks after this itself, but by the
+ * owner of a file, and to it all files are ours.  So a program could delete
+ * a file that another one is reading or writing, and its clusters went to
+ * the next file while the other one still used them.
+ */
+static short is_file(struct fdesc *f, const char *abs)
+{
+    return f && f->name && f->drv == abs[0] - 'A' && !kstricmp(f->name, abs);
+}
+
+/* May the file go (Fdelete, Frename, Fcreate)?  EACCDN if another process
+ * has it open.  If only the caller himself has, his handles are closed for the
+ * ROM, as the ROM would do: they could otherwise become those of another
+ * file.  With the big lock. */
+static long file_in_use(const char *abs)
+{
+    struct proc *p;
+    struct fdesc *f;
+    short i;
+
+    for (p = proclist; p; p = p->gnext)
+        for (i = 0; p != curproc && i < NHANDLES; i++)
+            if (is_file(p->fd[i], abs))
+                return EACCDN;
+    if (xfs_drive(abs[0] - 'A'))
+        return E_OK;
+    for (i = 0; i < NHANDLES; i++) {
+        f = curproc->fd[i];
+        if (is_file(f, abs) && f->ops == &tos_ops) {
+            tos_close(f, 0);
+            f->ops = &gone_ops;
+        }
+    }
+    return E_OK;
+}
+
+/*
+ * abs is being opened: if somebody has it open, and he or the caller writes,
+ * both use one ROM handle.  Returns it with its tosfile in *tp, or -1 if the
+ * file is to be opened as usual.  With the big lock.
+ */
+static long share_file(const char *abs, short writes, struct tosfile **tp)
+{
+    struct proc *p;
+    struct fdesc *f, *first = NULL;
+    struct tosfile *t = NULL;
+    short i, wr = writes, rdonly = 0;
+    long r;
+
+    for (p = proclist; p; p = p->gnext)
+        for (i = 0; i < NHANDLES; i++) {
+            f = p->fd[i];
+            if (!is_file(f, abs) || f->ops != &tos_ops)
+                continue;
+            if (!first)
+                first = f;
+            if (f->data)
+                t = f->data;
+            if ((f->flags & O_ACCMODE) != O_RDONLY)
+                wr = 1;
+            else if (!f->data)
+                rdonly = 1;
+        }
+    if (!first || (!wr && !t))
+        return -1;
+    if (t) {
+        for (p = proclist; p; p = p->gnext)
+            for (i = 0; i < NHANDLES; i++)
+                if (is_file(p->fd[i], abs) && p->fd[i]->data == t) {
+                    t->links++;
+                    *tp = t;
+                    return p->fd[i]->rom;
+                }
+    }
+
+    /* the second one: only readers have it open, or one writer */
+    t = kcalloc(sizeof(*t));
+    if (!t)
+        return ENSMEM;
+    r = first->rom;
+    if (rdonly) {
+        r = rom_dos("wlw", 0x3d, abs, 2);
+        if (r < 0) {
+            kfree(t);
+            return r;
+        }
+    }
+    for (p = proclist; p; p = p->gnext)
+        for (i = 0; i < NHANDLES; i++) {
+            f = p->fd[i];
+            if (!is_file(f, abs) || f->ops != &tos_ops || f->data)
+                continue;
+            f->pos = rom_dos("wlww", 0x42, 0L, f->rom, 1);
+            if (f->pos < 0)
+                f->pos = 0;
+            if (f->rom != (short)r)
+                rom_dos("ww", 0x3e, f->rom);
+            f->rom = (short)r;
+            f->data = t;
+            t->links++;
+        }
+    t->links++;                     /* the caller's */
+    *tp = t;
+    return r;
+}
+
 static long open_common(const char *name, short mode, short create, short attr)
 {
     char abs[PATH_MAX];
     struct fdesc *f;
+    struct tosfile *t = NULL;
     long r, drv;
 
     if (!name)
@@ -605,13 +787,16 @@ static long open_common(const char *name, short mode, short create, short attr)
         return r;
     if (xfs_drive((short)drv)) {
         klock();
-        r = xfs_open(abs, mode, create, attr, &f);
+        r = create || (mode & O_TRUNC) ? file_in_use(abs) : E_OK;
+        if (r >= 0)
+            r = xfs_open(abs, mode, create, attr, &f);
+        if (r >= 0) {
+            f->drv = (short)drv;
+            f->name = kstrdup(abs);
+            r = install(f);
+        }
         kunlock();
-        if (r < 0)
-            return r;
-        f->drv = (short)drv;
-        f->name = kstrdup(abs);
-        return install(f);
+        return r;
     }
 
     /* MiNT's Fopen also takes O_CREAT, O_TRUNC and O_EXCL (shells use
@@ -619,10 +804,16 @@ static long open_common(const char *name, short mode, short create, short attr)
     klock();
     if ((create || (mode & (O_ACCMODE | O_CREAT | O_TRUNC))) && xfs_busy(abs)) {
         r = EACCDN;                         /* a mounted image */
+    } else if ((create || (mode & O_TRUNC)) && file_in_use(abs) < 0) {
+        r = EACCDN;
+    } else if (!create && !(mode & (O_TRUNC | O_EXCL)) &&
+               (r = share_file(abs, (mode & O_ACCMODE) != O_RDONLY, &t)) != -1) {
+        ;                                   /* he and we have one handle */
     } else if (create) {
         r = rom_dos("wlw", 0x3c, abs, attr);
     } else {
-        r = rom_dos("wlw", 0x3d, abs, mode & O_ACCMODE);
+        /* not to write only: somebody may come to share it and read */
+        r = rom_dos("wlw", 0x3d, abs, (mode & O_ACCMODE) == O_RDONLY ? 0 : 2);
         if (r >= 0 && (mode & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) {
             rom_dos("ww", 0x3e, (short)r);
             r = EACCDN;                     /* exists */
@@ -633,20 +824,24 @@ static long open_common(const char *name, short mode, short create, short attr)
             r = rom_dos("wlw", 0x3c, abs, 0);
         }
     }
-    kunlock();
-    if (r < 0)
+    if (r < 0) {
+        kunlock();
         return r;
+    }
     f = fdesc_new(&tos_ops, create ? O_RDWR : (mode & ~(O_CREAT | O_TRUNC | O_EXCL)));
     if (!f) {
-        klock();
-        rom_dos("ww", 0x3e, (short)r);
+        if (!t || --t->links == 0)
+            rom_dos("ww", 0x3e, (short)r);
         kunlock();
         return ENSMEM;
     }
     f->rom = (short)r;
+    f->data = t;
     f->drv = (short)drv;
     f->name = kstrdup(abs);
-    return install(f);
+    r = install(f);
+    kunlock();                      /* now file_in_use() can see it */
+    return r;
 }
 
 long f_open(const char *name, short mode)
@@ -1136,7 +1331,7 @@ long f_delete(const char *name)
     if ((r = path_op(name, abs)) < 0)
         return r;
     klock();
-    r = xfs_busy(abs) ? EACCDN :
+    r = xfs_busy(abs) || file_in_use(abs) < 0 ? EACCDN :
         xfs_drive(abs[0] - 'A') ? xfs_delete(abs) : rom_dos("wl", 0x41, abs);
     kunlock();
     return r;
@@ -1152,7 +1347,7 @@ long f_rename(short z, const char *o, const char *n)
     if (a[0] != b[0])
         return ENSAME;
     klock();
-    r = xfs_busy(a) ? EACCDN :
+    r = xfs_busy(a) || file_in_use(a) < 0 ? EACCDN :
         xfs_drive(a[0] - 'A') ? xfs_rename(a, b) : rom_dos("wwll", 0x56, 0, a, b);
     kunlock();
     return r;

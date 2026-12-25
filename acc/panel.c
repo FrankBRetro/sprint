@@ -39,7 +39,10 @@ static GRECT work;
 static CPX *cur;                /* the open extension */
 static WORD closing;            /* close the window as well */
 static WORD multi;              /* a multitasking AES */
+static WORD here;               /* the workspace we are in, 0: there are none */
+static WORD go_to;              /* the one to open the window in again */
 static WORD planes;
+static WORD count;              /* workspaces */
 
 static WORD ev_mask;            /* for extensions that take events */
 static MOBLK ev_m1, ev_m2;
@@ -724,6 +727,12 @@ static WORD message(WORD *msg, OBJECT *tree)
         closing = is_app ? 2 : 1;
         return AC_CLOSE;
     case AC_OPEN:
+        if (here && msg[5] && (msg[5] != here))
+        {
+            go_to = msg[5];         /* called from another workspace: go there */
+            closing = 1;
+            return AC_CLOSE;
+        }
         if (win >= 0)
             wind_set(win, WF_TOP, win, 0, 0, 0);
         return 0;
@@ -1496,10 +1505,34 @@ static void cpx_info(CPX *c)
 }
 
 
+/*
+ * Extensions change the colours of the workspace that the panel is in, and the
+ * AES's window colours there; keyboard, sound and ports are there once.
+ * The resolution may be another one than the last time.
+ */
+static void look_around(void)
+{
+    static WORD opened_in = -1;
+    WORD n;
+
+    here = ws_mine(&count);
+    if (here == opened_in)
+        return;
+    opened_in = here;
+    n = xcpb.handle;
+    xcpb.handle = v_open();
+    if (n)
+        v_close(n);
+    planes = v_planes(xcpb.handle);
+}
+
+
 static WORD open_window(void)
 {
+    static char title[32];
     GRECT desk, r;
 
+    look_around();
     wind_get(0, WF_WORKXYWH, &desk);
     r.g_x = r.g_y = 0;
     r.g_w = WORKW;
@@ -1512,7 +1545,13 @@ static WORD open_window(void)
     win = wind_create(KIND, &r);
     if (win < 0)
         return 0;
-    wind_name(win, " CONTROL PANEL ");
+    strcpy(title, " CONTROL PANEL ");
+    if (here && (count > 1))            /* say what it is that we change */
+    {
+        strcpy(title, " CONTROL PANEL, WORKSPACE 1 ");
+        title[26] = '0' + here;
+    }
+    wind_name(win, title);
     wind_open(win, &r);
     wind_get(win, WF_WORKXYWH, &work);
 
@@ -1871,8 +1910,7 @@ void gem_main(void)
      * extensions should open a workstation of their own from this handle, but
      * some draw with it: not the AES's, that would upset its own drawing
      */
-    xcpb.handle = v_open();
-    planes = v_planes(xcpb.handle);
+    look_around();
     cpxpath[0] += Dgetdrv();
     cpxpath[0] -= 2;            /* it says C: */
 
@@ -1882,11 +1920,21 @@ void gem_main(void)
     else
     {
         menu_register(ap_id, "  Control Panel");
+        if (here)
+            ws_call(WSO_FOLLOW, 1);
         for (;;)
         {
             evnt_mesag(msg);
-            if (msg[0] == AC_OPEN)
+            if (msg[0] != AC_OPEN)
+                continue;
+            go_to = here ? msg[5] : 0;
+            do
+            {
+                if (go_to)
+                    ws_call(WSO_MOVE, go_to);
+                go_to = 0;
                 main_view();
+            } while (go_to);
         }
     }
     forget_all();

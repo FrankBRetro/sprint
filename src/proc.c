@@ -140,6 +140,7 @@ static void inherit(struct proc *p, struct proc *parent)
     p->domain = parent->domain;
     p->curdrv = parent->curdrv;
     p->logbase = parent == curproc ? V_BAS_AD : parent->logbase;
+    p->vs = parent->vs;
     p->sigmask = parent->sigmask;
     p->lim_cpu = parent->lim_cpu;
     p->lim_mem = parent->lim_mem;

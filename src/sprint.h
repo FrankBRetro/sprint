@@ -104,6 +104,7 @@ struct basepage {
 #define M_TT      0x0010   /* lives in TT/alternate RAM                  */
 #define M_KERNEL  0x0020
 #define M_BASEPAGE 0x0040
+#define M_SYSTEM  0x0080   /* VS_ROMMEM: process 0 has it, anybody may free it */
 
 /* Protection modes from Mxalloc bits 4-6 / prgflags bits 4-5 (used by
  * the 030 MMU code in phase 3; recorded from phase 1). */
@@ -383,7 +384,8 @@ struct proc {
     void *mintview;              /* MiNT 1.08 style proc image (procfs)  */
     ulong start_tick;            /* when the process was created         */
     ulong ready_at;              /* tick it was put in the run queue     */
-    long logbase;                /* its _v_bas_ad, see spr_screen()      */
+    long logbase;                /* its _v_bas_ad, and                   */
+    struct vscreen *vs;          /* ... its workspace, see spr_vscreen() */
     ulong starting;              /* tick it was loaded, 0 once it has    */
                                  /* given back what it does not need     */
     short *evown;                /* SPR_SLEEP: its own flag              */
@@ -396,6 +398,7 @@ struct proc {
     struct tframe *wtf;          /* frame watch (proc.c), debugging only */
     ulong wpc;
     ushort wsr, wfmt, wfn;
+    short rommem;                /* what it allocates is the system's (VS_ROMMEM) */
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
 };
 
@@ -741,7 +744,30 @@ void  con_checkkeys(void);
 short con_keyevent(short shift);
 long  spr_sleep(short *own, volatile short *shared, short keys, long ms);
 long  spr_wake(short *own);
-long  spr_screen(long front);
+/* sched.c: workspaces.  The AES has the same structures (aes/gemws.c) */
+struct vrange {                 /* words that depend on the resolution */
+    ushort *addr;
+    short words;                /* 1 and up */
+};
+struct vtable {
+    short n;
+    ulong *devtab;              /* the largest x and y for the mouse */
+    uchar *curflag;             /* not 0: the VBL has to draw the pointer */
+    struct vrange r[1];
+};
+struct vscreen {
+    long base;                  /* (first: entry.S) the screen */
+    ulong devtab;               /* (second) its value at vtable->devtab */
+    ushort *save;               /* the words, while another one is loaded */
+    short rez;                  /* for Getrez() */
+    short mode;                 /* for VsetMode(-1) */
+    void *pal;                  /* the colour registers, while it is not shown */
+};
+enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM };
+extern struct vscreen *vs_now, *vs_front;
+long  spr_vscreen(short op, void *arg);
+struct vscreen *vs_vbl_in(void);
+void  vs_vbl_out(struct vscreen *v);
 long  spr_resched(void);
 extern short screens;           /* each process has its own _v_bas_ad     */
 #define V_BAS_AD (*(volatile long *)0x44e)
@@ -758,8 +784,9 @@ long  xbios_dispatch(struct tframe *tf, ushort *args);
 long  rom_trapcall(long (*h)(void), ushort *args, long nwords);
 extern long (*old_trap1)(void), (*old_trap13)(void), (*old_trap14)(void);
 extern long (*old_timerc)(void);
-extern void (*old_vbl)(void);
+extern void (*old_vbl)(void), (*old_ikbd)(void);
 void vbl_entry(void);
+void ikbd_entry(void);
 extern long (*old_exc[12])(void);
 
 /* rom.c - typed wrappers.  fmt is a string of 'w' (word) and 'l'

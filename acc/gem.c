@@ -297,6 +297,31 @@ WORD wind_calc(WORD type, WORD kind, const GRECT *in, GRECT *out)
 }
 
 
+/* ---- workspaces ---- */
+
+WORD ws_mine(WORD *count)
+{
+    *count = 1;
+    if ((UWORD)aes_global[0] < 0x0400)
+        return 0;
+    aes_in[0] = 0x5753;             /* appl_getinfo() */
+    aes_out[1] = aes_out[2] = 0;
+    if (aes(130, 1, 5, 0) != 1)
+        return 0;
+    *count = aes_out[1];
+    return aes_out[2];
+}
+
+WORD ws_call(WORD op, WORD n)
+{
+    aes_in[0] = 0x57;               /* shel_write() */
+    aes_in[1] = op;
+    aes_in[2] = n;
+    aes_ain[0] = aes_ain[1] = 0;
+    return aes(121, 3, 1, 2);
+}
+
+
 /* ---- VDI ---- */
 
 static WORD vdi_ctl[12], vdi_in[16], vdi_out[57], vdi_pin[8], vdi_pout[12];

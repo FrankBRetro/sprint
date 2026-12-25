@@ -39,7 +39,7 @@
 volatile short rom_depth;
 long (*old_trap1)(void), (*old_trap13)(void), (*old_trap14)(void);
 long (*old_timerc)(void);
-void (*old_vbl)(void);
+void (*old_vbl)(void), (*old_ikbd)(void);
 long (*old_exc[12])(void);
 
 void rom_enter(void)

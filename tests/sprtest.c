@@ -1134,6 +1134,64 @@ static int t_cloexec(void)
     return st == 0 ? PASS : FAIL;
 }
 
+/* A file that another program has open is not deleted, renamed or created anew;
+ * two that write it do not get in each other's way */
+static int file_guard(const char *a, const char *b)
+{
+    char buf[20];
+    long h, pid, st, n, r[5];
+    int i, bad = 0;
+    static const char *what[5] = {
+        "Fdelete", "Frename", "Fcreate", "Fopen to write", "Fopen to read" };
+
+    Fdelete(a); Fdelete(b);
+    h = Fcreate(a, 0);
+    if (h < 0) { note("Fcreate %ld", h); return SKIP; }
+    Fwrite((short)h, 10, "0123456789");
+    pid = Pfork();
+    if (pid == 0) {
+        Fclose((short)h);                   /* the parent has it, we do not */
+        r[0] = Fdelete(a);
+        r[1] = Frename(0, a, b);
+        r[2] = Fcreate(a, 0);
+        r[3] = Fopen(a, 2);
+        r[4] = Fopen(a, 0);
+        Fseek(8L, (short)r[3], 0);
+        Fwrite((short)r[3], 3, "XYZ");      /* the parent is at 10 */
+        n = Fread((short)r[4], 9, buf);
+        if (n != 9 || memcmp(buf, "01234567X", 9)) r[4] = -1;
+        Fclose((short)r[4]);
+        Fclose((short)r[3]);
+        Pterm((r[0] == -36 ? 0 : 1) | (r[1] == -36 ? 0 : 2) | (r[2] == -36 ? 0 : 4) |
+              (r[3] >= 0 ? 0 : 8) | (r[4] >= 0 ? 0 : 16));
+    }
+    st = reap(pid) >> 0;
+    if (st > 255) st = (st >> 8) & 255;
+    for (i = 0; i < 5; i++)
+        if (st & (1 << i)) { note("%s: wrong answer", what[i]); bad = 1; }
+    if (Fwrite((short)h, 3, "abc") != 3) { note("own handle is dead"); bad = 1; }
+    Fclose((short)h);
+    h = Fopen(a, 0);
+    memset(buf, 0, sizeof(buf));
+    n = Fread((short)h, 20, buf);
+    Fclose((short)h);
+    if (n != 13 || memcmp(buf, "01234567XYabc", 13)) { note("%ld bytes: %s", n, buf); bad = 1; }
+    pid = Pfork();
+    if (pid == 0)
+        Pterm(Fdelete(a) ? 1 : 0);
+    if (reap(pid)) { note("Fdelete: refused later"); bad = 1; }
+    return bad ? FAIL : PASS;
+}
+
+static int t_file_guard(void)
+{
+    int r = file_guard("C:\\SPRTEST.A", "C:\\SPRTEST.B");
+
+    if (r == PASS && Dpathconf("E:\\", 3) == 124)
+        r = file_guard("E:\\sprtest a", "E:\\sprtest b");
+    return r;
+}
+
 static int t_proc_dir(void)
 {
     char buf[64], want[8];
@@ -1526,6 +1584,7 @@ static const struct test tests[] = {
     { "nostarve",      t_no_starve,     "a busy process beside two that wake each other", 30 },
     { "fdup",          t_fdup,          "Fdup" },
     { "inherit",       t_cloexec,       "handles inherited by Pfork" },
+    { "fileguard",     t_file_guard,    "a file open elsewhere is not deleted or overwritten" },
     { "procdir",       t_proc_dir,      "U:\\PROC lists us" },
     { "kern",          t_kern,          "U:\\KERN\\LOADAVG readable" },
     { "shm",           t_shm,           "U:\\SHM shared memory between programs" },

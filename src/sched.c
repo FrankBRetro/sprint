@@ -80,6 +80,8 @@ static void calc_load(void)
                          active * (FIXED_1 - exps[i])) >> FSHIFT;
 }             /* bit 0 trap #1, 1 trap #13, 2 trap #14 */
 
+static void vs_load(struct vscreen *v);
+
 static void rq_append(struct proc *p)
 {
     p->ready_at = ticks;
@@ -161,9 +163,21 @@ void sched_init(void)
     rq_head = rq_tail = NULL;
 }
 
+/* The programs of the workspace that is shown come first: they get four times
+ * as long at a time as those of the others, and only they go to the front of
+ * the queue when something wakes them.  The others are not forgotten: see
+ * rq_longest(). */
+static short is_hidden(struct proc *p)
+{
+    return screens && p->vs && p->vs != vs_front;
+}
+
 static short slice_for(struct proc *p)
 {
     short s = slices_base - p->nice / 5;
+
+    if (screens)
+        s = is_hidden(p) ? s / 2 : s * 2;
     if (s < 1)
         s = 1;
     if (s > slices_base * 4)
@@ -202,7 +216,7 @@ void make_ready(struct proc *p)
          * the front, for snappy interaction.  Woken because a timeout ran
          * out (a program polling with Fselect or evnt_multi timers): to
          * the back, so pollers cannot crowd out work that is waiting. */
-        if (p->nice <= 0 && !p->timed_out)
+        if (p->nice <= 0 && !p->timed_out && !is_hidden(p))
             rq_push(p);
         else
             rq_append(p);
@@ -210,7 +224,7 @@ void make_ready(struct proc *p)
          * running one's slice short either: with a few programs polling
          * the AES every 10 ms, one that had work to do got half the
          * processor (MiNT lets it finish its slice, too). */
-        if (p != curproc && !p->timed_out)
+        if (p != curproc && !p->timed_out && (!is_hidden(p) || idling || is_hidden(curproc)))
             need_resched = 1;
     }
     spl(sr);
@@ -262,6 +276,8 @@ void schedule(void)
             *p_run = new->base;
         if (screens) {
             old->logbase = V_BAS_AD;
+            if (new->vs && new->vs != vs_now)
+                vs_load(new->vs);
             if (new->logbase)
                 V_BAS_AD = new->logbase;
         }
@@ -462,35 +478,151 @@ long spr_wake(short *own)
 
 /* ---------- a screen for each process ----------
  *
- * The VDI and the BIOS draw to the address in _v_bas_ad.  Once somebody (the
- * AES, for its workspaces) has called spr_screen(), each process has a value
- * of its own, which a child inherits: programs whose workspace is not on the
- * monitor draw into memory.  The mouse pointer is drawn by the TOS's VBL
- * interrupt, to the same address, whoever is running: vbl_entry() puts
- * 'front' there meanwhile.  0: back to one address for all. */
+ * The VDI and the BIOS draw to the address in _v_bas_ad, and how they do it
+ * depends on variables of theirs: number of planes, bytes in a line, fonts...
+ * The AES makes a struct vscreen for each of its workspaces.  Each process
+ * belongs to one, which a child inherits, and has a _v_bas_ad of its own:
+ * programs whose workspace is not on the monitor draw into memory.
+ *
+ * Which words of the TOS depend on the resolution is for the AES to say
+ * (struct vtable).  They are exchanged when a process of another workspace
+ * gets the processor.  That is never in the middle of a VDI call, as this is
+ * supervisor code (can_preempt()).
+ *
+ * Interrupts are for the workspace that is shown, whoever is running: the
+ * mouse pointer is drawn in the VBL interrupt (vbl_entry), and the mouse
+ * moves within the limits of that screen (ikbd_entry). */
 #define VEC_VBL  (*(void (**)(void))0x70)
-long spr_front;
+#define VEC_IKBD (*(void (**)(void))0x118)
 short screens;
+struct vscreen *vs_now;         /* whose words are in the TOS's variables */
+struct vscreen *vs_front;       /* on the monitor */
+static struct vtable *vs_table;
+ulong *vs_devtab;               /* the largest x and y: vs_table->devtab, or NULL */
 
-long spr_screen(long front)
+/* at spl7 */
+static void vs_load(struct vscreen *v)
 {
-    static short hooked;
-    struct proc *p;
+    struct vtable *t = vs_table;
+    struct vrange *r;
+    ushort *a, *from = v->save, *to = vs_now->save;
+    short i, n;
+
+    if (t && from && to)
+        for (r = t->r, i = t->n; --i >= 0; r++) {
+            a = r->addr;
+            n = r->words - 1;
+            do {
+                *to++ = *a;
+                *a++ = *from++;
+            } while (--n >= 0);
+        }
+    vs_now = v;
+}
+
+/* the VBL interrupt: what the TOS draws there, the mouse pointer, is for
+ * the screen that is shown.  Returns what vs_vbl_out() has to put back. */
+struct vscreen *vs_vbl_in(void)
+{
+    struct vscreen *v = vs_now;
+    ushort sr;
+
+    if (v == vs_front || !vs_table || !*vs_table->curflag)
+        return NULL;
+    sr = spl7();
+    vs_load(vs_front);
+    spl(sr);
+    return v;
+}
+
+void vs_vbl_out(struct vscreen *v)
+{
     ushort sr = spl7();
 
-    if (front && !screens) {
-        for (p = proclist; p; p = p->gnext)
-            p->logbase = V_BAS_AD;
+    vs_load(v);
+    spl(sr);
+}
+
+/* 0x1f4: op VS_TABLE:  which words to exchange (NULL: none)
+ *           VS_USE:    the caller belongs to this one from now on
+ *           VS_FRONT:  this one is shown; NULL: the end of all of them
+ *           VS_FORGET: it goes
+ *           VS_NOW:    returns the address of the pointer to the current one
+ *           VS_ROMMEM: arg not NULL: until it is called with NULL, what the
+ *                      caller allocates belongs to the system.  The VDI of the
+ *                      ROM chains its virtual workstations through memory that
+ *                      it allocates as the program that opens them; it must
+ *                      not go before the workstation is closed, even if the
+ *                      program does.  Anybody may free it. */
+long spr_vscreen(short op, void *arg)
+{
+    static short hooked;
+    struct vscreen *v = arg;
+    struct proc *p;
+    ushort sr = spl7();
+    long r = E_OK;
+
+    switch (op) {
+    case VS_TABLE:
+        vs_table = arg;
+        vs_devtab = vs_table ? vs_table->devtab : NULL;
+        break;
+    case VS_USE:
+        if (!screens) {
+            r = EIMBA;
+            break;
+        }
+        if (v != vs_now)
+            vs_load(v);
+        curproc->vs = v;
+        V_BAS_AD = v->base;
+        break;
+    case VS_FRONT:
+        if (!v) {
+            if (screens && vs_now != vs_front)
+                vs_load(vs_front);
+            screens = 0;
+            vs_table = NULL;
+            vs_devtab = NULL;
+            break;
+        }
+        if (!screens) {
+            for (p = proclist; p; p = p->gnext) {
+                p->logbase = V_BAS_AD;
+                p->vs = v;
+            }
+            vs_now = v;
+        }
         if (!hooked) {
             old_vbl = VEC_VBL;
             VEC_VBL = vbl_entry;
+            old_ikbd = VEC_IKBD;
+            VEC_IKBD = ikbd_entry;
             hooked = 1;
         }
+        vs_front = v;
+        screens = 1;
+        break;
+    case VS_FORGET:
+        if (vs_now == v)
+            vs_load(vs_front);
+        for (p = proclist; p; p = p->gnext)
+            if (p->vs == v) {
+                p->vs = vs_front;
+                p->logbase = vs_front->base;
+            }
+        break;
+    case VS_NOW:
+        r = (long)&vs_now;
+        break;
+    case VS_ROMMEM:
+        curproc->rommem = arg != NULL;
+        break;
+    default:
+        r = EIMBA;
     }
-    spr_front = front;
-    screens = front != 0;
     spl(sr);
-    return E_OK;
+    return r;
 }
 
 /* Supervisor code is never interrupted (can_preempt()), so a program that

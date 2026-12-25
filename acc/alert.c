@@ -45,6 +45,7 @@ static WORD get_message(WORD fd)
 
 void gem_main(void)
 {
+    WORD count;
     WORD msg[8], key, clicks, ev;
     MRETS m;
     long fd;
@@ -61,7 +62,11 @@ void gem_main(void)
         if (ev & MU_TIMER)
         {
             while ((Finstat((WORD)fd) > 0) && get_message((WORD)fd))
+            {
+                if (ws_mine(&count) && aes_out[3])
+                    ws_call(WSO_MOVE, aes_out[3]);      /* where it is seen */
                 form_alert(1, text);
+            }
         }
     }
 

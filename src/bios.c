@@ -87,6 +87,62 @@ long bios_dispatch(struct tframe *tf, ushort *args)
     return r;
 }
 
+/* Setpalette, Setcolor, EsetColor, EsetPalette, VsetRGB: into the copy that
+ * the AES has of the colour registers (16 words, on the TT 256, on the Falcon 256
+ * longs) */
+static void st_colour(short machine, short n, ushort c)
+{
+    ushort *w = vs_now->pal;
+    ushort tt = (ushort)(((c & 0x777) << 1) | ((c >> 3) & 0x111));
+
+    if (n < 0 || n > 15)
+        return;
+    if (machine == 3)
+        ((ulong *)w)[n] = (((ulong)(tt >> 8) * 0x11) << 24) | ((ulong)(((tt >> 4) & 15) * 0x11) << 16)
+                          | (ulong)((tt & 15) * 0x11);
+    else
+        w[n] = machine == 2 ? tt : c;
+}
+
+static long hidden_colours(short fn, ushort *args)
+{
+    static short machine = -1;
+    ulong vdo = 0, *l;
+    ushort *w;
+    short i, n;
+
+    if (machine < 0) {
+        cookie_get(0x5F56444FUL /* _VDO */, &vdo);
+        machine = (short)(vdo >> 16);
+    }
+    switch (fn) {
+    case 6:
+        w = *(ushort **)(args + 1);
+        for (i = 0; i < 16; i++)
+            st_colour(machine, i, w[i]);
+        break;
+    case 7:
+        if ((short)args[2] != -1)
+            st_colour(machine, (short)args[1], args[2]);
+        break;
+    case 83:
+        if (machine == 2 && (short)args[2] != -1)
+            ((ushort *)vs_now->pal)[args[1] & 255] = args[2];
+        break;
+    case 84:
+        w = *(ushort **)(args + 3);
+        for (i = (short)args[1], n = (short)args[2]; machine == 2 && i < 256 && n > 0; n--)
+            ((ushort *)vs_now->pal)[i++] = *w++;
+        break;
+    case 93:
+        l = *(ulong **)(args + 3);
+        for (i = (short)args[1], n = (short)args[2]; machine == 3 && i < 256 && n > 0; n--, l++)
+            ((ulong *)vs_now->pal)[i++] = ((*l << 8) & 0xffff0000UL) | (*l & 0xff);
+        break;
+    }
+    return 0;
+}
+
 long xbios_dispatch(struct tframe *tf, ushort *args)
 {
     short fn = (short)args[0];
@@ -115,6 +171,30 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         r = rom_pass(14, args);
         kunlock();
         break;
+    case 6: case 7: case 83: case 84: case 93:
+        /* colours: they are set when the workspace is shown again */
+        if (screens && vs_now != vs_front && vs_now->pal) {
+            r = hidden_colours(fn, args);
+            break;
+        }
+        r = rom_pass(14, args);
+        break;
+    case 2: case 4: case 5: case 88:
+        /* Physbase, Getrez, Setscreen, VsetMode from a program whose
+         * workspace is not shown: about its own screen, not the monitor */
+        if (screens && vs_now != vs_front) {
+            r = 0;
+            if (fn == 2)
+                r = vs_now->base;
+            else if (fn == 4)
+                r = vs_now->rez;
+            else if (fn == 88)
+                r = vs_now->mode;
+            else if (*(long *)(args + 1) != -1L && *(long *)(args + 1))
+                V_BAS_AD = *(long *)(args + 1);
+            break;
+        }
+        /* fall through */
     default:
         r = rom_pass(14, args);
         break;

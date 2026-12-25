@@ -27,7 +27,7 @@
 
 	.text
 	.globl	SYM(trap1_entry), SYM(trap13_entry), SYM(trap14_entry)
-	.globl	SYM(timerc_entry), SYM(vbl_entry), SYM(kreturn)
+	.globl	SYM(timerc_entry), SYM(vbl_entry), SYM(ikbd_entry), SYM(kreturn)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
 	.globl	SYM(priv_entry)
@@ -335,7 +335,7 @@ tc_out:
 	rte
 
 | ---------------------------------------------------------------------
-| VBL, once there are several screens (spr_screen(), sched.c): the TOS
+| VBL, once there are several screens (spr_vscreen(), sched.c): the TOS
 | draws the mouse pointer now, on the one that is shown.
 | ---------------------------------------------------------------------
 SYM(vbl_entry):
@@ -343,8 +343,12 @@ SYM(vbl_entry):
 	bne.s	1f
 	move.l	SYM(old_vbl),-(sp)
 	rts
-1:	move.l	0x44e.w,-(sp)
-	move.l	SYM(spr_front),0x44e.w
+1:	movem.l	d0-d2/a0-a2,-(sp)
+	move.l	0x44e.w,-(sp)
+	jsr	SYM(vs_vbl_in)
+	move.l	d0,-(sp)
+	move.l	SYM(vs_front),a0
+	move.l	(a0),0x44e.w
 	tst.w	SYM(cpu_level)
 	beq.s	2f
 	move.w	#0x0070,-(sp)		| format 0, vector offset $70
@@ -353,7 +357,47 @@ SYM(vbl_entry):
 	move.l	SYM(old_vbl),-(sp)
 	rts
 vbl_back:
+	tst.l	(sp)
+	beq.s	1f
+	jsr	SYM(vs_vbl_out)
+1:	addq.l	#4,sp
 	move.l	(sp)+,0x44e.w
+	movem.l	(sp)+,d0-d2/a0-a2
+	rte
+
+| ---------------------------------------------------------------------
+| Keyboard, mouse and MIDI: the TOS keeps the mouse within the limits of
+| the screen, which must be those of the one that is shown.
+| ---------------------------------------------------------------------
+SYM(ikbd_entry):
+	tst.w	SYM(screens)
+	beq.s	1f
+	tst.l	SYM(vs_devtab)
+	beq.s	1f
+	move.l	a0,-(sp)
+	move.l	SYM(vs_now),a0
+	cmp.l	SYM(vs_front),a0
+	bne.s	2f
+	move.l	(sp)+,a0
+1:	move.l	SYM(old_ikbd),-(sp)
+	rts
+2:	move.l	SYM(vs_devtab),a0
+	move.l	(a0),-(sp)
+	move.l	SYM(vs_front),a0
+	move.l	4(a0),-(sp)
+	move.l	SYM(vs_devtab),a0
+	move.l	(sp)+,(a0)
+	tst.w	SYM(cpu_level)
+	beq.s	3f
+	move.w	#0x0118,-(sp)		| format 0, vector offset
+3:	pea	ikbd_back(pc)
+	move.w	sr,-(sp)
+	move.l	SYM(old_ikbd),-(sp)
+	rts
+ikbd_back:
+	move.l	SYM(vs_devtab),a0
+	move.l	(sp)+,(a0)
+	move.l	(sp)+,a0
 	rte
 
 | ---------------------------------------------------------------------

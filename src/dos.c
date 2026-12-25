@@ -349,11 +349,13 @@ static const struct sysent dos2[0x13d - 0xff] = {
     /* 0x13c */ E(s_alert, "l", S),
 };
 
-static const struct sysent dos_spr[4] = {
+static const struct sysent dos_spr[6] = {
     /* 0x1f0 */ E(spr_sleep, "llwu", S),
     /* 0x1f1 */ E(spr_wake, "l", S),
-    /* 0x1f2 */ E(spr_screen, "l", S),
+    /* 0x1f2 */ NONE,
     /* 0x1f3 */ E(spr_resched, "", S),
+    /* 0x1f4 */ E(spr_vscreen, "wl", S),
+    /* 0x1f5 */ E(mem_total_free, "", S),       /* all of it, not the largest piece */
 };
 
 /* Decode the caller's arguments according to the layout string. */
@@ -445,7 +447,7 @@ long dos_dispatch(struct tframe *tf, ushort *args)
         e = &dos1[fn];
     else if (fn >= 0xff && fn < 0x13d)
         e = &dos2[fn - 0xff];
-    else if (fn >= SPR_SLEEP && fn <= SPR_RESCHED)
+    else if (fn >= SPR_SLEEP && fn < SPR_SLEEP + 6)
         e = &dos_spr[fn - SPR_SLEEP];
 
     if ((!e || !e->fn) && fn >= 0x58 && debug_level < 3)

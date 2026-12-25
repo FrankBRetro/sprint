@@ -603,7 +603,9 @@ long m_xalloc(long n, short mode)
         r->prot = prot - 1;
     if (mode & 0x4000)
         r->flags |= M_KEEP;
-    if (mem_attach(curproc, r) < 0) {
+    if (curproc->rommem)
+        r->flags |= M_SYSTEM;
+    if (mem_attach(curproc->rommem ? rootproc : curproc, r) < 0) {
         mem_free_region(r);
         return 0;
     }
@@ -618,11 +620,17 @@ long m_malloc(long n)
 long m_free(ulong addr)
 {
     short i;
-    struct mregion *r = mem_find(curproc, addr, &i);
+    struct proc *p = curproc;
+    struct mregion *r = mem_find(p, addr, &i);
 
+    if (!r) {                       /* VS_ROMMEM */
+        r = mem_find(p = rootproc, addr, &i);
+        if (r && !(r->flags & M_SYSTEM))
+            r = NULL;
+    }
     if (!r || r->base != addr)
         return EIMBA;
-    unlink_slot(curproc, i);
+    unlink_slot(p, i);
     return E_OK;
 }
 

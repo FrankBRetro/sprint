@@ -81,11 +81,29 @@ and `Talarm`s, checks ^C/^\/^Z, and preempts.
 
 ## A screen for each process
 
-Once the AES has called GEMDOS `0x1f2` (`spr_screen(front)`), each process has
-a `_v_bas_ad` ($44E) of its own, inherited by its children: the ROM's VDI and
-VT52 draw for it into the screen of its workspace. The TOS draws the mouse
-pointer in the VBL interrupt; `vbl_entry` puts the address that is shown there
-meanwhile. `spr_screen(0)` goes back to one address for all.
+GEMDOS `0x1f4` (`spr_vscreen()`, sched.c) is for the workspaces of our AES.
+Each process belongs to a `struct vscreen`, inherited by its children, and has a
+`_v_bas_ad` ($44E) of its own. The words of the TOS's variables that depend on
+the resolution (the AES knows which: `struct vtable`) are exchanged when a process
+of another vscreen is switched in. That is never in the middle of a VDI call,
+which is supervisor code. The ROM's VDI and VT52 so draw for each program in
+the resolution and into the memory of its workspace.
+
+Interrupts belong to the workspace that is shown. The TOS draws the mouse
+pointer in the VBL interrupt: `vbl_entry` loads the words of that workspace
+if there is something to draw. `ikbd_entry` does the same for the limits of the
+mouse. `Physbase`, `Getrez`, `Setscreen`, `VsetMode` and the calls that set colours
+are answered from the vscreen for a program that is not shown (bios.c).
+
+The programs of the workspace that is shown get more of the processor: a longer
+turn, and only they go to the front of the queue when they are woken
+(`is_hidden()`).
+
+`VS_ROMMEM`: the VDI of the ROM allocates each virtual workstation as the program
+that opens it, and chains them. A program that ended without closing its own
+left the chain leading through memory that was somebody else's by then. While
+the AES has a workstation opened or closed, what the ROM allocates belongs to
+process 0; the AES closes those of dead programs (`ws_vwks()`).
 
 ## Memory
 
@@ -101,6 +119,12 @@ is the fast path. Cross-process data (pipes, `Pmsg`) always passes through
 kernel buffers copied by the owning process, so swapping is never confused.
 
 ## Files
+
+To the ROM all files are the kernel's, so its own protection of open files does
+not work. `file_in_use()` (file.c) refuses to delete, rename or create anew what
+another process has open. When a file that somebody writes is open more than
+once, all have one ROM handle and a position each (`share_file()`), as on MiNT:
+otherwise the ROM would have two ideas of its length and clusters.
 
 Handles −5…31 per process (−1 CON, −2 AUX, −3 PRN, −4/−5 MIDI; 0–2 the
 console by default). Descriptors are shared and reference counted
