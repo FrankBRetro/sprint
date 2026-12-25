@@ -66,6 +66,8 @@ long bios_dispatch(struct tframe *tf, ushort *args)
             p->kpreempt = 0;
             r = -1;
         } else {
+            if (dev == 4 && p->tosvs)           /* the keyboard */
+                tos_ikbd((uchar)args[2]);
             r = rom_pass(13, args);
         }
         break;
@@ -170,6 +172,16 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         klock();
         r = rom_pass(14, args);
         kunlock();
+        break;
+    case 25:                                /* Ikbdws */
+        if (p->tosvs) {
+            uchar *s = *(uchar **)(args + 2);
+            short n = (short)args[1];
+            do
+                tos_ikbd(*s++);
+            while (--n >= 0);
+        }
+        r = rom_pass(14, args);
         break;
     case 6: case 7: case 83: case 84: case 93:
         /* colours: they are set when the workspace is shown again */

@@ -394,6 +394,32 @@ short con_keyevent(short shift)
     return (*ks & 0x0f) != shift;
 }
 
+/* From the keyboard interrupt, while a TOS workspace is shown: Control-Alternate
+ * with a digit or Tab is for the AES, which does not get to see any keys there. */
+void tos_hotkey(void)
+{
+    static short last = -1;
+    struct iorec *io = kbd_iorec;
+    uchar *ks = sysbase->os_version >= 0x0102 ? (uchar *)sysbase->pkbshift
+                                              : (uchar *)0xe1b;
+    short tl;
+    uchar scan;
+
+    if (!io || (tl = io->ibuftl) == last)
+        return;
+    last = tl;
+    if ((*ks & 0x0c) != 0x0c)
+        return;
+    scan = (uchar)io->ibuf[tl + 1];
+    if (scan != 0x0f && !(scan >= 0x02 && scan <= 0x0a) && !(scan >= 0x78 && scan <= 0x80))
+        return;
+    vs_hotkey = (ushort)scan << 8 | 1;
+    tl -= 4;                            /* the program does not see it */
+    if (tl < 0)
+        tl += io->ibufsiz;
+    io->ibuftl = last = tl;
+}
+
 void con_checkkeys(void)
 {
     struct iorec *io = kbd_iorec;

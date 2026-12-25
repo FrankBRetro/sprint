@@ -109,7 +109,7 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
         kmemset((void *)envr->base, 0, 2);
 
     avail = mem_largest(mode);
-    lim = maxmem_default;
+    lim = mem_limit();
     tpalen = avail;
     /* Like TOS we hand over the largest free block, but keep some back
      * when there is plenty: the kernel still has to allocate this

@@ -560,9 +560,19 @@ static short default_mode(void)
     return (f & 4) ? 3 : 0;        /* prgflags bit 2: Malloc from TT RAM */
 }
 
+/* how much the current process may have (Psetlimit 2 or 3), 0 = no limit */
+long mem_limit(void)
+{
+    long lim = curproc->lim_mem;
+
+    if (curproc->lim_data && (!lim || curproc->lim_data < lim))
+        lim = curproc->lim_data;
+    return lim ? lim : maxmem_default;
+}
+
 static long limit_left(void)
 {
-    long lim = curproc->lim_mem ? curproc->lim_mem : maxmem_default;
+    long lim = mem_limit();
     if (!lim)
         return 0x7fffffffL;
     return lim - curproc->memused;

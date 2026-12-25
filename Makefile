@@ -35,7 +35,7 @@ KC      := main proc sched lock exec signal mem kmalloc file pipe con \
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -62,6 +62,10 @@ XFSFLAGS := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin
 
 xfs/ramfs.xfs: xfs/ramfs.c src/mintfs.h
 	$(CC) $(XFSFLAGS) -nostdlib -nostartfiles -o $@ xfs/ramfs.c -lgcc
+	$(STRIP) $@
+
+fullscr/fullscr.prg: fullscr/fullscr.c fullscr/sprfull.h
+	$(CC) $(UCFLAGS) -o $@ fullscr/fullscr.c
 	$(STRIP) $@
 
 tests/sprtest.ttp: tests/sprtest.c
@@ -97,10 +101,12 @@ dist: all
 	cp acc/sound.cpx dist/CPX/SOUND.CPX
 	cp acc/serial.cpx dist/CPX/SERIAL.CPX
 	cp acc/window.cpx dist/CPX/WINDOW.CPX
+	cp acc/sprint.cpx dist/CPX/SPRINT.CPX
+	cp acc/screens.cpx dist/CPX/SCREENS.CPX
 
 clean:
 	$(MAKE) -C acc clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist clean

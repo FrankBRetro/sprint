@@ -141,6 +141,8 @@ static void inherit(struct proc *p, struct proc *parent)
     p->curdrv = parent->curdrv;
     p->logbase = parent == curproc ? V_BAS_AD : parent->logbase;
     p->vs = parent->vs;
+    if (p->vs && p->vs->tos)
+        p->tosvs = p->vs;
     p->sigmask = parent->sigmask;
     p->lim_cpu = parent->lim_cpu;
     p->lim_mem = parent->lim_mem;
@@ -338,6 +340,8 @@ void do_exit(struct proc *p, long code)
     /* never preempted from here on: once it is a zombie it is off the
      * run queue, and must still get to wake its parent */
     p->kpreempt = 0;
+    if (p->tosvs)
+        tos_exit(p);
     close_all_fds(p, 0);
     xfs_proc_gone(p);
     msg_cancel(p);

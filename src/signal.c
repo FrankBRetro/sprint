@@ -282,6 +282,8 @@ void kernel_exit(struct tframe *tf)
      * need_resched stays set for the next exit or tick in user mode. */
     if (need_resched && !(tf->sr & SR_SUPER))
         schedule();
+    if (p->tosvs && tos_own(tf))
+        tos_freeze();
     if (p->wtf) {
         frame_check(NULL, tf);
         frame_report();

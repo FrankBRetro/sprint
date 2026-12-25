@@ -167,21 +167,23 @@ void sched_init(void)
  * as long at a time as those of the others, and only they go to the front of
  * the queue when something wakes them.  The others are not forgotten: see
  * rq_longest(). */
+short shown_boost = 1;                  /* 0: all workspaces alike, 1, 2: more */
+
 static short is_hidden(struct proc *p)
 {
-    return screens && p->vs && p->vs != vs_front;
+    return shown_boost && screens && p->vs && p->vs != vs_front;
 }
 
 static short slice_for(struct proc *p)
 {
     short s = slices_base - p->nice / 5;
 
-    if (screens)
-        s = is_hidden(p) ? s / 2 : s * 2;
+    if (screens && shown_boost)
+        s = is_hidden(p) ? s >> shown_boost : s << shown_boost;
     if (s < 1)
         s = 1;
-    if (s > slices_base * 4)
-        s = slices_base * 4;
+    if (s > slices_base * 8)
+        s = slices_base * 8;
     return s;
 }
 
@@ -238,6 +240,8 @@ void sched_unready(struct proc *p)
     spl(sr);
 }
 
+short tos_traps;                        /* curproc has a TOS workspace: entry.S */
+
 void schedule(void)
 {
     ushort sr = spl7();
@@ -272,6 +276,7 @@ void schedule(void)
     if (new != old) {
         nswitches++;
         curproc = new;
+        tos_traps = new->tosvs != NULL;
         if (p_run && new->base)
             *p_run = new->base;
         if (screens) {
@@ -543,6 +548,39 @@ void vs_vbl_out(struct vscreen *v)
     spl(sr);
 }
 
+/* 0x1f6: read or change (value >= 0) a setting while the system runs.  Returns
+ * what it is afterwards.  For the control panel. */
+long spr_setting(short which, short value)
+{
+    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3 };
+    short *v;
+
+    switch (which) {
+    case SET_VERSION:                   /* cannot be changed */
+        return SPRINT_VERSION;
+    case SET_SLICES:
+        v = &slices_base;
+        break;
+    case SET_BOOST:
+        v = &shown_boost;
+        break;
+    case SET_PREEMPT:
+        v = &kernel_preempt;
+        break;
+    case SET_DEBUG:
+        v = &debug_level;
+        break;
+    default:
+        return EINVFN;
+    }
+    if (value >= 0) {
+        if (value > highest[which] || (which == SET_SLICES && value < 1))
+            return ERANGE;
+        *v = value;
+    }
+    return *v;
+}
+
 /* 0x1f4: op VS_TABLE:  which words to exchange (NULL: none)
  *           VS_USE:    the caller belongs to this one from now on
  *           VS_FRONT:  this one is shown; NULL: the end of all of them
@@ -553,7 +591,13 @@ void vs_vbl_out(struct vscreen *v)
  *                      ROM chains its virtual workstations through memory that
  *                      it allocates as the program that opens them; it must
  *                      not go before the workstation is closed, even if the
- *                      program does.  Anybody may free it. */
+ *                      program does.  Anybody may free it.
+ *           VS_KEY:    a key pressed in a TOS workspace that the AES should have
+ *           VS_VEX:    where the VDI has its vectors (vex_butv(), vex_motv(),
+ *                      vex_curv(), vex_timv()): four pointers, or NULL
+ *           VS_TAKE:   the caller has the machine now, as if it had been started in
+ *                      this TOS workspace, which is shown
+ *           VS_GIVE:   and now it has not any more */
 long spr_vscreen(short op, void *arg)
 {
     static short hooked;
@@ -593,6 +637,7 @@ long spr_vscreen(short op, void *arg)
             }
             vs_now = v;
         }
+        tos_show(vs_front, v);
         if (!hooked) {
             old_vbl = VEC_VBL;
             VEC_VBL = vbl_entry;
@@ -602,8 +647,10 @@ long spr_vscreen(short op, void *arg)
         }
         vs_front = v;
         screens = 1;
+        need_resched = 1;
         break;
     case VS_FORGET:
+        tos_forget(v);
         if (vs_now == v)
             vs_load(vs_front);
         for (p = proclist; p; p = p->gnext)
@@ -618,11 +665,416 @@ long spr_vscreen(short op, void *arg)
     case VS_ROMMEM:
         curproc->rommem = arg != NULL;
         break;
+    case VS_KEY:
+        r = vs_hotkey;
+        vs_hotkey = 0;
+        break;
+    case VS_VEX:
+        vs_vex = arg;
+        break;
+    case VS_TAKE:
+        curproc->tosvs = v;
+        tos_traps = 1;
+        break;
+    case VS_GIVE:
+        if (curproc->tosvs)
+            tos_exit(curproc);
+        tos_traps = 0;
+        break;
     default:
         r = EIMBA;
     }
     spl(sr);
     return r;
+}
+
+/* ---------- TOS mode ----------
+ *
+ * A program from before multitasking takes the machine for itself: interrupt
+ * vectors, the MFP, the mouse, the resolution.  It can have that in a workspace
+ * of its own (struct vscreen, tos != 0).  When another one is shown, all this
+ * is put away and that of the system comes back, and the program stands still
+ * until it is shown again.  If it ends without cleaning up, that does not
+ * matter either: the system's state comes back.
+ *
+ * What cannot be read cannot be put back: the reload values of the timers (what
+ * is left of the count is used), and what the keyboard was told, except the
+ * last Ikbdws().
+ */
+#define VEC_FIRST 0x08
+#define VEC_LAST  0x13c
+#define NVBLQ     16
+#define PSG_SEL   (*(volatile uchar *)0xffff8800L)
+#define PSG_DATA  (*(volatile uchar *)0xffff8802L)
+#define MFP(r)    (*(volatile uchar *)(0xfffffa00L + (r)))
+#define VIDEO(r)  (*(volatile uchar *)(0xffff8200L + (r)))
+
+struct machine {
+    ulong vec[(VEC_LAST - VEC_FIRST) / 4 + 1];
+    ulong etv[3];               /* 0x400: timer, critical error, terminate */
+    ulong kbd[10];              /* Kbdvbase(), and the one before it */
+    ulong vblq[NVBLQ];
+    ulong vex[4];
+    ulong swv;                  /* 0x46e: the monitor was changed */
+    short nvbls;
+    uchar conterm;
+    uchar mfp[12];
+    uchar psg[14];
+    uchar sync, line, scroll;   /* the last two on the STE */
+    uchar dma;
+    uchar ikbd[8];              /* length and last mode of the mouse */
+    ulong keyvec;               /* its own handler, behind own_ikbd_entry() */
+};
+static const uchar mfp_regs[10] = {     /* the enable registers come last */
+    0x03, 0x05, 0x17, 0x1f, 0x21, 0x19, 0x1b, 0x13, 0x15, 0x07 };
+
+short vs_tosfront;
+ushort vs_hotkey;
+static struct machine sys_machine;      /* what the others have */
+ulong **vs_vex;
+static ulong *kbdvec;
+static short ste;                       /* it has the registers of the STE */
+
+static void copy_longs(ulong *d, const ulong *s, short n)
+{
+    while (--n >= 0)
+        *d++ = *s++;
+}
+
+/* at spl7 */
+static void machine_get(struct machine *m)
+{
+    short i;
+
+    copy_longs(m->vec, (ulong *)VEC_FIRST, sizeof(m->vec) / 4);
+    copy_longs(m->etv, (ulong *)0x400, 3);
+    copy_longs(m->kbd, kbdvec, 10);
+    for (i = 0; vs_vex && i < 4; i++)
+        m->vex[i] = vs_vex[i] ? *vs_vex[i] : 0;
+    m->swv = *(ulong *)0x46e;
+    m->nvbls = *(short *)0x454;
+    if (m->nvbls > NVBLQ)
+        m->nvbls = NVBLQ;
+    copy_longs(m->vblq, *(ulong **)0x456, m->nvbls);
+    m->conterm = *(uchar *)0x484;
+    for (i = 0; i < 10; i++)
+        m->mfp[i] = MFP(mfp_regs[i]);
+    m->mfp[10] = MFP(0x09);
+    m->mfp[11] = MFP(0x1d);
+    for (i = 0; i < 14; i++) {
+        PSG_SEL = i;
+        m->psg[i] = PSG_SEL;
+    }
+    m->sync = VIDEO(0x0a);
+    if (ste) {
+        m->line = VIDEO(0x0f);
+        m->scroll = VIDEO(0x65);
+        m->dma = *(volatile uchar *)0xffff8901L;
+    }
+}
+
+static void machine_put(const struct machine *m)
+{
+    short i;
+
+    MFP(0x07) = 0;                      /* also forgets what is pending */
+    MFP(0x09) = 0;
+    MFP(0x19) = 0;
+    MFP(0x1b) = 0;
+    copy_longs((ulong *)VEC_FIRST, m->vec, sizeof(m->vec) / 4);
+    copy_longs((ulong *)0x400, m->etv, 3);
+    copy_longs(kbdvec, m->kbd, 10);
+    for (i = 0; vs_vex && i < 4; i++)
+        if (vs_vex[i] && m->vex[i])
+            *vs_vex[i] = m->vex[i];
+    *(ulong *)0x46e = m->swv;
+    copy_longs(*(ulong **)0x456, m->vblq, m->nvbls);
+    *(uchar *)0x484 = m->conterm;
+    for (i = 0; i < 9; i++)
+        MFP(mfp_regs[i]) = m->mfp[i];
+    if (MFP(0x1d) != m->mfp[11])
+        MFP(0x1d) = m->mfp[11];
+    MFP(0x07) = m->mfp[9];
+    MFP(0x09) = m->mfp[10];
+    for (i = 0; i < 14; i++) {
+        if (i == 7) {                   /* the two highest bits are the ports' */
+            uchar c;
+            PSG_SEL = 7;
+            c = PSG_SEL & 0xc0;
+            PSG_DATA = c | (m->psg[7] & 0x3f);
+            continue;
+        }
+        PSG_SEL = i;
+        PSG_DATA = m->psg[i];
+    }
+    VIDEO(0x0a) = m->sync;
+    if (ste) {
+        VIDEO(0x0f) = m->line;
+        VIDEO(0x65) = m->scroll;
+        *(volatile uchar *)0xffff8901L = 0;     /* it is not known where it was */
+    }
+}
+
+/* etv_timer is the clock of the AES, for all programs.  One that is shown in
+ * a TOS workspace may switch it off, so it finds this there instead ... */
+static void tos_notick(void)
+{
+}
+
+/* ... and the clock interrupt calls the right one, every 20 ms like the ROM */
+static void tos_tick(void)
+{
+    static short n;
+    register ulong f __asm__("a0") = sys_machine.etv[0];
+
+    if (++n < 4)
+        return;
+    n = 0;
+    if (*(ulong *)0x400 != f)           /* the program has not gone yet */
+        __asm__ volatile ("movem.l d2-d7/a2-a6,-(sp)\n\tmove.w #20,-(sp)\n\t"
+                          "jsr (a0)\n\taddq.l #2,sp\n\tmovem.l (sp)+,d2-d7/a2-a6"
+                          : "+a"(f) :: "d0", "d1", "a1", "memory", "cc");
+}
+
+#define KEYVEC  (*(volatile ulong *)0x118)
+#define ACIA(r) (*(volatile uchar *)(0xfffffc00L + (r)))
+ulong own_ikbd;                         /* where own_ikbd_entry() goes */
+
+/* A program with its own keyboard handler: stay in front of it, or there would
+ * be no way out of its workspace.  If it puts back what it found, the vector is
+ * ikbd_entry() again, and that is right too. */
+static void tos_keyvec(void)
+{
+    ulong v = KEYVEC;
+    ushort sr;
+
+    if (v != (ulong)ikbd_entry && v != (ulong)own_ikbd_entry) {
+        sr = spl7();
+        own_ikbd = v;
+        KEYVEC = (ulong)own_ikbd_entry;
+        spl(sr);
+    }
+}
+
+/* After its handler: the ACIA still has the byte that it took.  The switch
+ * waits until Control and Alternate are up again, so that the program knows. */
+void tos_keybyte(void)
+{
+    static const uchar len[10] = { 7, 5, 2, 2, 2, 2, 6, 2, 1, 1 };  /* 0xf6.. */
+    static uchar skip, down;
+    static ushort want;
+    uchar c;
+
+    if (!vs_tosfront || (ACIA(0) & 1))
+        return;
+    c = ACIA(2);
+    if (skip) {
+        skip--;
+        return;
+    }
+    if (c >= 0xf6) {
+        skip = len[c - 0xf6];
+        return;
+    }
+    switch (c) {
+    case 0x1d: down |= 1; break;
+    case 0x38: down |= 2; break;
+    case 0x9d: down &= ~1; break;
+    case 0xb8: down &= ~2; break;
+    default:
+        if (down == 3 && ((c >= 0x02 && c <= 0x0a) || c == 0x0f))
+            want = (ushort)c << 8 | 1;
+    }
+    if (want && !down) {
+        vs_hotkey = want;
+        want = 0;
+    }
+}
+
+/* If the program has a handler of its own, the BIOS does not see which keys are let
+ * go: Control and Alternate, with which one gets there, would be down for ever.
+ * So it hears that they are up, on the way in and out.  Caps Lock stays. */
+static volatile uchar joystate[2] __asm__("_joystate") __attribute__((used)); /* see spr_joystick() */
+
+static void tos_shiftkeys(void)
+{
+    ulong v = KEYVEC;
+
+    joystate[0] = joystate[1] = 0;
+
+    if (v != (ulong)ikbd_entry)
+        rom_bios("ww", 11, (short)rom_bios("ww", 11, -1) & 0x10);
+}
+
+/* 'to' is about to be shown instead of 'from' (NULL: the first).  At spl7. */
+void tos_show(struct vscreen *from, struct vscreen *to)
+{
+    static short looked;
+    static const uchar relative = 0x08;
+    struct machine *m;
+
+    if (from == to || ((!from || !from->tos) && !to->tos))
+        return;
+    if (!looked) {
+        ulong vdo = 0;
+        kbdvec = (ulong *)rom_xbios("w", 34) - 1;
+        cookie_get(0x5F56444FUL /* _VDO */, &vdo);
+        ste = (vdo >> 16) == 1;
+        looked = 1;
+    }
+    if (from && from->tos) {
+        m = from->mach;
+        if (m) {
+            machine_get(m);
+            m->keyvec = own_ikbd;
+            from->hwrez = VIDEO(0x60) & 3;
+            from->phys = ((ulong)VIDEO(0x01) << 16) | ((ulong)VIDEO(0x03) << 8) |
+                         (ste ? VIDEO(0x0d) : 0);
+        }
+        tos_shiftkeys();
+        machine_put(&sys_machine);
+        if (m && m->ikbd[0])
+            rom_xbios("wwl", 25, 0, (long)&relative);
+    }
+    vs_tosfront = to->tos;
+    if (!to->tos)
+        return;
+    machine_get(&sys_machine);
+    m = to->mach;
+    if (m) {
+        own_ikbd = m->keyvec;
+        machine_put(m);
+        tos_shiftkeys();
+        if (m->ikbd[0])
+            rom_xbios("wwl", 25, m->ikbd[0] - 1, (long)&m->ikbd[1]);
+    } else {
+        to->mach = kcalloc(sizeof(*m));
+        *(void (**)(void))0x400 = tos_notick;
+    }
+    wakeup(to);
+}
+
+/* a program of a TOS workspace ends: if it is the last one, the system gets
+ * the machine back, before the program's memory goes */
+void tos_exit(struct proc *p)
+{
+    static const uchar relative = 0x08;
+    struct vscreen *v = p->tosvs;
+    struct proc *q;
+    ushort sr;
+
+    p->tosvs = NULL;
+    for (q = proclist; q; q = q->gnext)
+        if (q->tosvs == v)
+            return;
+    sr = spl7();
+    if (v == vs_front && v->mach) {
+        tos_shiftkeys();
+        machine_put(&sys_machine);
+        if (v->mach->ikbd[0])
+            rom_xbios("wwl", 25, 0, (long)&relative);
+    }
+    if (v->mach)
+        kfree(v->mach);
+    v->mach = NULL;
+    spl(sr);
+}
+
+void tos_forget(struct vscreen *v)
+{
+    struct proc *p;
+
+    for (p = proclist; p; p = p->gnext)
+        if (p->tosvs == v)
+            p->tosvs = NULL;
+    if (v->mach)
+        kfree(v->mach);
+    v->mach = NULL;
+}
+
+/* Is this the program's own code, that may be interrupted? */
+short tos_own(struct tframe *tf)
+{
+    if (!(tf->sr & SR_SUPER))
+        return 1;
+    return !rom_depth && !curproc->in_rom && (tf->sr & SR_IPLMASK) <= 0x0300 &&
+           mem_find(curproc, tf->pc, NULL) != NULL;
+}
+
+/* It stands still while its workspace is not shown.  Only signals get through. */
+void tos_freeze(void)
+{
+    ushort sr = spl7();
+
+    while (curproc->tosvs && curproc->tosvs != vs_front && !sig_deliverable(curproc))
+        sleep(curproc->tosvs, S_WAIT);
+    spl(sr);
+}
+
+/* A byte for the keyboard's processor from a program in a TOS workspace, with
+ * Ikbdws() or Bconout(4).  The one mouse port is for the mouse or for a joystick:
+ * remember which, for tos_show(). */
+void tos_ikbd(uchar c)
+{
+    /* how many bytes follow the commands 0x07 to 0x22 */
+    static const uchar len[0x1c] = { 1, 0, 4, 2, 2, 2, 0, 5, 0, 0, 0, 0, 0, 0,
+                                     0, 0, 1, 0, 6, 0, 6, 0, 0, 0, 0, 0, 2, 2 };
+    static uchar left, keep;
+    struct machine *m = curproc->tosvs->mach;
+
+    if (!m)
+        return;
+    if (left) {
+        left--;
+        if (keep)
+            m->ikbd[++m->ikbd[0]] = c;
+        return;
+    }
+    left = (c >= 0x07 && c <= 0x22) ? len[c - 0x07] : c == 0x80 ? 1 : 0;
+    keep = 0;
+    switch (c) {
+    case 0x12:                          /* mouse off: with 0x14 to 0x19 it is anyway */
+        if (m->ikbd[0] && m->ikbd[1] >= 0x14)
+            break;
+        /* fall through */
+    case 0x08: case 0x09: case 0x0a:
+    case 0x14: case 0x15: case 0x17: case 0x18: case 0x19: case 0x1a:
+        keep = 1;
+        m->ikbd[0] = 1;
+        m->ikbd[1] = c;
+    }
+}
+
+/* 0x1f7: the joysticks, for a program in a window: that in port 1 in bits 0 to 7
+ * (0x80 fire, 8 right, 4 left, 2 down, 1 up), that in port 0, if the mouse is not
+ * there, in bits 8 to 15.  0 if the caller's workspace is not shown.  Nobody
+ * needs a vector for it; whether its window is in front the program knows. */
+static ulong old_joyvec __asm__("_old_joyvec") __attribute__((used));
+extern void joy_entry(void);
+__asm__ (
+    ".globl _joy_entry\n"
+    "_joy_entry:\n\t"
+    "move.b  1(a0),_joystate\n\t"
+    "move.b  2(a0),_joystate+1\n\t"
+    "move.l  _old_joyvec,-(sp)\n\t"
+    "rts"
+);
+
+long spr_joystick(void)
+{
+    ulong *kv;
+    ushort sr;
+
+    if (!old_joyvec) {
+        kv = (ulong *)rom_xbios("w", 34);
+        sr = spl7();
+        old_joyvec = kv[6];
+        kv[6] = (ulong)joy_entry;
+        spl(sr);
+    }
+    if (screens && vs_now != vs_front)
+        return 0;
+    return ((ushort)joystate[0] << 8) | joystate[1];
 }
 
 /* Supervisor code is never interrupted (can_preempt()), so a program that
@@ -657,7 +1109,7 @@ static void ev_check(void)
 
     if (ev_given && ticks - ev_given < 4)
         return;
-    if (!ev_ended && !(ev_shared && *ev_shared) &&
+    if (!ev_ended && !vs_hotkey && !(ev_shared && *ev_shared) &&
         !(ev_keys >= 0 && con_keyevent(ev_keys)))
         return;
     for (p = proclist; p; p = p->gnext)
@@ -689,6 +1141,11 @@ static short can_preempt(struct tframe *tf)
         return 1;
     if ((tf->sr & SR_IPLMASK) > 0x0300)
         return 0;                       /* interrupt code */
+    /* A program from before multitasking may be in supervisor mode all the
+     * time, or even wait there.  Its own code is interrupted then, but not
+     * what it calls: the ROM, or an AES. */
+    if (curproc->tosvs && tos_own(tf))
+        return 1;
     /* a system call made from supervisor mode is not interrupted either:
      * the caller may be on a shared stack (see kernel_exit) */
     return kernel_preempt && curproc->kpreempt && curproc->tf &&
@@ -697,8 +1154,11 @@ static short can_preempt(struct tframe *tf)
 
 void preempt_check(struct tframe *tf)
 {
-    if (need_resched && can_preempt(tf))
+    if (need_resched && can_preempt(tf)) {
         schedule();
+        if (curproc->tosvs)
+            tos_freeze();
+    }
 }
 
 /* Called from timerc_entry at IPL 6, after the ROM Timer C handler. */
@@ -739,6 +1199,10 @@ void timer_tick(struct tframe *tf)
         }
     }
 
+    if (vs_tosfront) {
+        tos_keyvec();
+        tos_tick();
+    }
     if (ev_waiters)
         ev_check();
 

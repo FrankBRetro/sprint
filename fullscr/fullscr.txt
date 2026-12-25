@@ -1,0 +1,100 @@
+FULL SCREEN FOR A GEM PROGRAM UNDER SPRINT
+==========================================
+(C) 2026 Francis C Bullen.  sprfull.h and fullscr.c: MIT licence, copy what you need.
+
+A program that writes to the shifter, takes interrupt vectors and stays in supervisor
+mode takes the machine away from all the others.  SpriNT lets it, in a workspace of its
+own.  There are two calls:
+
+    n = shel_write(0x57, 6, 0x4000 | mode, "", "");    /* before anything is touched */
+    ... full screen, as without SpriNT ...
+    shel_write(0x57, 6, 0, "", "");                    /* when all is as it was */
+
+mode    ST, STE, TT: 0 low, 1 medium, 2 high, as Getrez().  Falcon: a VsetMode() value,
+        e.g. 0x192 (VGA) or 0x82 | (VsetMode(-1) & 0x20) for ST low.
+n       the number of the workspace; it is on the monitor, in that resolution, Physbase()
+        is its screen (32000 bytes; use it or your own).  0: not possible (that
+        resolution, or no memory), and nothing has changed.
+
+Only if the cookie 'SprT' (0x53707254) is in the jar.  Other systems do not know 0x57.
+An older SpriNT returns 0: do what you did before.
+
+What SpriNT does
+----------------
+ - Windows and menu bar of the program stay where they were.  Redraw messages for them
+   wait in the queue until the program is back and calls evnt_multi().
+ - Control-Alternate-1...9 and Control-Alternate-Tab always work, even if the program
+   has the keyboard's interrupt: the user can go to another workspace and come back.
+ - Then it puts away the vectors (0x08 to 0x13c), 0x400 to 0x408, Kbdvbase(), the VBL
+   queue, MFP, sound chip, palette, resolution, screen address and the STE's line width
+   and fine scrolling, and brings back the system's.  The program stands still, in the
+   middle of whatever it does.  Later it gets all back and goes on.
+ - The mouse port: it remembers whether the program has told the keyboard "mouse" or
+   "joystick" (0x08 to 0x1a, with Bconout(4, ...) or Ikbdws(), not directly to the ACIA),
+   gives the others the mouse meanwhile, and tells it again afterwards.
+ - If the program ends or crashes in full screen, the system's state comes back.
+ - Other programs run while it is shown: it gets its time slices, like all.
+
+What the program has to do
+--------------------------
+ 1. Time.  $4ba goes on while the program stands still.  If more than half a second is
+    missing, start the clock anew, do not catch up.
+ 2. Waiting.  Not in a loop: Fselect(5, 0L, 0L, 0L) (GEMDOS 0x11d, a MiNT call) gives the
+    processor to the others for 5 ms or more.  If there is less than that to spare, loop.
+    It may be called in supervisor mode, there.
+ 3. DMA sound.  It is off after the program has stood still ($ffff8901 is 0): start it
+    again.  The sound chip's registers come back.
+ 4. No window, menu or dialog calls between the two calls.  Files are fine.
+ 5. Keep interrupts at level 3 or below in the main program (SR 0x2300), or nobody else
+    runs and Control-Alternate-1 does not work.
+ 6. A joystick that is held while the user changes the workspace is let go unseen: when
+    you notice the gap (see 1), take all keys and the joystick as released.
+ 7. Do not poll the keyboard's ACIA with interrupts off.  Setexc(0x46, ...) is right.
+ 8. Leave with everything as it was (vector, mouse on, sound off), then the second call.
+
+In a window
+-----------
+ - appl_getinfo(0x5753) returns the number of workspaces, that of the caller and that
+   which is shown (and the lowest free number).  Not the same: nobody sees the window,
+   so do not draw, and pause as you do when another window is in front.
+ - Joystick: GEMDOS 0x1f7 (no arguments) returns that in port 1 in bits 0 to 7: 1 up,
+   2 down, 4 left, 8 right, 0x80 fire.  0 if the caller's workspace is not shown.  So
+   nobody needs Kbdvbase()'s vector.  Look only while your window is in front.  Port 0
+   (bits 8 to 15) is the mouse's; two joysticks are possible in full screen only.
+ - A hook in the keyboard's vector sees the keys of all programs in all workspaces: use
+   them only while the window is on top and its workspace is shown.
+ - Such a hook must be taken out before the program ends, also at AP_TERM and if it is
+   killed: Psignal(15, ...) for SIGTERM.  A crash leaves it, and the next key is fatal.
+   Without the hook: MU_KEYBD, and graf_mkstate() for the shift keys.
+
+For SPECS (as of 0874c36)
+-------------------------
+full_run() stays as it is, apart from the time.  Before it:
+
+    static int full_screen(void)                /* main.c calls this */
+    {
+        int r, n = 0, mode = 0;
+        if (is_sprint)
+        {
+            if (Getrez() == 2 && video_kind < 2) return -1;
+            if (video_kind == 3) { mode = VsetMode(-1); mode = mode & 0x10 ? 0x192 : 0x82 | (mode & 0x20); }
+            n = shel_write(0x57, 6, 0x4000 | mode, "", "");
+        }
+        r = full_run();
+        if (n) shel_write(0x57, 6, 0, "", "");
+        return r;
+    }
+
+and in full_run():
+
+    while (opt_limit && ahead() > 0) if (is_sprint && ahead() >= 2) Fselect(5, 0L, 0L, 0L);
+
+and where ahead() finds that it is more than 100 ticks behind: pace_start(), and the DMA
+sound again.  sound_off() before the second call, as now.  F10 in full_run() is only
+seen between two pictures; that is fine at 50 Hz, on a slow machine the interrupt should
+remember that it was pressed.
+
+fullscr.c is a complete example (F in its window; F10 or Undo to come back).
+It was tested in Hatari, on STE (TOS 2.06) and Falcon (TOS 4.04), also with
+Control-Alternate-1 and 2 in between and with a crash in full screen.  SPECS itself was
+not tested with it.

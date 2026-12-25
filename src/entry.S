@@ -28,6 +28,7 @@
 	.text
 	.globl	SYM(trap1_entry), SYM(trap13_entry), SYM(trap14_entry)
 	.globl	SYM(timerc_entry), SYM(vbl_entry), SYM(ikbd_entry), SYM(kreturn)
+	.globl	SYM(own_ikbd_entry)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
 	.globl	SYM(priv_entry)
@@ -40,6 +41,9 @@
 |   - the caller is in supervisor mode AND either we are already inside
 |     ROM code (rom_depth != 0: the ROM calling itself, GEMDOS -> BIOS)
 |     or it runs at raised IPL (interrupt handlers calling the BIOS)
+| The TOS leaves IPL 3 behind in what it interrupts, so supervisor code at 1 to 3
+| need not be an interrupt; it is left alone all the same, except in a program that
+| has the machine (tos_traps): we must know what it tells the keyboard.
 | A user mode caller is never ROM code or an interrupt handler, so its
 | calls always come to the kernel.
 | ---------------------------------------------------------------------
@@ -50,11 +54,13 @@
 	beq.s	9f;			\
 	tst.w	SYM(rom_depth);		\
 	bne	lbl;			\
+	btst	#2,(sp);		\
+	bne	lbl;			\
+	tst.w	SYM(tos_traps);		\
+	bne.s	9f;			\
 	btst	#0,(sp);		\
 	bne	lbl;			\
 	btst	#1,(sp);		\
-	bne	lbl;			\
-	btst	#2,(sp);		\
 	bne	lbl;			\
 9:
 
@@ -375,6 +381,8 @@ SYM(ikbd_entry):
 	tst.l	SYM(vs_devtab)
 	beq.s	1f
 	move.l	a0,-(sp)
+	tst.w	SYM(vs_tosfront)	| tos_hotkey() looks at each key
+	bne.s	2f
 	move.l	SYM(vs_now),a0
 	cmp.l	SYM(vs_front),a0
 	bne.s	2f
@@ -398,6 +406,26 @@ ikbd_back:
 	move.l	SYM(vs_devtab),a0
 	move.l	(sp)+,(a0)
 	move.l	(sp)+,a0
+	tst.w	SYM(vs_tosfront)
+	beq.s	4f
+	movem.l	d0-d2/a0-a2,-(sp)
+	jsr	SYM(tos_hotkey)
+	movem.l	(sp)+,d0-d2/a0-a2
+4:	rte
+
+| the same for a program in a TOS workspace that has its own handler
+SYM(own_ikbd_entry):
+	tst.w	SYM(cpu_level)
+	beq.s	1f
+	move.w	#0x0118,-(sp)
+1:	pea	own_back(pc)
+	move.w	sr,-(sp)
+	move.l	SYM(own_ikbd),-(sp)
+	rts
+own_back:
+	movem.l	d0-d2/a0-a2,-(sp)
+	jsr	SYM(tos_keybyte)
+	movem.l	(sp)+,d0-d2/a0-a2
 	rte
 
 | ---------------------------------------------------------------------

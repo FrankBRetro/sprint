@@ -386,6 +386,7 @@ struct proc {
     ulong ready_at;              /* tick it was put in the run queue     */
     long logbase;                /* its _v_bas_ad, and                   */
     struct vscreen *vs;          /* ... its workspace, see spr_vscreen() */
+    struct vscreen *tosvs;       /* a program of a TOS workspace */
     ulong starting;              /* tick it was loaded, 0 once it has    */
                                  /* given back what it does not need     */
     short *evown;                /* SPR_SLEEP: its own flag              */
@@ -412,6 +413,16 @@ extern volatile ulong ticks;
 extern short need_resched;
 extern short kernel_preempt;     /* MINT.CNF PREEMPT_KERNEL             */
 extern short slices_base;
+extern short shown_boost;
+#define SPRINT_VERSION 0x0010       /* 0.1 */
+/* spr_setting() */
+#define SET_VERSION 0
+#define SET_SLICES  1       /* time slice, in 5 ms */
+#define SET_BOOST   2       /* 0 - 2: programs of the workspace that is shown first */
+#define SET_PREEMPT 3       /* 0, 1: PREEMPT_KERNEL */
+#define SET_DEBUG   4       /* 0 - 3: DEBUG_LEVEL */
+#define SET_COUNT   5
+long  spr_setting(short which, short value);
 extern long maxmem_default;
 extern ushort mint_version;
 extern short debug_level;
@@ -497,6 +508,7 @@ void  mem_init(void);
 struct mregion *mem_alloc(ulong len, short mode, short tt_flags);
 void  mem_free_region(struct mregion *r);
 long  mem_largest(short mode);
+long  mem_limit(void);
 long  mem_attach(struct proc *p, struct mregion *r);
 long  mem_detach(struct proc *p, struct mregion *r);
 void  mem_release_all(struct proc *p);
@@ -762,8 +774,23 @@ struct vscreen {
     short rez;                  /* for Getrez() */
     short mode;                 /* for VsetMode(-1) */
     void *pal;                  /* the colour registers, while it is not shown */
+    short tos;                  /* one old program has it for itself: tos_show() */
+    short hwrez;                /* what that program has set, while it is not */
+    long phys;                  /* shown: resolution and screen (0: not yet) */
+    struct machine *mach;       /* ... and everything else */
 };
-enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM };
+extern short vs_tosfront;       /* vs_front->tos */
+extern ushort vs_hotkey;        /* a key for the AES, from such a workspace */
+void  tos_show(struct vscreen *from, struct vscreen *to);
+void  tos_forget(struct vscreen *v);
+void  tos_exit(struct proc *p);
+void  tos_freeze(void);
+short tos_own(struct tframe *tf);
+void  tos_hotkey(void);
+void  tos_ikbd(uchar c);
+long  spr_joystick(void);
+enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM, VS_KEY, VS_VEX, VS_TAKE, VS_GIVE };
+extern ulong **vs_vex;           /* where the VDI has four vectors, see VS_VEX */
 extern struct vscreen *vs_now, *vs_front;
 long  spr_vscreen(short op, void *arg);
 struct vscreen *vs_vbl_in(void);
@@ -787,6 +814,8 @@ extern long (*old_timerc)(void);
 extern void (*old_vbl)(void), (*old_ikbd)(void);
 void vbl_entry(void);
 void ikbd_entry(void);
+void own_ikbd_entry(void);
+void  tos_keybyte(void);
 extern long (*old_exc[12])(void);
 
 /* rom.c - typed wrappers.  fmt is a string of 'w' (word) and 'l'

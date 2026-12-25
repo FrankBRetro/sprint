@@ -7,7 +7,7 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-CPX      = general.cpx sound.cpx serial.cpx window.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx
 
 all: alert.acc sprpanel.acc $(CPX)
 
@@ -31,6 +31,10 @@ serial.cpx: SAVESIZE = 30
 serial.cpx: CPXHEAD = SSER Serial "Serial Ports"
 window.cpx: SAVESIZE = 78
 window.cpx: CPXHEAD = SWIN Window "Window Colours"
+sprint.cpx: SAVESIZE = 8
+sprint.cpx: CPXHEAD = SSPR SpriNT "SpriNT Setup"
+screens.cpx: SAVESIZE = 10
+screens.cpx: CPXHEAD = SSCR Screens "Screens"
 
 %.cpx: %.c %.txt $(CPXDEP)
 	$(LINK) -DSAVESIZE=$(SAVESIZE) -o $*.prg $(CPXSRC) $*.c -lgcc

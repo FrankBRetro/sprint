@@ -97,13 +97,54 @@ are answered from the vscreen for a program that is not shown (bios.c).
 
 The programs of the workspace that is shown get more of the processor: a longer
 turn, and only they go to the front of the queue when they are woken
-(`is_hidden()`).
+(`is_hidden()`). `shown_boost` says how much more, 0 for not at all.
 
 `VS_ROMMEM`: the VDI of the ROM allocates each virtual workstation as the program
 that opens it, and chains them. A program that ended without closing its own
 left the chain leading through memory that was somebody else's by then. While
 the AES has a workstation opened or closed, what the ROM allocates belongs to
 process 0; the AES closes those of dead programs (`ws_vwks()`).
+
+### TOS mode: one program that has the machine
+
+A program from before multitasking takes interrupt vectors, the MFP, the mouse and
+the screen for itself. The AES can open a workspace for it alone (`tos` in
+struct vscreen). `tos_show()`, called by VS_FRONT, puts away what it has changed
+when another workspace is shown (struct machine: vectors, Kbdvbase, VBL queue, MFP,
+PSG, sync, the STE's registers) and brings back that of the system; the program
+sleeps meanwhile (`tos_freeze()`). If it ends or is killed, the system's state comes
+back (`tos_exit()`), whatever it has left behind.
+
+- etv_timer is the clock of the AES for all workspaces, and such programs switch it
+  off: `tos_tick()` calls the system's while one is shown.
+- Its own supervisor code is interrupted, unlike that of others (`tos_own()`): it may
+  be in supervisor mode all the time.
+- Control-Alternate-1 etc. must always work, as there is no other way out. If it has
+  its own keyboard handler we stay in front of that (`own_ikbd_entry`), and look
+  at the byte that it has read from the ACIA (`tos_keybyte()`).
+- `VS_KEY` gives the AES a key that was pressed there and is for it, `VS_VEX` tells
+  the kernel where the VDI has its vectors.
+
+Not supported, by decision: programs that read the keyboard's ACIA by polling, with
+interrupts off (Deluxe Paint: it loses its place in the bytes when another process
+runs for more than 1.28 ms), and those that write to the end of the memory instead of
+the screen address (Cyber Paint). NEOchrome and DEGAS Elite work.
+
+### Full screen for GEM programs
+
+`shel_write(0x57, 6, 0x4000 | mode)` gives a program with windows the same for a while,
+and `(0x57, 6, 0)` ends it (WSO_FULL in the AES, `VS_TAKE` and `VS_GIVE` here).
+GEMDOS 0x1f7, `spr_joystick()`, is for programs in windows: one handler in the kernel,
+and only the workspace that is shown sees anything. What a program with the machine tells
+the keyboard (mouse or joystick) is remembered in `tos_ikbd()`; for that its BIOS calls
+come to the kernel even at IPL 3 (`tos_traps`).
+fullscr/fullscr.txt is for those who write such programs, with a header and an example.
+
+### Settings
+
+GEMDOS 0x1f6, `spr_setting(which, value)`: the time slice, `shown_boost`,
+PREEMPT_KERNEL and DEBUG_LEVEL while the system runs; -1 only reads. SPRINT.CPX and
+SCREENS.CPX (acc/) use it.
 
 ## Memory
 
