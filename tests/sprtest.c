@@ -1061,6 +1061,51 @@ static int t_cpu_share(void)
     return (cnt[0] < cnt[1] * 2 && cnt[1] < cnt[0] * 2) ? PASS : FAIL;
 }
 
+static int t_no_starve(void)
+{
+    /* We and a child wake each other all the time, by handing a byte to
+     * and fro.  Whoever is woken goes to the front of the queue, so a busy
+     * third one must be seen to by the kernel.  (Two of them were no trouble
+     * before rq_longest() either: that is for more, as in the AES's
+     * tests/stress.) */
+    short fd[2], go[2], a[2], b[2];
+    long pid, echo, alone = 0, with = 0, end, n = 0;
+    char args[32], c = 'x';
+
+    if (Fpipe(fd) < 0 || Fpipe(go) < 0 || Fpipe(a) < 0 || Fpipe(b) < 0) return FAIL;
+    sprintf(args, "-busy %d %d", fd[1], go[0]);
+    pid = spawn(args);
+    if (pid == -33 || pid == -34) { note("cannot start myself"); return SKIP; }
+    if (pid < 0) { note("Pexec %ld", pid); return FAIL; }
+    nap(1500);
+    Fwrite(go[1], 1, "g");
+    reap(pid);
+    Fread(fd[0], 4, &alone);
+
+    pid = spawn(args);
+    nap(1500);
+    sprintf(args, "-echo %d %d", a[0], b[1]);
+    echo = spawn(args);
+    nap(1500);
+    Fwrite(go[1], 1, "g");
+    end = ticks() + 6000;               /* until it has reported */
+    while (ticks() < end && Finstat(fd[0]) < 4) {
+        c = 'x';
+        Fwrite(a[1], 1, &c);
+        Fread(b[0], 1, &c);
+        n++;
+    }
+    c = (char)0xff;                     /* it ends */
+    Fwrite(a[1], 1, &c);
+    reap(echo);
+    reap(pid);
+    Fread(fd[0], 4, &with);
+    Fclose(fd[0]); Fclose(fd[1]); Fclose(go[0]); Fclose(go[1]);
+    Fclose(a[0]); Fclose(a[1]); Fclose(b[0]); Fclose(b[1]);
+    note("%ld loops alone, %ld beside %ld exchanges", alone, with, n);
+    return with >= alone / 10 ? PASS : FAIL;
+}
+
 /* ------------------------------------------------------------------ */
 /* files and U:                                                        */
 /* ------------------------------------------------------------------ */
@@ -1478,6 +1523,7 @@ static const struct test tests[] = {
     { "parallel",      t_parallel,      "pipes, Pexec and a spinner all at once", 120 },
     { "preempt",       t_preempt,       "busy loop without syscalls is preempted" },
     { "cpushare",      t_cpu_share,     "two busy processes share the CPU" },
+    { "nostarve",      t_no_starve,     "a busy process beside two that wake each other", 30 },
     { "fdup",          t_fdup,          "Fdup" },
     { "inherit",       t_cloexec,       "handles inherited by Pfork" },
     { "procdir",       t_proc_dir,      "U:\\PROC lists us" },

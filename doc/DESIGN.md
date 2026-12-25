@@ -69,10 +69,23 @@ and `Talarm`s, checks ^C/^\/^Z, and preempts.
 * A program in **supervisor mode** is never switched out unless it blocks or
   yields, not even on the way out of a system call. The MultiTOS AES relies
   on this MiNT behaviour while it runs on its clients' stacks.
+  Our own AES asks for it at the end of each call: `0x1f3` gives it the
+  address of `need_resched`, and it calls `Syield()` if that is set.
+* Whoever is woken goes to the front of the run queue. So that two processes
+  waking each other cannot shut out the rest, every 20 ms the one that has
+  waited longest runs, if that is 100 ms or more (`rq_longest()`).
 * ROM GEMDOS and BIOS are not re-entrant, so nothing is ever preempted
   inside them, and ROM GEMDOS always sees the kernel's basepage as the
   running process: every ROM file handle belongs to the kernel, and each
   process has its own handle table on top.
+
+## A screen for each process
+
+Once the AES has called GEMDOS `0x1f2` (`spr_screen(front)`), each process has
+a `_v_bas_ad` ($44E) of its own, inherited by its children: the ROM's VDI and
+VT52 draw for it into the screen of its workspace. The TOS draws the mouse
+pointer in the VBL interrupt; `vbl_entry` puts the address that is shown there
+meanwhile. `spr_screen(0)` goes back to one address for all.
 
 ## Memory
 

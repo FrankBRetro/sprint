@@ -27,7 +27,7 @@
 
 	.text
 	.globl	SYM(trap1_entry), SYM(trap13_entry), SYM(trap14_entry)
-	.globl	SYM(timerc_entry), SYM(kreturn)
+	.globl	SYM(timerc_entry), SYM(vbl_entry), SYM(kreturn)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
 	.globl	SYM(priv_entry)
@@ -332,6 +332,28 @@ tc_back:
 	LEAVE
 	movem.l	(sp)+,d0-d7/a0-a6
 tc_out:
+	rte
+
+| ---------------------------------------------------------------------
+| VBL, once there are several screens (spr_screen(), sched.c): the TOS
+| draws the mouse pointer now, on the one that is shown.
+| ---------------------------------------------------------------------
+SYM(vbl_entry):
+	tst.w	SYM(screens)
+	bne.s	1f
+	move.l	SYM(old_vbl),-(sp)
+	rts
+1:	move.l	0x44e.w,-(sp)
+	move.l	SYM(spr_front),0x44e.w
+	tst.w	SYM(cpu_level)
+	beq.s	2f
+	move.w	#0x0070,-(sp)		| format 0, vector offset $70
+2:	pea	vbl_back(pc)
+	move.w	sr,-(sp)
+	move.l	SYM(old_vbl),-(sp)
+	rts
+vbl_back:
+	move.l	(sp)+,0x44e.w
 	rte
 
 | ---------------------------------------------------------------------

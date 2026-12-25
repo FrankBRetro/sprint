@@ -206,6 +206,8 @@ struct fdesc {
  * and older versions answer EINVFN).  See sched.c. */
 #define SPR_SLEEP    0x1f0  /* (short *own, short *shared, short keys, ushort ms) */
 #define SPR_WAKE     0x1f1  /* (short *own) */
+#define SPR_SCREEN   0x1f2  /* (long front): sched.c                    */
+#define SPR_RESCHED  0x1f3  /* address of need_resched                  */
 #define SPR_EV_OWN     1    /* what SPR_SLEEP returns: *own is set           */
 #define SPR_EV_SHARED  2    /* *shared is set                                */
 #define SPR_EV_KEYS    4    /* a key is waiting, or the shift state changed  */
@@ -380,6 +382,8 @@ struct proc {
     char *env_copy;
     void *mintview;              /* MiNT 1.08 style proc image (procfs)  */
     ulong start_tick;            /* when the process was created         */
+    ulong ready_at;              /* tick it was put in the run queue     */
+    long logbase;                /* its _v_bas_ad, see spr_screen()      */
     ulong starting;              /* tick it was loaded, 0 once it has    */
                                  /* given back what it does not need     */
     short *evown;                /* SPR_SLEEP: its own flag              */
@@ -737,6 +741,10 @@ void  con_checkkeys(void);
 short con_keyevent(short shift);
 long  spr_sleep(short *own, volatile short *shared, short keys, long ms);
 long  spr_wake(short *own);
+long  spr_screen(long front);
+long  spr_resched(void);
+extern short screens;           /* each process has its own _v_bas_ad     */
+#define V_BAS_AD (*(volatile long *)0x44e)
 void  spr_exited(struct proc *parent);
 extern struct devops con_ops;
 extern short con_pgrp;
@@ -750,6 +758,8 @@ long  xbios_dispatch(struct tframe *tf, ushort *args);
 long  rom_trapcall(long (*h)(void), ushort *args, long nwords);
 extern long (*old_trap1)(void), (*old_trap13)(void), (*old_trap14)(void);
 extern long (*old_timerc)(void);
+extern void (*old_vbl)(void);
+void vbl_entry(void);
 extern long (*old_exc[12])(void);
 
 /* rom.c - typed wrappers.  fmt is a string of 'w' (word) and 'l'

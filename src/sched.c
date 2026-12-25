@@ -82,6 +82,7 @@ static void calc_load(void)
 
 static void rq_append(struct proc *p)
 {
+    p->ready_at = ticks;
     p->qnext = NULL;
     if (rq_tail)
         rq_tail->qnext = p;
@@ -92,6 +93,7 @@ static void rq_append(struct proc *p)
 
 static void rq_push(struct proc *p)
 {
+    p->ready_at = ticks;
     p->qnext = rq_head;
     rq_head = p;
     if (!rq_tail)
@@ -125,6 +127,33 @@ static void rq_remove(struct proc *p)
         prev = *pp;
         pp = &(*pp)->qnext;
     }
+}
+
+/*
+ * Whoever is woken goes to the front of the queue (make_ready()).  Programs
+ * that keep waking each other, by handing on the lock of the AES for example,
+ * would leave out all behind them for as long as they go on.  So every 20 ms
+ * the one that has waited longest has its turn, if that is 100 ms or more.
+ * At spl7.
+ */
+#define RQ_LOOK  4      /* ticks */
+#define RQ_LONG  20
+
+static struct proc *rq_longest(void)
+{
+    static ulong looked;
+    struct proc *p, *q;
+
+    if (!rq_head || ticks - looked < RQ_LOOK)
+        return NULL;
+    looked = ticks;
+    for (p = q = rq_head; p; p = p->qnext)
+        if ((long)(p->ready_at - q->ready_at) < 0)
+            q = p;
+    if (ticks - q->ready_at < RQ_LONG)
+        return NULL;
+    rq_remove(q);
+    return q;
 }
 
 void sched_init(void)
@@ -208,7 +237,9 @@ void schedule(void)
         old->lost = 0;                  /* gave up its turn: nothing owed */
     }
     for (;;) {
-        new = rq_pop();
+        new = rq_longest();
+        if (!new)
+            new = rq_pop();
         if (new)
             break;
         /* nothing to run: wait for an interrupt */
@@ -229,6 +260,11 @@ void schedule(void)
         curproc = new;
         if (p_run && new->base)
             *p_run = new->base;
+        if (screens) {
+            old->logbase = V_BAS_AD;
+            if (new->logbase)
+                V_BAS_AD = new->logbase;
+        }
         switch_to(old, new);
         /* we are 'old' again, resumed by someone else's schedule() */
         if (curproc->nmem) {
@@ -422,6 +458,49 @@ long spr_wake(short *own)
             wakeup_proc(p);
     spl(sr);
     return E_OK;
+}
+
+/* ---------- a screen for each process ----------
+ *
+ * The VDI and the BIOS draw to the address in _v_bas_ad.  Once somebody (the
+ * AES, for its workspaces) has called spr_screen(), each process has a value
+ * of its own, which a child inherits: programs whose workspace is not on the
+ * monitor draw into memory.  The mouse pointer is drawn by the TOS's VBL
+ * interrupt, to the same address, whoever is running: vbl_entry() puts
+ * 'front' there meanwhile.  0: back to one address for all. */
+#define VEC_VBL  (*(void (**)(void))0x70)
+long spr_front;
+short screens;
+
+long spr_screen(long front)
+{
+    static short hooked;
+    struct proc *p;
+    ushort sr = spl7();
+
+    if (front && !screens) {
+        for (p = proclist; p; p = p->gnext)
+            p->logbase = V_BAS_AD;
+        if (!hooked) {
+            old_vbl = VEC_VBL;
+            VEC_VBL = vbl_entry;
+            hooked = 1;
+        }
+    }
+    spr_front = front;
+    screens = front != 0;
+    spl(sr);
+    return E_OK;
+}
+
+/* Supervisor code is never interrupted (can_preempt()), so a program that
+ * makes one AES call after the other, each of them long, would keep the
+ * processor for as long as it does not wait.  The AES looks at this word
+ * at the end of each call, when it holds nothing any more, and calls Syield()
+ * if it is not 0. */
+long spr_resched(void)
+{
+    return (long)&need_resched;
 }
 
 /* A process has become a zombie. */
