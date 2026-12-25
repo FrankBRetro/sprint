@@ -789,6 +789,12 @@ short tos_own(struct tframe *tf);
 void  tos_hotkey(void);
 void  tos_ikbd(uchar c);
 long  spr_joystick(void);
+
+/* clock.c */
+void  clock_init(void);
+long  clock_setdate(ushort d);
+long  clock_settime(ushort t);
+short clock_xbios(short fn, ushort *args, long *r);
 enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM, VS_KEY, VS_VEX, VS_TAKE, VS_GIVE };
 extern ulong **vs_vex;           /* where the VDI has four vectors, see VS_VEX */
 extern struct vscreen *vs_now, *vs_front;

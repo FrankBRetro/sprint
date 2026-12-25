@@ -166,12 +166,12 @@ static long c_prnos(void)  { return f_outstat(-3) > 0 ? -1L : 0; }
 static long c_auxis(void)  { return f_instat(-2) > 0 ? -1L : 0; }
 static long c_auxos(void)  { return f_outstat(-2) > 0 ? -1L : 0; }
 
-/* ---------- time, version: straight to the ROM ---------- */
+/* ---------- time, version: the ROM, and clock.c ---------- */
 
 static long t_getdate(void)        { return rom_dos("w", 0x2a); }
-static long t_setdate(ushort d)    { return rom_dos("ww", 0x2b, d); }
+static long t_setdate(ushort d)    { return clock_setdate(d); }
 static long t_gettime(void)        { return rom_dos("w", 0x2c); }
-static long t_settime(ushort t)    { return rom_dos("ww", 0x2d, t); }
+static long t_settime(ushort t)    { return clock_settime(t); }
 static long s_version(void)        { return rom_dos("w", 0x30); }
 
 /* ---------- Super ---------- */

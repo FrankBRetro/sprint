@@ -172,6 +172,7 @@ void kmain(struct basepage *bp)
     kdebug(1, "SpriNT %d.%d built " __DATE__ " " __TIME__, SPRINT_MAJOR, SPRINT_MINOR);
 
     klock();
+    clock_init();
     run_auto();
     if (init_prog) {
         initproc = spawn_file(init_prog, init_args);

@@ -173,6 +173,10 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         r = rom_pass(14, args);
         kunlock();
         break;
+    case 22: case 23:                       /* Settime, Gettime */
+        if (!clock_xbios(fn, args, &r))
+            r = rom_pass(14, args);
+        break;
     case 25:                                /* Ikbdws */
         if (p->tosvs) {
             uchar *s = *(uchar **)(args + 2);

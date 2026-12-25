@@ -140,6 +140,13 @@ the keyboard (mouse or joystick) is remembered in `tos_ikbd()`; for that its BIO
 come to the kernel even at IPL 3 (`tos_traps`).
 fullscr/fullscr.txt is for those who write such programs, with a header and an example.
 
+### The clock
+
+ST and STE keep the time in the keyboard, with two digits for the year, and the ROM
+reads every year from 2000 on as 2028. clock.c reads it itself once at the start, lets
+GEMDOS's clock count, and writes the right year when somebody sets the time. Mega ST, TT
+and Falcon have a clock chip, and are left to the ROM.
+
 ### Settings
 
 GEMDOS 0x1f6, `spr_setting(which, value)`: the time slice, `shown_boost`,

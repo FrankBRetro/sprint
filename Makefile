@@ -30,7 +30,7 @@ UCFLAGS := -m68000 -O2 -fomit-frame-pointer -Wall
 
 # start.o must come first: it is the program's entry point
 KASM    := start entry switch romtrap xcall
-KC      := main proc sched lock exec signal mem kmalloc file pipe con \
+KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
            dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
