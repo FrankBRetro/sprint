@@ -10,6 +10,7 @@
 
 #define MAGIC   0x5357
 #define PARTS   19              /* W_BOX to W_HELEV */
+#define FULLER  4               /* W_FULLER */
 
 typedef struct
 {
@@ -19,6 +20,26 @@ typedef struct
 
 extern SETTINGS saved;
 static SETTINGS now, before;
+
+/*
+ * Until the user saves others, with 16 colours or more: grey, for the 3D look of
+ * the AES.  Border dark grey, surfaces light grey, the text black, in the
+ * windows behind white.
+ */
+#define ACTIVE  0x9178
+#define BEHIND  0x9078
+static const SETTINGS grey =
+{
+    MAGIC,
+    {
+        /* box, title, closer, name, fuller, info, data, work, sizer, */
+        { ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x8068, ACTIVE,
+        /* vbar, up, down, vslide, velev, hbar, left, right, hslide, helev */
+          ACTIVE, ACTIVE, ACTIVE, 0x9179, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x9179, ACTIVE },
+        { BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, 0x8068, BEHIND,
+          BEHIND, BEHIND, BEHIND, 0x9079, BEHIND, BEHIND, BEHIND, BEHIND, 0x9079, BEHIND }
+    }
+};
 static WORD part = 3, which;    /* W_NAME; 0: active */
 static WORD most;               /* the last colour */
 
@@ -113,6 +134,9 @@ static void set_system(const SETTINGS *s)
 
     for (i = 0; i < PARTS; i++)
         wind_set(0, WF_DCOLOR, i, s->c[0][i], s->c[1][i], 0);
+    /* the boxes for iconify and depth look like the full box */
+    for (i = PARTS; i < PARTS + 2; i++)
+        wind_set(0, WF_DCOLOR, i, s->c[0][FULLER], s->c[1][FULLER], 0);
 }
 
 
@@ -281,8 +305,8 @@ CPXINFO *cpx_init(XCPB *xcpb)
     x = xcpb;
     if (x->booting)
     {
-        if ((saved.magic == MAGIC) && read_system(&s))
-            set_system(&saved);
+        if (((saved.magic == MAGIC) || (v_planes(x->handle) >= 4)) && read_system(&s))
+            set_system((saved.magic == MAGIC) ? &saved : &grey);
         return (CPXINFO *)1L;
     }
     if (!x->skip_fix)
