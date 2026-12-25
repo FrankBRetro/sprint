@@ -23,10 +23,10 @@ static SETTINGS now, before;
 
 /*
  * Until the user saves others, with 16 colours or more: grey, for the 3D look of
- * the AES.  Border dark grey, surfaces light grey, the text black, in the
- * windows behind white.
+ * the AES.  Surfaces light grey; the border of the active window black, of the
+ * others dark grey with white text.
  */
-#define ACTIVE  0x9178
+#define ACTIVE  0x1178
 #define BEHIND  0x9078
 static const SETTINGS grey =
 {
@@ -35,7 +35,7 @@ static const SETTINGS grey =
         /* box, title, closer, name, fuller, info, data, work, sizer, */
         { ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x8068, ACTIVE,
         /* vbar, up, down, vslide, velev, hbar, left, right, hslide, helev */
-          ACTIVE, ACTIVE, ACTIVE, 0x9179, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x9179, ACTIVE },
+          ACTIVE, ACTIVE, ACTIVE, 0x1179, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x1179, ACTIVE },
         { BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, 0x8068, BEHIND,
           BEHIND, BEHIND, BEHIND, 0x9079, BEHIND, BEHIND, BEHIND, BEHIND, 0x9079, BEHIND }
     }
