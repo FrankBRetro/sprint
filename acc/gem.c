@@ -367,6 +367,37 @@ WORD v_planes(WORD h)
     return vdi_out[4];
 }
 
+/*
+ * With 16 bits and more every workstation has colours of its own.  This gives those
+ * of one to another: what differs is set.  Whether anything did.
+ */
+WORD v_colours(WORD from, WORD to)
+{
+    WORD i, k, c[3], changed = 0;
+
+    if (v_planes(from) <= 8)
+        return 0;
+    for (i = 0; i < 256; i++)
+    {
+        vdi_in[0] = i;
+        vdi_in[1] = 0;
+        vdi(26, from, 0, 2, vdi_pin);
+        for (k = 0; k < 3; k++)
+            c[k] = vdi_out[k + 1];
+        vdi_in[0] = i;
+        vdi_in[1] = 0;
+        vdi(26, to, 0, 2, vdi_pin);
+        if ((c[0] == vdi_out[1]) && (c[1] == vdi_out[2]) && (c[2] == vdi_out[3]))
+            continue;
+        vdi_in[0] = i;
+        for (k = 0; k < 3; k++)
+            vdi_in[k + 1] = c[k];
+        vdi(14, to, 0, 4, vdi_pin);
+        changed = 1;
+    }
+    return changed;
+}
+
 void vro_cpyfm(WORD h, WORD mode, WORD *pxy, MFDB *src, MFDB *dst)
 {
     vdi_in[0] = mode;

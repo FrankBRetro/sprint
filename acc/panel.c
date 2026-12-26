@@ -1041,6 +1041,36 @@ static void forget_all(void)
 }
 
 
+/*
+ * An extension sets colours on our workstation.  With 16 bits and more they would be
+ * ours alone: the AES draws with its own.  So ours are the AES's before an extension
+ * runs, and what it has changed is the AES's afterwards, which draws all again then
+ * and tells the desktop.
+ */
+static WORD aes_handle(void)
+{
+    WORD d;
+
+    return graf_handle(&d, &d, &d, &d);
+}
+
+static void give_colours(void)
+{
+    GRECT r;
+
+    if (!v_colours(xcpb.handle, aes_handle()))
+        return;
+    wind_get(0, WF_WORKXYWH, &r);
+    aes_in[0] = 3;              /* form_dial(FMD_FINISH) */
+    aes_in[1] = aes_in[2] = aes_in[3] = aes_in[4] = 0;
+    aes_in[5] = r.g_x;
+    aes_in[6] = r.g_y;
+    aes_in[7] = r.g_w;
+    aes_in[8] = r.g_h;
+    aes(51, 9, 1, 0);
+}
+
+
 static void find_all(void)
 {
     DTABUF dta;
@@ -1089,6 +1119,7 @@ static void find_all(void)
     }
     Fsetdta(old);
 
+    v_colours(aes_handle(), xcpb.handle);
     for (i = 0; i < ncpx; i++)
     {
         c = cpx[i];
@@ -1118,6 +1149,7 @@ static void find_all(void)
         shown[j] = c;
     }
     cur = NULL;
+    give_colours();
 }
 
 
@@ -1628,6 +1660,7 @@ static void run(CPX *c)
         graf_mouse(0, NULL);
         return;
     }
+    v_colours(aes_handle(), xcpb.handle);
     c->info = init(c, 0);
     graf_mouse(0, NULL);
     if (c->info && c->info->call)
@@ -1642,6 +1675,7 @@ static void run(CPX *c)
     }
     unload(c);
     cur = NULL;
+    give_colours();
 }
 
 

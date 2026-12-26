@@ -188,6 +188,7 @@ void v_close(WORD h);
 typedef struct { void *addr; WORD w, h, wdwidth, stand, planes, r1, r2, r3; } MFDB;
 void vro_cpyfm(WORD h, WORD mode, WORD *pxy, MFDB *src, MFDB *dst);
 WORD v_planes(WORD h);
+WORD v_colours(WORD from, WORD to);     /* the colours of a workstation for another one */
 
 /* strings and memory */
 WORD strlen(const char *s);

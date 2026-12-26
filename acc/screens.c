@@ -21,6 +21,7 @@ typedef struct
     WORD magic;
     WORD boost;                 /* 0 - 2 */
     WORD aes[N_AES];            /* gadgets, dialogs, keys, layers */
+    WORD solid[2];              /* menus and dialogs: how opaque, 10 - 100 */
 } SETTINGS;
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
@@ -30,13 +31,16 @@ static WORD has_boost, has_layers;
 enum
 {
     ROOT,
-    T1, T_BOOST, B0, B1, B2,
-    T2, A0, A1, A2, A3,
-    SAVE, OK, CANCEL,
+    T_BOOST, B0, B1, B2,
+    A0, A1, A2, A3,
+    MENUS, BOXES = MENUS + K_MORE + 1, SAVE = BOXES + K_MORE + 1,
+    OK, CANCEL,
     NOBJ
 };
 
 static OBJECT tree[NOBJ];
+static TEDINFO ted[2];
+static char percent[2][8];
 
 
 static void build(void)
@@ -47,15 +51,49 @@ static void build(void)
     WORD i;
 
     k_page(tree);
-    k_obj(tree, T1, ROOT, G_STRING, 0, "The workspace that is shown", 8, 6, 240, 16);
-    k_obj(tree, T_BOOST, ROOT, G_STRING, 0, "goes first:", 8, 24, 96, 16);
+    k_obj(tree, T_BOOST, ROOT, G_STRING, 0, "Shown first:", 8, 4, 96, 16);
     for (i = 0; i < 3; i++)
         k_obj(tree, B0 + i, ROOT, G_BUTTON, SELECTABLE | 0x0010 /* RBUTTON */, boost[i],
-              104 + i * 50, 24, 44, 16);
-    k_obj(tree, T2, ROOT, G_STRING, 0, "Windows, dialogs, keys", 8, 48, 240, 16);
+              108 + i * 48, 4, 44, 16);
     for (i = 0; i < N_AES; i++)
-        k_obj(tree, A0 + i, ROOT, G_BUTTON, SELECTABLE, text[i], 8, 66 + i * 20, 240, 16);
+        k_obj(tree, A0 + i, ROOT, G_BUTTON, SELECTABLE, text[i], 8, 25 + i * 20, 240, 16);
+    k_text(ted, percent[0]);
+    k_text(ted + 1, percent[1]);
+    k_slider(tree, MENUS, 108, "Menus", ted);
+    k_slider(tree, BOXES, 128, "Dialogs", ted + 1);
     k_buttons(tree, SAVE);
+}
+
+
+/* the sliders: how solid they are; only where windows can be layers */
+static void show(WORD i)
+{
+    WORD v = now.solid[i];
+    char *d = percent[i];
+
+    if (!has_layers)
+        *d++ = '-';
+    else
+    {
+        if (v >= 100)
+            *d++ = '1';
+        *d++ = '0' + (v / 10) % 10;
+        *d++ = '0' + v % 10;
+        *d++ = '%';
+    }
+    *d = '\0';
+}
+
+
+static void show_menus(void)
+{
+    show(0);
+}
+
+
+static void show_boxes(void)
+{
+    show(1);
 }
 
 
@@ -90,6 +128,8 @@ static WORD read_system(SETTINGS *s)
             return 0;
         s->aes[i] = v & 1;
     }
+    for (i = 0; i < 2; i++)
+        s->solid[i] = has_layers ? setting(N_AES + i, 0xff) & 0xff : 100;
     r = spr_setting(SET_VERSION, -1);
     has_boost = (r > 0) && (r < 0x1000);
     s->boost = has_boost ? (WORD)spr_setting(SET_BOOST, -1) : 0;
@@ -105,6 +145,9 @@ static void set_system(const SETTINGS *s)
     for (i = 0; i < (has_layers ? N_AES : LAYERS); i++)
         if ((setting(i, 0xff) & 1) != (s->aes[i] != 0))
             setting(i, s->aes[i] != 0);
+    for (i = 0; has_layers && (i < 2); i++)
+        if ((s->solid[i] >= 10) && (s->solid[i] <= 100))
+            setting(N_AES + i, s->solid[i]);
     if (has_boost)
         spr_setting(SET_BOOST, s->boost);
 }
@@ -124,12 +167,19 @@ static void to_form(void)
         k_state(tree, A0 + i, now.aes[i]);
     if (!has_layers)
         tree[A0 + LAYERS].ob_state |= DISABLED;
+    k_put(tree, MENUS, now.solid[0], 10, 100, show_menus);
+    k_put(tree, BOXES, now.solid[1], 10, 100, show_boxes);
 }
 
 
 static void other(WORD o)
 {
-    (void)o;
+    if (!has_layers)
+        return;
+    if (IS_SLIDER(o, MENUS))
+        k_slide(tree, MENUS, o, &now.solid[0], 10, 100, 10, show_menus);
+    else if (IS_SLIDER(o, BOXES))
+        k_slide(tree, BOXES, o, &now.solid[1], 10, 100, 10, show_boxes);
 }
 
 
