@@ -1496,7 +1496,9 @@ long d_delete(const char *n)
     /* refuse to remove somebody's current directory */
     for (p = proclist; p; p = p->gnext)
         for (i = 0; i < NDRIVES; i++)
-            if (p->tk->cwd[i] && i == abs[0] - 'A' && !kstricmp(p->tk->cwd[i], abs + 2))
+            if (p->tk->cwd[i] && ((i == abs[0] - 'A' && !kstricmp(p->tk->cwd[i], abs + 2)) ||
+                (i == U_DRV && ktoupper(p->tk->cwd[i][1]) == abs[0] && p->tk->cwd[i][2] == '\\' &&
+                 !kstricmp(p->tk->cwd[i] + 2, abs + 2))))
                 return EACCDN;
     klock();
     r = xfs_drive(abs[0] - 'A') ? xfs_rmdir(abs) : rom_dos("wl", 0x3a, abs);
@@ -1558,6 +1560,20 @@ long d_setpath(const char *path)
         return drv;
     if (!is_dir(abs))
         return EPTHNF;
+    drv = path[0] && path[1] == ':' ? ktoupper(path[0]) - 'A' : curproc->tk->curdrv;
+    if (drv == U_DRV && abs[0] != 'U') {
+        /* U:\C\X: that is where U: is now, and C: stays where it was, as on MiNT.
+         * The shells of MShell go everywhere that way, once they see a drive U: */
+        char u[PATH_MAX + 2];
+
+        u[0] = '\\';
+        u[1] = (char)(abs[0] - 'A' + 'a');
+        kstrcpy(u + 2, abs[3] ? abs + 2 : "");
+        old = curproc->tk->cwd[U_DRV];
+        curproc->tk->cwd[U_DRV] = kstrdup(u);
+        kfree(old);
+        return E_OK;
+    }
     drv = abs[0] - 'A';
     old = curproc->tk->cwd[drv];
     curproc->tk->cwd[drv] = abs[3] ? kstrdup(abs + 2) : NULL;
@@ -1594,6 +1610,8 @@ long d_free(long *buf, short d)
 
         while (cwd && *cwd == '\\')
             cwd++;
+        if (cwd && *cwd && (!cwd[1] || cwd[1] == '\\'))        /* U:\C\...: that is C: */
+            return d_free(buf, (short)(ktoupper(*cwd) - 'A' + 1));
         buf[2] = 512;
         if (cwd && !kstrnicmp(cwd, "PROC", 4) && (!cwd[4] || cwd[4] == '\\')) {
             /* as on MiNT, in U:\PROC this is the free memory: the MultiTOS

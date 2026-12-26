@@ -427,6 +427,8 @@ struct proc {
     short burns;                 /* ticks without a system call          */
     short span;                  /* between two of them, 1/192 ticks     */
     ulong out;                   /* when it left the kernel, the same    */
+    ulong left;                  /* when it was switched out, the same   */
+    ulong home;                  /* stays here until then, ticks         */
 };
 
 extern struct proc *curproc;

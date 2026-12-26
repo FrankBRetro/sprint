@@ -165,11 +165,11 @@ static void rq_remove(struct proc *p)
  * Whoever is woken goes to the front of the queue (make_ready()).  Programs
  * that keep waking each other, by handing on the lock of the AES for example,
  * would leave out all behind them for as long as they go on.  So every 20 ms
- * the one that has waited longest has its turn, if that is 100 ms or more.
+ * the one that has waited longest has its turn, if that is 60 ms or more.
  * At spl7.
  */
 #define RQ_LOOK  4      /* ticks */
-#define RQ_LONG  20
+#define RQ_LONG  12
 
 static struct proc *rq_longest(void)
 {
@@ -322,6 +322,12 @@ void schedule(void)
     }
     if (new != old) {
         nswitches++;
+        if (smp_use) {                  /* waiting is not computing: smp.c, in_the_way() */
+            ulong now = ticks * TICK_PARTS + tick_gone();
+
+            old->left = now;
+            new->out += now - new->left;
+        }
         curproc = new;
         tos_traps = new->tosvs != NULL;
         if (p_run && new->tk->base)

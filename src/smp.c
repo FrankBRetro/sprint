@@ -51,6 +51,8 @@
 #define BIT6     0x40
 
 #define BURNS    2              /* ticks without a system call: it computes */
+#define SHORT    5              /* 1/192 ticks (0.4 ms): with less it only needed the kernel */
+#define HOME     40             /* ticks (200 ms) here after a way that was not worth it */
 #define SPAN     8              /* 1/192 ticks (0.2 ms) between system calls: worth the way */
 #define TURN     20             /* ticks, if others are waiting for a processor */
 
@@ -188,7 +190,7 @@ static short find(struct proc *p)
 static short may_go(struct proc *p, struct tframe *tf)
 {
     return smp_use && !(tf->sr & (SR_SUPER | SR_TRACE)) && p->pid && !p->tosvs &&
-           !p->vfork_parent && !p->vfork_child && !p->sigpending;
+           !p->vfork_parent && !p->vfork_child && !p->sigpending && (long)(ticks - p->home) >= 0;
 }
 
 /*
@@ -255,18 +257,23 @@ short smp_away(struct tframe *tf)
 {
     struct proc *p = curproc;
     ushort sr;
-    short r;
+    short r, way;
+    ulong t;
 
     if (!may_go(p, tf))
         return 0;
     sr = spl7();
-    r = in_the_way(p);
+    r = way = in_the_way(p);
     spl(sr);
     if (p->burns < BURNS && !r) {
         p->burns = 0;
         return 0;
     }
+    t = ticks * 192 + tick_gone();
     r = go(p, tf);
+    t = ticks * 192 + tick_gone() - t;
+    if (t < SHORT || (!way && !p->burns))
+        p->home = ticks + HOME;         /* it was back at once: no more of that for a while */
     p->out = ticks * 192 + tick_gone();
     return r;
 }

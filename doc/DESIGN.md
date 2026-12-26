@@ -73,7 +73,7 @@ and `Talarm`s, checks ^C/^\/^Z, and preempts.
   address of `need_resched`, and it calls `Syield()` if that is set.
 * Whoever is woken goes to the front of the run queue. So that two processes
   waking each other cannot shut out the rest, every 20 ms the one that has
-  waited longest runs, if that is 100 ms or more (`rq_longest()`).
+  waited longest runs, if that is 60 ms or more (`rq_longest()`).
 * ROM GEMDOS and BIOS are not re-entrant, so nothing is ever preempted
   inside them, and ROM GEMDOS always sees the kernel's basepage as the
   running process: every ROM file handle belongs to the kernel, and each

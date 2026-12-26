@@ -357,6 +357,62 @@ static int t_proc_limit(void)
     return (n >= 10 || full) && reaped == n && free1 >= free0 - MEM_SLACK ? PASS : FAIL;
 }
 
+/* the folder on U: goes through the drives there, as the shells do it: cd /c/x */
+static int cwd_u(void)
+{
+    char was[128], here[128], c0[128], c1[128];
+    long free0[4], free1[4];
+
+    Dgetpath(was, 'U' - 'A' + 1);
+    Dgetpath(c0, 'C' - 'A' + 1);
+    if (!(Drvmap() & (1L << 20)))
+        return note("U: is not in Drvmap()"), FAIL;
+    Dsetdrv(20);
+    Ddelete("C:\\CWDTEST.TMP");           /* of a run that was ended */
+    if (Dcreate("U:\\C\\CWDTEST.TMP") != 0)
+        return note("cannot make a folder"), FAIL;
+    if (Dsetpath("\\c\\CWDTEST.TMP") != 0)
+        return note("Dsetpath on U: failed"), FAIL;
+    Dgetpath(here, 0);
+    if (strcasecmp(here, "\\c\\CWDTEST.TMP"))
+        return note("Dgetpath on U: says something else"), FAIL;
+    if (Ddelete("C:\\CWDTEST.TMP") == 0)
+        return note("the current folder was deleted"), FAIL;
+    Dfree(free0, 0);
+    Dfree(free1, 'C' - 'A' + 1);
+    if (free0[1] != free1[1])
+        return note("Dfree(0) is not that of C:"), FAIL;
+    if (Dsetpath("..") != 0)
+        return note("cannot go up"), FAIL;
+    Dgetpath(here, 0);
+    if (strcasecmp(here, "\\c"))
+        return note(".. leads somewhere else"), FAIL;
+    if (Dsetpath("CWDTEST.TMP") != 0)
+        return note("cannot go down again"), FAIL;
+    if (Dsetpath("\\") != 0)
+        return note("cannot go to the top"), FAIL;
+    Dgetpath(here, 0);
+    Dgetpath(c1, 'C' - 'A' + 1);
+    Ddelete("C:\\CWDTEST.TMP");
+    Dsetpath(was[0] ? was : "\\");
+    if (here[0])
+        return note("the top has a name"), FAIL;
+    if (strcmp(c0, c1))
+        return note("the folder of C: has changed, too"), FAIL;
+    return PASS;
+}
+
+static int t_cwd_u(void)
+{
+    short drv = Dgetdrv();
+    int r = cwd_u();
+
+    Dsetpath("\\");
+    Dsetdrv(drv);
+    Ddelete("C:\\CWDTEST.TMP");
+    return r;
+}
+
 static int t_cwd(void)
 {
     char before[128], after[128];
@@ -1551,6 +1607,7 @@ static const struct test tests[] = {
     { "many",          t_many,          "16 children, all reaped, memory back", 120 },
     { "proclimit",     t_proc_limit,    "fork 24 children, kill all", 180 },
     { "cwd",           t_cwd,           "current directory is per process" },
+    { "cwdu",          t_cwd_u,         "current directory on U:, through a drive" },
     { "pgrp",          t_pgrp,          "Psetpgrp/Pgetpgrp" },
     { "nice",          t_nice,          "Pnice/Prenice" },
     { "domain",        t_domain,        "Pdomain" },
