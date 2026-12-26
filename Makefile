@@ -31,11 +31,11 @@ UCFLAGS := -m68000 -O2 -fomit-frame-pointer -Wall
 # start.o must come first: it is the program's entry point
 KASM    := start entry switch romtrap xcall
 KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
-           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm
+           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm smp net
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/nettest.tos fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -66,6 +66,15 @@ xfs/ramfs.xfs: xfs/ramfs.c src/mintfs.h
 
 fullscr/fullscr.prg: fullscr/fullscr.c fullscr/sprfull.h
 	$(CC) $(UCFLAGS) -o $@ fullscr/fullscr.c
+	$(STRIP) $@
+
+# for a 68030 with FPU: several processors on SpriNTtoMac
+tests/smptest.tos: tests/smptest.c
+	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
+	$(STRIP) $@
+
+tests/nettest.tos: tests/nettest.c
+	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
 	$(STRIP) $@
 
 tests/sprtest.ttp: tests/sprtest.c
@@ -106,7 +115,7 @@ dist: all
 
 clean:
 	$(MAKE) -C acc clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/nettest.tos fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist clean

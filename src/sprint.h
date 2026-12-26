@@ -401,6 +401,11 @@ struct proc {
     ushort wsr, wfmt, wfn;
     short rommem;                /* what it allocates is the system's (VS_ROMMEM) */
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
+    short away;                  /* on another processor, 1..., or 0 (smp.c) */
+    short recall;                /* and shall come back                 */
+    short burns;                 /* ticks without a system call          */
+    short span;                  /* between two of them, 1/192 ticks     */
+    ulong out;                   /* when it left the kernel, the same    */
 };
 
 extern struct proc *curproc;
@@ -421,7 +426,9 @@ extern short shown_boost;
 #define SET_BOOST   2       /* 0 - 2: programs of the workspace that is shown first */
 #define SET_PREEMPT 3       /* 0, 1: PREEMPT_KERNEL */
 #define SET_DEBUG   4       /* 0 - 3: DEBUG_LEVEL */
-#define SET_COUNT   5
+#define SET_CPUS    5       /* processors that are used, 1... */
+#define SET_MAXCPUS 6       /* how many there are; cannot be changed */
+#define SET_COUNT   7
 long  spr_setting(short which, short value);
 extern long maxmem_default;
 extern ushort mint_version;
@@ -435,6 +442,21 @@ typedef char proc_syslo_at_344[(offsetof(struct proc, syslo) == 344) ? 1 : -1];
 typedef char proc_systop_at_348[(offsetof(struct proc, systop) == 348) ? 1 : -1];
 typedef char proc_sysbusy_at_352[(offsetof(struct proc, sysbusy) == 352) ? 1 : -1];
 typedef char sysstack_size_is_4096[(SYSSTACK_SIZE == 4096) ? 1 : -1];
+
+/* ---------- several processors: smp.c ---------- */
+
+#define SMP_MOST 16
+extern short smp_others, smp_use;
+extern ulong cpu0_user, cpu0_sys;
+void  smp_init(void);
+short tick_gone(void);           /* sched.c */
+short sched_waiting(void);
+short smp_away(struct tframe *tf);
+short smp_tick(struct tframe *tf);
+void  smp_clock(void);
+void  smp_recall(struct proc *p);
+void  smp_shared(struct mregion *r);
+short smp_info(short i, ulong *user, ulong *sys, ulong *idle);
 
 /* ---------- instruction cache ---------- */
 
@@ -680,6 +702,26 @@ short pipe_is_tty(struct fdesc *f);
 short pipe_readers(struct fdesc *f);
 long  pipe_write_nb(struct fdesc *f, const char *buf, long n);
 
+/* net.c: sockets */
+void  net_tick(void);
+long  net_dev_open(struct fdesc **out);
+struct msg;
+long  f_socket(long domain, long type, long proto);
+long  f_socketpair(long domain, long type, long proto, long *fds);
+long  f_accept(short h, void *addr, long *len);
+long  f_connect(short h, void *addr, long len);
+long  f_bind(short h, void *addr, long len);
+long  f_listen(short h, long backlog);
+long  f_recvmsg(short h, struct msg *m, long flags);
+long  f_sendmsg(short h, struct msg *m, long flags);
+long  f_recvfrom(short h, void *buf, long n, long flags, void *from, long *fromlen);
+long  f_sendto(short h, const void *buf, long n, long flags, void *to, long tolen);
+long  f_setsockopt(short h, long level, long name, long *val, long len);
+long  f_getsockopt(short h, long level, long name, long *val, long *len);
+long  f_getpeername(short h, void *addr, long *len);
+long  f_getsockname(short h, void *addr, long *len);
+long  f_shutdown(short h, long how);
+
 /* xfs.c: loadable file systems and device drivers */
 struct dev_descr;
 void  xfs_load_all(const char *dir);
@@ -754,6 +796,7 @@ void  con_putc(short dev, short c);
 long  con_capture(short h);
 void  con_checkkeys(void);
 short con_keyevent(short shift);
+void  con_nokeys(void (*raw)(void));
 long  spr_sleep(short *own, volatile short *shared, short keys, long ms);
 long  spr_wake(short *own);
 /* sched.c: workspaces.  The AES has the same structures (aes/gemws.c) */

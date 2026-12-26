@@ -341,6 +341,20 @@ tc_out:
 	rte
 
 | ---------------------------------------------------------------------
+| Another processor has given a program back (smp.c).
+| ---------------------------------------------------------------------
+	.globl	SYM(smp_entry)
+SYM(smp_entry):
+	movem.l	d0-d7/a0-a6,-(sp)
+	ENTER
+	move.l	a1,-(sp)
+	jsr	SYM(smp_done)
+	addq.l	#4,sp
+	LEAVE
+	movem.l	(sp)+,d0-d7/a0-a6
+	rte
+
+| ---------------------------------------------------------------------
 | VBL, once there are several screens (spr_vscreen(), sched.c): the TOS
 | draws the mouse pointer now, on the one that is shown.
 | ---------------------------------------------------------------------

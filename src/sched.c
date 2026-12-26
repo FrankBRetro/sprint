@@ -71,7 +71,7 @@ static void calc_load(void)
     short i;
 
     for (p = proclist; p; p = p->gnext)
-        if (p->pid != 0 && (p->state == S_RUN || p->state == S_READY) &&
+        if (p->pid != 0 && (p->state == S_RUN || p->state == S_READY || p->away) &&
             !(p == curproc && idling))
             active++;
     active <<= FSHIFT;
@@ -112,6 +112,12 @@ static struct proc *rq_pop(void)
         p->qnext = NULL;
     }
     return p;
+}
+
+/* does anybody wait for the processor? */
+short sched_waiting(void)
+{
+    return rq_head != NULL;
 }
 
 static void rq_remove(struct proc *p)
@@ -200,7 +206,7 @@ static short slice_for(struct proc *p)
  */
 #define TICK_PARTS 192
 
-static short tick_gone(void)
+short tick_gone(void)
 {
     short due = *(volatile uchar *)0xfffffa0dL & 0x20;  /* IPRB, Timer C */
     short left = *(volatile uchar *)0xfffffa23L;        /* TCDR */
@@ -434,6 +440,15 @@ static short ev_keys = -1;
 static short ev_ended;                  /* a process has ended              */
 static ulong ev_given;                  /* tick somebody was sent to look   */
 
+/* While a TOS workspace is shown, the keys are for its program: they may lie
+ * there for as long as it likes, and are nothing for the AES to look at. */
+static short keys_event(short keys)
+{
+    if (vs_tosfront)
+        return vs_hotkey != 0;
+    return keys >= 0 && con_keyevent(keys);
+}
+
 long spr_sleep(short *own, volatile short *shared, short keys, long ms)
 {
     ushort sr = spl7();
@@ -449,7 +464,7 @@ long spr_sleep(short *own, volatile short *shared, short keys, long ms)
             r |= SPR_EV_OWN;
         if (shared && *shared)
             r |= SPR_EV_SHARED;
-        if (keys >= 0 && con_keyevent(keys))
+        if (keys_event(keys))
             r |= SPR_EV_KEYS;
         if (ev_ended || curproc->evexit)
             r |= SPR_EV_EXIT;
@@ -552,7 +567,7 @@ void vs_vbl_out(struct vscreen *v)
  * what it is afterwards.  For the control panel. */
 long spr_setting(short which, short value)
 {
-    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3 };
+    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3, SMP_MOST + 1, 0 };
     short *v;
 
     switch (which) {
@@ -570,6 +585,12 @@ long spr_setting(short which, short value)
     case SET_DEBUG:
         v = &debug_level;
         break;
+    case SET_CPUS:
+        if (value > 0)
+            smp_use = (value > smp_others + 1 ? smp_others + 1 : value) - 1;
+        return smp_use + 1;
+    case SET_MAXCPUS:
+        return smp_others + 1;
     default:
         return EINVFN;
     }
@@ -892,8 +913,10 @@ void tos_keybyte(void)
 }
 
 /* If the program has a handler of its own, the BIOS does not see which keys are let
- * go: Control and Alternate, with which one gets there, would be down for ever.
- * So it hears that they are up, on the way in and out.  Caps Lock stays. */
+ * go: Control and Alternate, with which one gets there, would be down for ever, and
+ * the last key would be repeated.  So it hears that they are up, on the way in and
+ * out, and what is still waiting there is not for the other side.  Caps Lock
+ * stays. */
 static volatile uchar joystate[2] __asm__("_joystate") __attribute__((used)); /* see spr_joystick() */
 
 static void tos_shiftkeys(void)
@@ -901,7 +924,7 @@ static void tos_shiftkeys(void)
     ulong v = KEYVEC;
 
     joystate[0] = joystate[1] = 0;
-
+    con_nokeys((void (*)(void))kbdvec[0]);
     if (v != (ulong)ikbd_entry)
         rom_bios("ww", 11, (short)rom_bios("ww", 11, -1) & 0x10);
 }
@@ -948,6 +971,7 @@ void tos_show(struct vscreen *from, struct vscreen *to)
         if (m->ikbd[0])
             rom_xbios("wwl", 25, m->ikbd[0] - 1, (long)&m->ikbd[1]);
     } else {
+        con_nokeys((void (*)(void))kbdvec[0]);
         to->mach = kcalloc(sizeof(*m));
         *(void (**)(void))0x400 = tos_notick;
     }
@@ -1109,8 +1133,7 @@ static void ev_check(void)
 
     if (ev_given && ticks - ev_given < 4)
         return;
-    if (!ev_ended && !vs_hotkey && !(ev_shared && *ev_shared) &&
-        !(ev_keys >= 0 && con_keyevent(ev_keys)))
+    if (!ev_ended && !(ev_shared && *ev_shared) && !keys_event(ev_keys))
         return;
     for (p = proclist; p; p = p->gnext)
         if (p->wchan == &ev_chan && p->state == S_WAIT)
@@ -1176,14 +1199,21 @@ void timer_tick(struct tframe *tf)
     if (idling)
         idle_ticks++;
     if (!idling) {
-        if (tf->sr & SR_SUPER)
+        if (tf->sr & SR_SUPER) {
             curproc->systime++;
-        else
+            cpu0_sys++;
+        } else {
             curproc->usrtime++;
+            cpu0_user++;
+        }
         if (curproc->lim_cpu &&
             TICKS2MS(curproc->systime + curproc->usrtime) > (ulong)curproc->lim_cpu)
             post_sig(curproc, SIGXCPU);
     }
+
+    if (smp_others)
+        smp_clock();
+    net_tick();
 
     /* timeouts and alarms: cheap scan, MAXPROC is small */
     for (p = proclist; p; p = p->gnext) {
@@ -1238,5 +1268,9 @@ void timer_tick(struct tframe *tf)
          * files through the ROM and needs interrupts (and _hz_200). */
         spl(SR_SUPER);
         check_sigs(tf);
+    }
+    if (smp_use && !idling && !(tf->sr & SR_SUPER) && smp_tick(tf)) {
+        spl(SR_SUPER);                  /* as above */
+        kernel_exit(tf);
     }
 }

@@ -1,0 +1,358 @@
+/*
+ * SpriNT - Sprint is Not TOS
+ * Copyright (C) 2026 Frank C. Bullen
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+/*
+ * smp.c - several processors, on SpriNTtoMac.
+ *
+ * The first processor runs this kernel and all that is supervisor mode: the TOS,
+ * the VDI, an AES, drivers and interrupts.  The others can only run a program in
+ * user mode.  A program that computes is sent to one of them (smp_away()).  When
+ * it makes a system call or gets an exception, or when a signal is there for it,
+ * it comes back, and the first processor goes on with it as if nothing had been.
+ * So only one processor is ever in the kernel, and the rest of it does not know:
+ * a program that is away sleeps, with ->away set.
+ *
+ * Two programs in user mode at the same time are nothing new for them: the clock
+ * interrupt may switch between them after any instruction.  It is only new
+ * for those that share memory (threads made with Pexec 4 and 104, Pvfork, Pfork,
+ * U:\SHM): "addq.w #1,x" is no longer one step.  They all stay here.
+ *
+ * On any other machine there is no such feature and smp_others stays 0.
+ */
+
+#include "sprint.h"
+
+#define NF_COUNT 64             /* the others; they stand still after this */
+#define NF_RUN   65             /* (cpu, frame) go on with the program there */
+#define NF_STOP  66             /* (cpu) it comes back at once */
+#define NF_GET   67             /* (cpu, frame) take it back.  The exception, 0: none */
+#define NF_STATE 68             /* (cpu) */
+#define RUNNING  1
+#define DONE     2
+
+#define VEC_CPU  (*(void (**)(void))0x138)      /* GPIP6 of the MFP */
+#define MFP(r)   (*(volatile uchar *)(0xfffffa00L + (r)))
+#define BIT6     0x40
+
+#define BURNS    2              /* ticks without a system call: it computes */
+#define SPAN     8              /* 1/192 ticks (0.2 ms) between system calls: worth the way */
+#define TURN     20             /* ticks, if others are waiting for a processor */
+
+#define NF_RUNNING 37
+long nf_feature;                /* the native feature SPRINTTOMAC, or 0 */
+short smp_others;               /* how many there are ... */
+short smp_use;                  /* ... and may be used */
+static struct cpu {
+    struct proc *p;             /* what runs there */
+    struct proc *next;          /* who gets it next, until ... */
+    ulong until;
+    ulong since;
+    ulong ticks;
+} cpu[SMP_MOST];
+ulong cpu0_user, cpu0_sys;
+
+extern void smp_entry(void);
+long nf_ask(const char *name);
+
+/* An illegal instruction on every real machine, so catch that.  Before any
+ * vectors of ours are set. */
+__asm__ (
+    ".globl _nf_ask\n"
+    "_nf_ask:\n\t"
+    "move.l  4(sp),d1\n\t"
+    "movem.l d2/a2,-(sp)\n\t"
+    "move.l  0x10.w,a2\n\t"
+    "move.w  sr,d2\n\t"
+    "or.w    #0x0700,sr\n\t"
+    "move.l  #1f,0x10.w\n\t"
+    "move.l  sp,a1\n\t"
+    "moveq   #0,d0\n\t"
+    "move.l  d1,-(sp)\n\t"
+    "clr.l   -(sp)\n\t"
+    ".short  0x7300\n"
+    "1:\tmove.l  a1,sp\n\t"
+    "move.l  a2,0x10.w\n\t"
+    "move.w  d2,sr\n\t"
+    "movem.l (sp)+,d2/a2\n\t"
+    "rts"
+);
+
+/* for programs, as ARAnyM has it: what the cookie __NF points to */
+long nf_id(const char *name);
+long nf_call(long id, ...);
+__asm__ (
+    ".globl _nf_id\n"
+    "_nf_id:\n\t"
+    ".short  0x7300\n\t"
+    "rts\n"
+    ".globl _nf_call\n"
+    "_nf_call:\n\t"
+    ".short  0x7301\n\t"
+    "rts"
+);
+static struct {
+    ulong magic;
+    long (*id)(const char *name);
+    long (*call)(long id, ...);
+} natfeats = { 0x20021021UL, nf_id, nf_call };
+
+long nf(short op, long a, long b)
+{
+    register long r __asm__("d0");
+
+    __asm__ volatile (
+        "move.l %3,-(%%sp)\n\t"
+        "move.l %2,-(%%sp)\n\t"
+        "move.l %1,-(%%sp)\n\t"
+        "clr.l -(%%sp)\n\t"
+        ".short 0x7301\n\t"
+        "lea 16(%%sp),%%sp"
+        : "=d"(r) : "r"(nf_feature + op), "r"(a), "r"(b) : "d1", "a0", "a1", "memory", "cc");
+    return r;
+}
+
+void smp_init(void)
+{
+    ushort sr;
+
+    nf_feature = nf_ask("SPRINTTOMAC");
+    if (!nf_feature)
+        return;
+    cookie_set(0x5F5F4E46UL /* __NF */, (ulong)&natfeats);
+    /* who is running? For the windows that are layers there (host/layer.c) */
+    nf(NF_RUNNING, (long)&curproc, (long)&((struct proc *)0)->pid);
+    smp_others = nf(NF_COUNT, 0, 0);
+    if (smp_others > SMP_MOST)
+        smp_others = SMP_MOST;
+    smp_use = smp_others;
+    if (!smp_others)
+        return;
+    sr = spl7();
+    VEC_CPU = smp_entry;
+    MFP(0x07) |= BIT6;                  /* IERA */
+    MFP(0x13) |= BIT6;                  /* IMRA */
+    spl(sr);
+}
+
+/* Is all that p has its own? */
+static short alone(struct proc *p)
+{
+    short i;
+
+    for (i = 0; i < p->nmem; i++)
+        if (p->mem[i].reg->links > 1 || (p->mem[i].reg->flags & M_FORKED))
+            return 0;
+    return 1;
+}
+
+/* a processor for p, or -1.  At spl7. */
+static short find(struct proc *p)
+{
+    short i, r = -1;
+
+    for (i = 0; i < smp_use; i++) {
+        if (cpu[i].p)
+            continue;
+        if (cpu[i].next == p)
+            return i;
+        if (r < 0 && (!cpu[i].next || (long)(ticks - cpu[i].until) >= 0))
+            r = i;
+    }
+    return r;
+}
+
+static short may_go(struct proc *p, struct tframe *tf)
+{
+    return smp_use && !(tf->sr & (SR_SUPER | SR_TRACE)) && p->pid && !p->tosvs &&
+           !p->vfork_parent && !p->vfork_child && !p->sigpending;
+}
+
+/*
+ * On the way back to user mode, with nothing left to do: go on elsewhere.
+ * Returns 1 if it was away and stopped, so there may be something to do now.
+ */
+static short go(struct proc *p, struct tframe *tf)
+{
+    struct cpu *c;
+    ushort sr = spl7();
+    short n = find(p), vec;
+    long r = 0;
+
+    if (n < 0 || !alone(p)) {
+        spl(sr);
+        return 0;
+    }
+    c = &cpu[n];
+    if (!nf(NF_RUN, n, (long)tf)) {
+        smp_use = 0;                    /* something is wrong with them */
+        spl(sr);
+        return 0;
+    }
+    c->p = p;
+    c->next = NULL;
+    c->since = ticks;
+    p->away = n + 1;
+    p->recall = 0;
+    while (!r && !p->recall && nf(NF_STATE, n, 0) == RUNNING)
+        r = sleep(c, S_WAIT);
+    if (!nf(NF_STOP, n, 0))
+        smp_use = 0;
+    vec = nf(NF_GET, n, (long)tf);
+    p->away = 0;
+    c->p = NULL;
+    /* worth it?  Then again after this call */
+    p->burns = (ticks - c->since) ? BURNS : 0;
+    spl(sr);
+    switch (vec) {
+    case 0:                             /* stopped */
+        if (p->recall)
+            p->burns = 0;               /* its turn is over */
+        return 1;
+    case 2: case 3: case 5: case 6: case 7:
+        exception_signal(vec, tf);
+        return 1;
+    }
+    return 0;                           /* it does it again, here */
+}
+
+/* A program that computes for some time between its system calls goes, too, if
+ * others wait for this processor.  At spl7. */
+static short in_the_way(struct proc *p)
+{
+    ulong now = ticks * 192 + tick_gone(), span = now - p->out;
+
+    p->out = now;
+    p->span = (p->span * 3 + (span > 4000 ? 4000 : (short)span)) >> 2;
+    return p->span >= SPAN && sched_waiting();
+}
+
+/* from kernel_exit() */
+short smp_away(struct tframe *tf)
+{
+    struct proc *p = curproc;
+    ushort sr;
+    short r;
+
+    if (!may_go(p, tf))
+        return 0;
+    sr = spl7();
+    r = in_the_way(p);
+    spl(sr);
+    if (p->burns < BURNS && !r) {
+        p->burns = 0;
+        return 0;
+    }
+    r = go(p, tf);
+    p->out = ticks * 192 + tick_gone();
+    return r;
+}
+
+/* From the clock interrupt, in a program in user mode: it has not made a system
+ * call for a while. */
+short smp_tick(struct tframe *tf)
+{
+    struct proc *p = curproc;
+
+    if (++p->burns < BURNS || !may_go(p, tf))
+        return 0;
+    p->burns = BURNS;
+    return find(p) >= 0;
+}
+
+/* The clock interrupt, always: who runs elsewhere?  And if there are more
+ * programs that compute than processors, they take turns. */
+void smp_clock(void)
+{
+    struct cpu *c, *old = NULL;
+    struct proc *p;
+    short i;
+
+    for (i = 0; i < smp_others; i++) {
+        c = &cpu[i];
+        if (!c->p) {
+            if (i < smp_use && !c->next)
+                return;                 /* one is free */
+            continue;
+        }
+        c->p->usrtime++;
+        c->ticks++;
+        if (!old || (long)(c->since - old->since) < 0)
+            old = c;
+    }
+    if (!old || ticks - old->since < TURN || old->next)
+        return;
+    for (p = proclist; p; p = p->gnext)
+        if (p->state == S_READY && p->burns >= BURNS && ticks - p->ready_at >= TURN / 2)
+            break;
+    if (!p)
+        return;
+    old->next = p;
+    old->until = ticks + 2 * TURN;
+    smp_recall(old->p);
+}
+
+void smp_recall(struct proc *p)
+{
+    if (!p->away)
+        return;
+    p->recall = 1;
+    wakeup_proc(p);
+}
+
+/* somebody else gets a part of memory that a program has which is away */
+void smp_shared(struct mregion *r)
+{
+    short i, k;
+    struct proc *p;
+
+    for (i = 0; i < smp_others; i++) {
+        p = cpu[i].p;
+        for (k = 0; p && k < p->nmem; k++)
+            if (p->mem[k].reg == r) {
+                nf(NF_STOP, i, 0);
+                smp_recall(p);
+                break;
+            }
+    }
+}
+
+/* the interrupt: a program has come back */
+void smp_done(struct tframe *tf)
+{
+    short i;
+
+    MFP(0x0f) = (uchar)~BIT6;           /* ISRA */
+    for (i = 0; i < smp_others; i++)
+        if (cpu[i].p && nf(NF_STATE, i, 0) == DONE)
+            wakeup_proc(cpu[i].p);
+    preempt_check(tf);
+}
+
+/* U:\KERN\cpus: for each what a program, the system and nobody had, in ticks */
+short smp_info(short i, ulong *user, ulong *sys, ulong *idle)
+{
+    extern ulong idle_ticks;
+
+    if (i > smp_others)
+        return 0;
+    *user = i ? cpu[i - 1].ticks : cpu0_user;
+    *sys = i ? 0 : cpu0_sys;
+    *idle = i ? ticks - cpu[i - 1].ticks : idle_ticks;
+    return 1;
+}

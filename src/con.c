@@ -394,6 +394,37 @@ short con_keyevent(short shift)
     return (*ks & 0x0f) != shift;
 }
 
+/* Nobody holds a key: the BIOS stops repeating the last one, and those that
+ * nobody has fetched are forgotten.  'raw' is what the TOS calls with each byte
+ * from the keyboard: from 2.0 on it stands in front of Kbdvbase().  At spl7. */
+void con_nokeys(void (*raw)(void))
+{
+    struct iorec *io = kbd_iorec;
+    uchar scan;
+
+    if (!io)
+        return;
+    scan = (uchar)io->ibuf[io->ibuftl + 1];
+    if (scan >= 0x54 && scan <= 0x5d)           /* a function key with Shift */
+        scan -= 0x19;
+    else if (scan >= 0x78 && scan <= 0x83)      /* a digit with Alternate */
+        scan -= 0x76;
+    else if (scan == 0x73 || scan == 0x74)      /* an arrow with Control */
+        scan = scan == 0x73 ? 0x4b : 0x4d;
+    else if (scan == 0x77)
+        scan = 0x47;
+    if (scan && scan < 0x80 && sysbase->os_version >= 0x0200) {
+        register long d0 __asm__("d0") = scan | 0x80;
+        register long a0 __asm__("a0") = (long)io;
+        register long a1 __asm__("a1") = (long)raw;
+
+        __asm__ volatile ("movem.l d2-d7/a2-a6,-(sp)\n\tjsr (a1)\n\t"
+                          "movem.l (sp)+,d2-d7/a2-a6"
+                          : "+d"(d0), "+a"(a0), "+a"(a1) :: "d1", "memory", "cc");
+    }
+    io->ibufhd = io->ibuftl;
+}
+
 /* From the keyboard interrupt, while a TOS workspace is shown: Control-Alternate
  * with a digit or Tab is for the AES, which does not get to see any keys there. */
 void tos_hotkey(void)

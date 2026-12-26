@@ -2,6 +2,7 @@
 *.o
 *.prg
 *.ttp
+*.tos
 *.xfs
 /dist/
 

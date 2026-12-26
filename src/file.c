@@ -734,7 +734,8 @@ static long open_common(const char *name, short mode, short create, short attr)
     if (u_is(abs, "DEV")) {
         f = abs[6] ? dev_by_name(abs + 7) : NULL;
         if (!f && abs[6]) {
-            r = xfs_dev_open(abs + 7, mode, &f);   /* from an .XDD */
+            r = kstricmp(abs + 7, "SOCKET") ? xfs_dev_open(abs + 7, mode, &f)   /* from an .XDD */
+                                              : net_dev_open(&f);
             if (r < 0)
                 return r;
             return install(f);

@@ -13,24 +13,25 @@
 #define SET_BOOST   2
 
 #define MAGIC   0x5343
-#define N_AES   3
+#define N_AES   4
+#define LAYERS  3               /* only in SpriNTtoMac, and in an AES that knows it */
 
 typedef struct
 {
     WORD magic;
     WORD boost;                 /* 0 - 2 */
-    WORD aes[N_AES];            /* gadgets, dialogs, keys */
+    WORD aes[N_AES];            /* gadgets, dialogs, keys, layers */
 } SETTINGS;
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
 static SETTINGS now, before;
-static WORD has_boost;
+static WORD has_boost, has_layers;
 
 enum
 {
     ROOT,
     T1, T_BOOST, B0, B1, B2,
-    T2, A0, A1, A2,
+    T2, A0, A1, A2, A3,
     SAVE, OK, CANCEL,
     NOBJ
 };
@@ -42,7 +43,7 @@ static void build(void)
 {
     static char *boost[3] = { "None", "Some", "Much" };
     static char *text[N_AES] = { "Depth and iconify gadgets", "Dialogs let others go on",
-                                 "Control-Alternate-1, 2..." };
+                                 "Control-Alternate-1, 2...", "Windows as layers" };
     WORD i;
 
     k_page(tree);
@@ -51,9 +52,9 @@ static void build(void)
     for (i = 0; i < 3; i++)
         k_obj(tree, B0 + i, ROOT, G_BUTTON, SELECTABLE | 0x0010 /* RBUTTON */, boost[i],
               104 + i * 50, 24, 44, 16);
-    k_obj(tree, T2, ROOT, G_STRING, 0, "Windows, dialogs, keys", 8, 54, 240, 16);
+    k_obj(tree, T2, ROOT, G_STRING, 0, "Windows, dialogs, keys", 8, 48, 240, 16);
     for (i = 0; i < N_AES; i++)
-        k_obj(tree, A0 + i, ROOT, G_BUTTON, SELECTABLE, text[i], 8, 74 + i * 22, 240, 16);
+        k_obj(tree, A0 + i, ROOT, G_BUTTON, SELECTABLE, text[i], 8, 66 + i * 20, 240, 16);
     k_buttons(tree, SAVE);
 }
 
@@ -79,6 +80,12 @@ static WORD read_system(SETTINGS *s)
     for (i = 0; i < N_AES; i++)
     {
         v = setting(i, 0xff);
+        if (i == LAYERS)
+        {
+            has_layers = ((v & 0xff00) == 0x100) && (ws_call(7, 0xff) != 0);
+            if (!has_layers)
+                v = 0x101;
+        }
         if ((v & 0xff00) != 0x100)
             return 0;
         s->aes[i] = v & 1;
@@ -95,7 +102,7 @@ static void set_system(const SETTINGS *s)
 {
     WORD i;
 
-    for (i = 0; i < N_AES; i++)
+    for (i = 0; i < (has_layers ? N_AES : LAYERS); i++)
         if ((setting(i, 0xff) & 1) != (s->aes[i] != 0))
             setting(i, s->aes[i] != 0);
     if (has_boost)
@@ -115,6 +122,8 @@ static void to_form(void)
     }
     for (i = 0; i < N_AES; i++)
         k_state(tree, A0 + i, now.aes[i]);
+    if (!has_layers)
+        tree[A0 + LAYERS].ob_state |= DISABLED;
 }
 
 

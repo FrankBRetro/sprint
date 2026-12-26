@@ -123,6 +123,8 @@ static void banner(void)
             sysbase->os_version, c >= 0 && c <= 4 ? cpus[c] : "680x0",
             fpu_present ? " + FPU" : "", mem_total_free() / 1024,
             mint_version >> 8, mint_version & 0xff);
+    if (smp_others)
+        kprintf("%d processors\r\n\r\n", smp_others + 1);
 }
 
 static char idle_chan;
@@ -164,6 +166,7 @@ void kmain(struct basepage *bp)
     mmu_init();
     sched_init();
 
+    smp_init();
     install_vectors();
     kernel_ready = 1;
     banner();

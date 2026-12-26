@@ -11,7 +11,9 @@ own.  There are two calls:
     shel_write(0x57, 6, 0, "", "");                    /* when all is as it was */
 
 mode    ST, STE, TT: 0 low, 1 medium, 2 high, as Getrez().  Falcon: a VsetMode() value,
-        e.g. 0x192 (VGA) or 0x82 | (VsetMode(-1) & 0x20) for ST low.
+        for ST low 0x192 if VgetMonitor() is 2 (VGA), else 0x82 | (VsetMode(-1) & 0x20).
+        Do not take VGA from VsetMode(-1) & 0x10: SpriNTtoMac's own screen has no VIDEL
+        mode.  Nor does Getrez() == 2 mean mono, except on an ST or STE.
 n       the number of the workspace; it is on the monitor, in that resolution, Physbase()
         is its screen (32000 bytes; use it or your own).  0: not possible (that
         resolution, or no memory), and nothing has changed.
@@ -51,6 +53,9 @@ What the program has to do
     you notice the gap (see 1), take all keys and the joystick as released.
  7. Do not poll the keyboard's ACIA with interrupts off.  Setexc(0x46, ...) is right.
  8. Leave with everything as it was (vector, mouse on, sound off), then the second call.
+ 9. The key that started it may still be down when the program takes the keyboard's
+    vector.  SpriNT (from 26 December 2026) tells the BIOS that it is up; for older ones
+    wait until it is, or the BIOS repeats it for ever.
 
 In a window
 -----------
@@ -77,7 +82,7 @@ full_run() stays as it is, apart from the time.  Before it:
         if (is_sprint)
         {
             if (Getrez() == 2 && video_kind < 2) return -1;
-            if (video_kind == 3) { mode = VsetMode(-1); mode = mode & 0x10 ? 0x192 : 0x82 | (mode & 0x20); }
+            if (video_kind == 3) mode = VgetMonitor() == 2 ? 0x192 : 0x82 | (VsetMode(-1) & 0x20);
             n = shel_write(0x57, 6, 0x4000 | mode, "", "");
         }
         r = full_run();

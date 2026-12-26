@@ -498,7 +498,8 @@ long mem_attach(struct proc *p, struct mregion *r)
     p->mem[p->nmem].reg = r;
     p->mem[p->nmem].save = NULL;
     p->nmem++;
-    r->links++;
+    if (r->links++ && smp_others)
+        smp_shared(r);
     p->memused += r->len;
     spl(sr);
     return E_OK;

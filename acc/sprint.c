@@ -14,6 +14,8 @@
 #define SET_SLICES  1
 #define SET_PREEMPT 3
 #define SET_DEBUG   4
+#define SET_CPUS    5
+#define SET_MAXCPUS 6
 
 #define MAGIC   0x5352
 
@@ -23,6 +25,7 @@ typedef struct
     WORD slices;                /* in 5 ms */
     WORD preempt;
     WORD debug;
+    WORD cpus;                  /* SpriNTtoMac: how many are used, 0: all */
 } SETTINGS;
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
@@ -35,14 +38,16 @@ enum
     H1, H2,
     PREEMPT,
     T_LOG, LOG,
+    T_CPUS, C_LESS, C_BASE, C_KNOB, C_MORE,
     INFO,
     SAVE, OK, CANCEL,
     NOBJ
 };
 
 static OBJECT tree[NOBJ];
-static TEDINFO ted[2];
-static char s_text[8], log_text[12], info[36];
+static TEDINFO ted[3];
+static WORD most;               /* processors */
+static char s_text[8], c_text[8], log_text[12], info[36];
 static char *logs[4] = { "  Nothing  ", "  Normal   ", "  More     ", "  All calls" };
 
 
@@ -57,6 +62,8 @@ static void build(void)
     k_obj(tree, PREEMPT, ROOT, G_BUTTON, SELECTABLE, "Interrupt system calls", 8, 72, 240, 16);
     k_obj(tree, T_LOG, ROOT, G_STRING, 0, "Messages", 8, 100, 88, 16);
     k_popbutton(tree, LOG, ted + 1, 104, 100, 140);
+    k_text(ted + 2, c_text);
+    k_slider(tree, T_CPUS, 50, "Processors", ted + 2);
     k_obj(tree, INFO, ROOT, G_STRING, 0, info, 8, 126, 240, 16);
     k_buttons(tree, SAVE);
 }
@@ -76,6 +83,8 @@ static void read_system(SETTINGS *s)
     s->slices = spr_setting(SET_SLICES, -1);
     s->preempt = spr_setting(SET_PREEMPT, -1);
     s->debug = spr_setting(SET_DEBUG, -1);
+    most = spr_setting(SET_MAXCPUS, -1);        /* an older kernel has an error for us */
+    s->cpus = (most > 1) ? spr_setting(SET_CPUS, -1) : 0;
 }
 
 
@@ -84,6 +93,8 @@ static void set_system(const SETTINGS *s)
     spr_setting(SET_SLICES, s->slices);
     spr_setting(SET_PREEMPT, s->preempt);
     spr_setting(SET_DEBUG, s->debug);
+    if (s->cpus > 0)
+        spr_setting(SET_CPUS, s->cpus);
 }
 
 
@@ -92,6 +103,12 @@ static void show_slice(void)
     char *p = k_number(s_text, now.slices * 5);
 
     strcpy(p, " ms");
+}
+
+
+static void show_cpus(void)
+{
+    k_number(c_text, now.cpus);
 }
 
 
@@ -112,6 +129,21 @@ static void show_info(void)
 
 static void to_form(void)
 {
+    WORD i;
+
+    /* where there is only one, two lines of help are in this place */
+    for (i = T_CPUS; i <= C_MORE; i++)
+    {
+        tree[i].ob_flags &= ~HIDETREE;
+        if (most <= 1)
+            tree[i].ob_flags |= HIDETREE;
+    }
+    tree[H2].ob_flags &= ~HIDETREE;
+    if (most > 1)
+    {
+        tree[H2].ob_flags |= HIDETREE;
+        k_put(tree, T_CPUS, now.cpus, 1, most, show_cpus);
+    }
     k_put(tree, T_SLICE, now.slices, 1, 20, show_slice);
     k_state(tree, PREEMPT, now.preempt);
     k_label(log_text, logs[now.debug & 3]);
@@ -123,6 +155,8 @@ static void other(WORD o)
 {
     if (IS_SLIDER(o, T_SLICE))
         k_slide(tree, T_SLICE, o, &now.slices, 1, 20, 2, show_slice);
+    else if (IS_SLIDER(o, T_CPUS))
+        k_slide(tree, T_CPUS, o, &now.cpus, 1, most, 1, show_cpus);
     else if (o == LOG)
     {
         now.debug = k_popup(tree, o, logs, 4, now.debug);

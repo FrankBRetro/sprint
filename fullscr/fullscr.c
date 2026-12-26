@@ -106,8 +106,8 @@ static long full(void)
     Super((void *)sp);
     if (vdo == 3)                       /* Falcon: the same as a VsetMode() value */
     {
-        mode = VsetMode(-1);
-        mode = (mode & 0x10) ? 0x192 : 0x82 | (mode & 0x20);
+        /* ask for the monitor: the mode of a screen without VIDEL does not say */
+        mode = (VgetMonitor() == 2) ? 0x192 : 0x82 | (VsetMode(-1) & 0x20);
     }
 
     /* 1. before anything is touched */

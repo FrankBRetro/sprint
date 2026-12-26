@@ -45,12 +45,12 @@ extern short last_pid_used(void);
 
 #define KBUF 512
 
-static const char *topfiles[] = { "loadavg", "meminfo", "memmap", "sched", "uptime", "version" };
+static const char *topfiles[] = { "cpus", "loadavg", "meminfo", "memmap", "sched", "uptime", "version" };
 static const char *pidfiles[] = { "cmdline", "stat", "status" };
 
 static char state_letter(struct proc *p)
 {
-    if (p == curproc)
+    if (p == curproc || p->away)
         return 'R';
     switch (p->state) {
     case S_RUN:
@@ -151,7 +151,7 @@ static long gen_topfile(const char *file, char *buf)
             if (p->state == S_FREE)
                 continue;
             total++;
-            if (p->state == S_RUN || p->state == S_READY)
+            if (p->state == S_RUN || p->state == S_READY || p->away)
                 running++;
         }
         extern ulong loadavg_fp[3];
@@ -162,6 +162,14 @@ static long gen_topfile(const char *file, char *buf)
             n = add(buf, n, "%lu.%02lu ", v >> 11, ((v & 2047) * 100) >> 11);
         }
         return add(buf, n, "%d/%d %d\n", running, total, last_pid_used());
+    }
+    if (!kstricmp(file, "cpus")) {      /* as in Linux' /proc/stat: user, system, idle */
+        ulong u, sy, id;
+        short i;
+        long n = 0;
+        for (i = 0; smp_info(i, &u, &sy, &id); i++)
+            n = add(buf, n, "cpu%d %lu %lu %lu\n", i, u, sy, id);
+        return n;
     }
     if (!kstricmp(file, "uptime"))
         return add(buf, 0, "%lu.%02lu %lu.%02lu\n",
@@ -258,7 +266,7 @@ short kernfs_entry(short pid, short *ip, char *name, uchar *attr, long *size)
         *attr = 0x01;
         return 1;
     }
-    if (i < 6) {
+    if (i < 7) {
         kstrcpy(name, topfiles[i]);
         *attr = 0x01;
         return 1;
@@ -266,14 +274,14 @@ short kernfs_entry(short pid, short *ip, char *name, uchar *attr, long *size)
     {
         /* the pid directories, in pid order (see procfs_entry) */
         extern struct proc *proc_at_or_after(short *cursor);
-        short cur = i - 6;
+        short cur = i - 7;
         (void)k;
         p = proc_at_or_after(&cur);
         if (!p)
             return 0;
         ksprintf(name, "%d", p->pid);
         *attr = 0x10;
-        *ip = 6 + cur;
+        *ip = 7 + cur;
         return 1;
     }
 }
