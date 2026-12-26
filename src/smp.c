@@ -356,3 +356,32 @@ short smp_info(short i, ulong *user, ulong *sys, ulong *idle)
     *idle = i ? ticks - cpu[i - 1].ticks : idle_ticks;
     return 1;
 }
+
+/*
+ * Shutdown(), as MiNT has it: 0: off, 1: start again, 2: that, and cold.  Only an
+ * emulator can do that (native feature NF_SHUTDOWN).  A file system that keeps
+ * changes for a while writes them when nothing has changed for two seconds, and
+ * marks itself clean then (ext2/README.md): nobody must be there to go on.
+ */
+long s_hutdown(long how)
+{
+    static short chan;
+    struct proc *p;
+    long id = nf_ask("NF_SHUTDOWN");
+
+    if (id <= 0)
+        return EINVFN;
+    if (how < 0 || how > 2)
+        return ERANGE;
+    if (curproc->euid)
+        return EACCDN;
+    for (p = proclist; p; p = p->gnext)
+        if (p->pid > 0 && p != curproc && p->state != S_ZOMBIE)
+            post_sig(p, SIGTERM);
+    sleep_timeout(&chan, 100);
+    if (xfs_any())
+        sleep_timeout(&chan, 700);
+    nf_call(id + how);
+    for (;;)                            /* it takes the emulator a moment */
+        sleep_timeout(&chan, 200);
+}

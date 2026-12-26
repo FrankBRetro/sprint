@@ -349,6 +349,11 @@ static const struct sysent dos2[0x13d - 0xff] = {
     /* 0x13c */ E(s_alert, "l", S),
 };
 
+static const struct sysent dos4[0x152 - 0x150] = {
+    /* 0x150 */ NONE,
+    /* 0x151 */ E(s_hutdown, "l", S),
+};
+
 /* sockets: net.c */
 static const struct sysent dos3[0x16f - 0x160] = {
     /* 0x160 */ E(f_socket, "lll", S),
@@ -468,6 +473,8 @@ long dos_dispatch(struct tframe *tf, ushort *args)
         e = &dos1[fn];
     else if (fn >= 0xff && fn < 0x13d)
         e = &dos2[fn - 0xff];
+    else if (fn >= 0x150 && fn < 0x152)
+        e = &dos4[fn - 0x150];
     else if (fn >= 0x160 && fn < 0x16f)
         e = &dos3[fn - 0x160];
     else if (fn >= SPR_SLEEP && fn < SPR_SLEEP + 8)

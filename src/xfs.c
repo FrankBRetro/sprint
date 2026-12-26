@@ -1431,3 +1431,9 @@ long xfs_dev_open(const char *name, short mode, struct fdesc **out)
     }
     return EFILNF;
 }
+
+/* is there a file system that has been loaded? */
+short xfs_any(void)
+{
+    return fslist != NULL;
+}
