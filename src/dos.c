@@ -176,6 +176,27 @@ static long s_version(void)        { return rom_dos("w", 0x30); }
 
 /* ---------- Super ---------- */
 
+/* A stack that a program names: it may be anything, and we put a frame there.  Then
+ * the fault would be ours, with the machine in the middle of a change. */
+static short good_stack(ulong sp)
+{
+    return !(sp & 1) && (sp - (ulong)curproc->kstack - 16 < KSTACK_SIZE
+                         || mem_inuse(sp - 16));
+}
+
+/* for entry.S, which does Super() itself: 'stack' or a better one */
+long super_stack(ulong stack, long leaves)
+{
+    ulong usp;
+
+    if (curproc && good_stack(stack))
+        return stack;
+    if (leaves)
+        return curproc && curproc->oldssp ? curproc->oldssp : (long)curproc->kstack + KSTACK_SIZE;
+    __asm__ volatile ("move.l %%usp,%0" : "=a"(usp));
+    return usp;
+}
+
 static long s_uper(long stack)
 {
     struct tframe *tf = curproc->tf;
@@ -186,12 +207,13 @@ static long s_uper(long stack)
     if (!(tf->sr & SR_SUPER)) {
         __asm__ volatile ("move.l %%usp,%0" : "=a"(usp));
         curproc->superreq = 1;
-        curproc->supersp = stack ? (ulong)stack : usp;
+        curproc->supersp = stack && good_stack((ulong)stack) ? (ulong)stack : usp;
         /* the old supervisor stack: just above this trap's frame */
-        return (long)tf + TF_SIZE_BYTES + (cpu_level ? 2 : 0);
+        return curproc->oldssp = (long)tf + TF_SIZE_BYTES + (cpu_level ? 2 : 0);
     }
     curproc->superreq = 2;
-    curproc->supersp = (ulong)stack;
+    curproc->supersp = good_stack((ulong)stack) ? (ulong)stack : curproc->oldssp ? (ulong)curproc->oldssp
+                       : (ulong)curproc->kstack + KSTACK_SIZE;
     return 0;
 }
 
@@ -373,7 +395,7 @@ static const struct sysent dos3[0x16f - 0x160] = {
     /* 0x16e */ E(f_shutdown, "wl", S),
 };
 
-static const struct sysent dos_spr[8] = {
+static const struct sysent dos_spr[15] = {
     /* 0x1f0 */ E(spr_sleep, "llwu", S),
     /* 0x1f1 */ E(spr_wake, "l", S),
     /* 0x1f2 */ NONE,
@@ -382,6 +404,13 @@ static const struct sysent dos_spr[8] = {
     /* 0x1f5 */ E(mem_total_free, "", S),       /* all of it, not the largest piece */
     /* 0x1f6 */ E(spr_setting, "ww", S),
     /* 0x1f7 */ E(spr_joystick, "", S),
+    /* 0x1f8 */ E(spr_thread, "lllll", 0),
+    /* 0x1f9 */ E(spr_thread_exit, "l", 0),
+    /* 0x1fa */ E(spr_thread_join, "wll", 0),
+    /* 0x1fb */ E(spr_thread_self, "", S),
+    /* 0x1fc */ E(spr_wait, "lll", S),
+    /* 0x1fd */ E(spr_wakeup, "ll", S),
+    /* 0x1fe */ E(spr_list, "wlw", S),
 };
 
 /* Decode the caller's arguments according to the layout string. */
@@ -477,7 +506,7 @@ long dos_dispatch(struct tframe *tf, ushort *args)
         e = &dos4[fn - 0x150];
     else if (fn >= 0x160 && fn < 0x16f)
         e = &dos3[fn - 0x160];
-    else if (fn >= SPR_SLEEP && fn < SPR_SLEEP + 8)
+    else if (fn >= SPR_SLEEP && fn < SPR_SLEEP + (short)(sizeof(dos_spr) / sizeof(dos_spr[0])))
         e = &dos_spr[fn - SPR_SLEEP];
 
     if ((!e || !e->fn) && fn >= 0x58 && debug_level < 3)

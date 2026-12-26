@@ -31,7 +31,7 @@
 	.globl	SYM(own_ikbd_entry)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
-	.globl	SYM(priv_entry)
+	.globl	SYM(priv_entry), SYM(linef_entry), SYM(nmi_entry)
 	.globl	SYM(sig_tramp), SYM(sig_tramp_end)
 
 | ---------------------------------------------------------------------
@@ -215,10 +215,23 @@ t1super:
 	addq.l	#2,a2
 5:	move.l	a2,TF_D0(sp)
 	addq.w	#1,SYM(super_count)
+	move.l	a2,-(sp)
+	clr.l	-(sp)
+	move.l	d1,-(sp)
+	jsr	SYM(super_stack)
+	addq.l	#8,sp
+	move.l	d0,d1
+	move.l	SYM(curproc),a0
+	move.l	(sp)+,PR_OLDSSP(a0)
 	move.l	d1,SYM(super_sp)
 	move.w	#1,SYM(super_req)
 	bra	do_super
 3:	clr.l	TF_D0(sp)		| supervisor -> user
+	pea	1.w
+	move.l	d1,-(sp)
+	jsr	SYM(super_stack)
+	addq.l	#8,sp
+	move.l	d0,d1
 	move.l	d1,SYM(super_sp)
 	move.w	#2,SYM(super_req)
 	bra	do_super
@@ -243,6 +256,8 @@ SYM(trap14_entry):
 	PASS_TEST(t14pass)
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t14a, t14b)
+	cmp.w	#38,(a0)		| Supexec() is done right here
+	beq.s	t14super
 	ENTER
 	move.l	a0,-(sp)
 	move.l	a1,-(sp)
@@ -254,6 +269,24 @@ SYM(trap14_entry):
 t14pass:
 	move.l	SYM(old_trap14),-(sp)
 	rts
+
+| ---------------------------------------------------------------------
+| Supexec(f): f runs in supervisor mode where the caller's supervisor stack
+| is, with the caller's registers, as with the TOS: startup codes find their
+| variables through a4 in there (Lattice C, LINES.APP).  What it leaves in them,
+| d0 excepted, does not get back.  Some programs run in there from the
+| beginning to the end, with GEMDOS, dialogs and all.  So for the kernel this
+| is the same as after Super(): the program's own code, not the ROM's.
+| ---------------------------------------------------------------------
+t14super:
+	move.l	2(a0),a0
+	pea	t14back(pc)		| f returns here
+	move.l	a0,-(sp)
+	movem.l	8(sp),d0-d7/a0-a6
+	rts				| to f
+t14back:
+	move.l	d0,TF_D0(sp)
+	bra	SYM(kreturn)
 
 | ---------------------------------------------------------------------
 | kreturn: common exit.  sp -> struct tframe.  kexit: the same after ENTER.
@@ -313,6 +346,24 @@ super_leave:
 	rte
 
 | ---------------------------------------------------------------------
+| Programs for the ST that have hooked an interrupt call the old handler
+| as a 68000 would: return address, sr, jump.  From the 68010 on there is
+| a word more, with the number of the vector, and without it the rte takes
+| the caller's stack for it.  So look whether it is there, and add it.
+| ---------------------------------------------------------------------
+	.macro	WHOLE vec
+	tst.w	SYM(cpu_level)
+	beq.s	9f
+	cmp.w	#\vec,6(sp)
+	beq.s	9f
+	subq.l	#2,sp
+	move.l	2(sp),(sp)
+	move.w	6(sp),4(sp)
+	move.w	#\vec,6(sp)
+9:
+	.endm
+
+| ---------------------------------------------------------------------
 | Timer C, 200 Hz.  Run the ROM handler first (it services the MFP,
 | calls etv_timer for the AES, keyboard repeat ...) with a fake frame
 | so it returns to us, then do our tick: timeouts, accounting and
@@ -320,6 +371,7 @@ super_leave:
 | returns, so switching tasks afterwards is safe.
 | ---------------------------------------------------------------------
 SYM(timerc_entry):
+	WHOLE	0x0114
 	tst.w	SYM(cpu_level)
 	beq.s	1f
 	move.w	#0x0114,-(sp)		| format 0, vector offset $114
@@ -359,6 +411,7 @@ SYM(smp_entry):
 | draws the mouse pointer now, on the one that is shown.
 | ---------------------------------------------------------------------
 SYM(vbl_entry):
+	WHOLE	0x0070
 	tst.w	SYM(screens)
 	bne.s	1f
 	move.l	SYM(old_vbl),-(sp)
@@ -390,6 +443,7 @@ vbl_back:
 | the screen, which must be those of the one that is shown.
 | ---------------------------------------------------------------------
 SYM(ikbd_entry):
+	WHOLE	0x0118
 	tst.w	SYM(screens)
 	beq.s	1f
 	tst.l	SYM(vs_devtab)
@@ -429,6 +483,7 @@ ikbd_back:
 
 | the same for a program in a TOS workspace that has its own handler
 SYM(own_ikbd_entry):
+	WHOLE	0x0118
 	tst.w	SYM(cpu_level)
 	beq.s	1f
 	move.w	#0x0118,-(sp)
@@ -458,12 +513,55 @@ group0:
 	bne	normalise
 	| 68000 group 0 frame: fc.w addr.l ir.w sr.w pc.l -> sr at 8(sp)
 	btst	#5,8(sp)
-	bne	pass_old
-	addq.l	#8,sp			| leave sr/pc
+	beq.s	1f
+	movem.l	d0-d2/a0-a2,-(sp)
+	move.l	24+10(sp),-(sp)
+	move.w	4+24+8(sp),d0
+	bsr	ask_super
+	addq.l	#4,sp
+	tst.l	d0
+	movem.l	(sp)+,d0-d2/a0-a2
+	beq	pass_old
+1:	addq.l	#8,sp			| leave sr/pc
 	bra	user_exc
+
+| may the program be ended, although it is in supervisor mode?  d0.w: its sr,
+| 4(sp): its pc.  Returns d0.
+ask_super:
+	move.l	4(sp),-(sp)
+	ext.l	d0
+	move.l	d0,-(sp)
+	jsr	SYM(super_fault)
+	addq.l	#8,sp
+	rts
 
 SYM(illegal_entry):
 	move.w	#4,SYM(exc_vec)
+	bra	group12
+| ---------------------------------------------------------------------
+| Level 7: SpriNTtoMac's "End the program that hangs".  A program cannot keep it
+| out.  C says what to do: 0 nothing (or it has sent a signal), 1 end it here.
+| ---------------------------------------------------------------------
+SYM(nmi_entry):
+	tst.w	SYM(kernel_ready)
+	beq.s	1f
+	movem.l	d0-d2/a0-a2,-(sp)
+	move.l	24+2(sp),-(sp)
+	move.w	4+24(sp),d0
+	ext.l	d0
+	move.l	d0,-(sp)
+	jsr	SYM(nmi_stop)
+	addq.l	#8,sp
+	tst.l	d0
+	movem.l	(sp)+,d0-d2/a0-a2
+	beq.s	1f
+	move.w	#31,SYM(exc_vec)
+	tst.w	SYM(cpu_level)
+	beq	user_exc
+	bra	normal_go
+1:	rte
+SYM(linef_entry):
+	move.w	#11,SYM(exc_vec)
 	bra	group12
 SYM(zerodiv_entry):
 	move.w	#5,SYM(exc_vec)
@@ -493,10 +591,24 @@ SYM(priv_entry):
 group12:
 	tst.w	SYM(kernel_ready)
 	beq	pass_old
-	btst	#5,(sp)
-	bne	pass_old
 	tst.w	SYM(cpu_level)
+	bne	normalise
+	btst	#5,(sp)
 	beq	user_exc
+	bsr	super_too
+	beq	pass_old
+	bra	user_exc
+
+| sp -> return address, then the frame.  Z: no
+super_too:
+	movem.l	d0-d2/a0-a2,-(sp)
+	move.l	28+2(sp),-(sp)
+	move.w	4+28(sp),d0
+	bsr	ask_super
+	addq.l	#4,sp
+	tst.l	d0
+	movem.l	(sp)+,d0-d2/a0-a2
+	rts
 	| fall through: 68010+ frames may be format 2 (12 bytes)
 
 | Turn any 68010+ exception frame into a plain format 0 frame so the
@@ -505,7 +617,11 @@ group12:
 | the CPU reported.
 normalise:
 	btst	#5,(sp)
-	bne	pass_old
+	beq.s	1f
+	bsr	super_too
+	beq	pass_old
+1:
+normal_go:
 	or.w	#0x0700,sr
 	move.l	d0,SYM(exc_d0)
 	move.l	a0,SYM(exc_a0)
@@ -571,3 +687,14 @@ SYM(exc_sr):	.space	2
 SYM(exc_pc):	.space	4
 SYM(exc_d0):	.space	4
 SYM(exc_a0):	.space	4
+
+| ---------------------------------------------------------------------
+| Where the function of a thread returns to, in user mode: what it returns
+| is what spr_thread_join() gives.
+| ---------------------------------------------------------------------
+	.text
+	.globl	SYM(thread_end)
+SYM(thread_end):
+	move.l	d0,-(sp)
+	move.w	#0x1f9,-(sp)
+	trap	#1

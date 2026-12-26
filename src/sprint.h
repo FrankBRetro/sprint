@@ -25,9 +25,9 @@
 #include "types.h"
 
 #define SPRINT_NAME     "SpriNT"
-#define SPRINT_MAJOR    0
-#define SPRINT_MINOR    1
-#define SPRINT_PHASE    "phase 1"
+#define SPRINT_MAJOR    1
+#define SPRINT_MINOR    0
+#define SPRINT_RELEASE  "Tyndrum"       /* each release has a name */
 
 /* Version reported in the MiNT cookie.  MultiTOS 1.0x shipped MiNT 1.08,
  * so that is what applications and XGEM see by default.  MINT.CNF can
@@ -38,7 +38,8 @@
 #define MAX_OPEN    32          /* user handles 0..31                   */
 #define MIN_HANDLE  (-5)        /* -1 CON -2 AUX -3 PRN -4 MIDIIN -5 MIDIOUT */
 #define NHANDLES    (MAX_OPEN - MIN_HANDLE)
-#define MAXPROC     64
+#define MAXPROC     64             /* on SpriNTtoMac more: maxproc */
+#define MACPROC     900            /* (a number is below 1000) */
 /* Per-process stacks, one block: the system stack the kernel runs on, and
  * above it the initial supervisor stack (trap frames, ROM VDI, the trap #2
  * handler of an AES).  They must be separate: see ENTER in entry.S. */
@@ -322,45 +323,63 @@ struct msgslot {
     short then_read;             /* mode 2: wait for the reply next     */
 };
 
-struct proc {
-    struct context ctx;          /* must stay first: used by switch.S  */
-    ulong syslo, systop;         /* system stack; used by entry.S       */
-    short sysbusy;               /* system stack in use                 */
-    short pid, ppid, pgrp;
-    short uid, gid, euid, egid;
-    short state;
-    short nice;
-    short slice;                 /* ticks left                          */
-    short domain;
-    ushort umask;
-    long exitcode;
-    void *wchan;                 /* what we sleep on                    */
-    long wakeval;                /* value passed by wakeup              */
-    long tmo_when;               /* sleep_timeout deadline (ticks)      */
-    short timed_out;
-    ulong sigpending;
-    ulong sigmask;
+/* What belongs to the program and not to one of its threads.  A process has at least
+ * one thread, itself. */
+struct task {
+    short users;                 /* threads that are not at their end */
+    short ending;                /* Pterm: the others stop, too */
+    short system;                /* the AES: no limit as for an old program */
+    long code;
     struct sigaction_k sa[NSIG];
-    short sigdepth;
-    ulong oldmasks[8];           /* masks to restore, per handler depth */
-    ulong pause_oldmask;         /* Psigpause                           */
-    short pause_restore;
-    short stopsig;               /* reported once to Pwait3            */
     struct basepage *base;
-    char name[16];
-    char fname[PATH_MAX];
     short curdrv;
+    ushort umask;
     char *cwd[NDRIVES];          /* kmalloc'd, NULL = root              */
     struct fdesc *fd[NHANDLES];
     uchar fdflags[NHANDLES];
     struct pregion *mem;         /* kmalloc'd, grows as needed           */
     short memcap;
     short nmem;
+    long memused;
+    long lim_mem, lim_data;      /* Psetlimit, 0 = unlimited            */
+    char *env_copy;
+};
+
+struct proc {
+    struct context ctx;          /* must stay first: used by switch.S  */
+    ulong syslo, systop;         /* system stack; used by entry.S       */
+    short sysbusy;               /* system stack in use                 */
+    long  oldssp;                /* what Super() gave the program last; used by entry.S */
+    struct task *tk;             /* what its threads have together       */
+    struct proc *leader;         /* of a thread: the first one.  Else NULL */
+    void *tstack;                /* of a thread: its stack, if it is ours */
+    short joined, detached;      /* somebody waits for its end; nobody will */
+    short pid, ppid, pgrp;
+    short tgid;                  /* the number of the process: that of the first thread */
+    short uid, gid, euid, egid;
+    short state;
+    short nice;
+    short slice;                 /* ticks left                          */
+    short domain;
+    long exitcode;
+    void *wchan;                 /* what we sleep on                    */
+    long wakeval;                /* value passed by wakeup              */
+    long tmo_when;               /* sleep_timeout deadline (ticks)      */
+    short timed_out;
+    short hog;                   /* has used up its last slice: sched.c */
+    ulong sigpending;
+    ulong sigmask;
+    short sigdepth;
+    ulong oldmasks[8];           /* masks to restore, per handler depth */
+    ulong pause_oldmask;         /* Psigpause                           */
+    short pause_restore;
+    short stopsig;               /* reported once to Pwait3            */
+    char name[16];
+    char fname[PATH_MAX];
     long alarm;                  /* tick of pending Talarm, 0 = none   */
     ulong systime, usrtime;      /* ticks                               */
     ulong chsys, chusr;
-    long lim_cpu, lim_mem, lim_data;   /* Psetlimit, 0 = unlimited      */
-    long memused;
+    long lim_cpu;                /* Psetlimit, 0 = unlimited           */
     long usrval;
     ulong *kstack;               /* base of kernel stack                */
     struct proc *vfork_child;    /* parent waits for this one           */
@@ -380,12 +399,13 @@ struct proc {
     short lockdepth;             /* depth of big lock held              */
     short midiin, midiout;       /* Fmidipipe                           */
     long sel_timeout;
-    char *env_copy;
+    ulong *vecs;                 /* vectors when it was made: sched.c    */
     void *mintview;              /* MiNT 1.08 style proc image (procfs)  */
     ulong start_tick;            /* when the process was created         */
     ulong ready_at;              /* tick it was put in the run queue     */
     long logbase;                /* its _v_bas_ad, and                   */
     struct vscreen *vs;          /* ... its workspace, see spr_vscreen() */
+    short intos;                 /* it began in a TOS workspace: see video_repair() */
     struct vscreen *tosvs;       /* a program of a TOS workspace */
     ulong starting;              /* tick it was loaded, 0 once it has    */
                                  /* given back what it does not need     */
@@ -403,6 +423,7 @@ struct proc {
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
     short away;                  /* on another processor, 1..., or 0 (smp.c) */
     short recall;                /* and shall come back                 */
+    short hogs;                  /* ticks in supervisor mode: hog()      */
     short burns;                 /* ticks without a system call          */
     short span;                  /* between two of them, 1/192 ticks     */
     ulong out;                   /* when it left the kernel, the same    */
@@ -410,6 +431,19 @@ struct proc {
 
 extern struct proc *curproc;
 extern struct proc *proclist;
+
+/* what spr_list(1, ...) gives for each process and each thread */
+struct plist {
+    short pid, tgid;             /* a thread has the process's number in tgid */
+    short ppid;
+    char  state, cpu;            /* 'R', 'S'...; 0, 1...: the processor it is on, -1: none */
+    ulong user, sys;             /* 200 Hz ticks */
+    ulong mem;                   /* bytes; 0 for the second thread and those after it */
+    char  name[16];
+    short nice;                  /* -20 to 20; both ends are special: see sched.c */
+    short reserved[3];
+};
+long spr_list(short what, void *buf, short max);
 extern struct proc *rootproc;    /* pid 0                               */
 extern short cpu_level;          /* 0, 10, 20, 30, 40, 60               */
 extern short fpu_present;
@@ -419,7 +453,7 @@ extern short need_resched;
 extern short kernel_preempt;     /* MINT.CNF PREEMPT_KERNEL             */
 extern short slices_base;
 extern short shown_boost;
-#define SPRINT_VERSION 0x0010       /* 0.1 */
+#define SPRINT_VERSION 0x0100       /* 1.0 */
 /* spr_setting() */
 #define SET_VERSION 0
 #define SET_SLICES  1       /* time slice, in 5 ms */
@@ -428,9 +462,13 @@ extern short shown_boost;
 #define SET_DEBUG   4       /* 0 - 3: DEBUG_LEVEL */
 #define SET_CPUS    5       /* processors that are used, 1... */
 #define SET_MAXCPUS 6       /* how many there are; cannot be changed */
-#define SET_COUNT   7
+#define SET_CPU     7       /* one processor, 2...: n: on, n | CPU_OFF: off.  Returns those that
+                             * are on, bit 0 for the first, which always is */
+#define CPU_OFF     0x100
+#define SET_COUNT   8
+#define THREAD_DETACHED 1   /* spr_thread(): nobody will ask for its end */
 long  spr_setting(short which, short value);
-extern long maxmem_default;
+extern long maxmem_default, oldmem;
 extern ushort mint_version;
 extern short debug_level;
 extern short boot_drive;
@@ -455,6 +493,8 @@ short smp_away(struct tframe *tf);
 short smp_tick(struct tframe *tf);
 void  smp_clock(void);
 void  smp_recall(struct proc *p);
+long  smp_set(short n, short on);
+short smp_count(void);
 void  smp_shared(struct mregion *r);
 short smp_info(short i, ulong *user, ulong *sys, ulong *idle);
 
@@ -535,11 +575,16 @@ long  mem_attach(struct proc *p, struct mregion *r);
 long  mem_detach(struct proc *p, struct mregion *r);
 void  mem_release_all(struct proc *p);
 struct mregion *mem_find(struct proc *p, ulong addr, short *idx);
+short mem_used(ulong addr);
+short mem_inuse(ulong addr);
+long mem_oldlimit(long prgflags);
 long  m_malloc(long n);
 long  m_xalloc(long n, short mode);
 long  m_free(ulong addr);
 long  m_shrink(ulong addr, long newlen);
 long  m_addalt(ulong start, long len);
+void mem_moreregs(long n);
+extern long sysconf_maxproc;
 long  mem_fork_copy(struct proc *parent, struct proc *child);
 void  mem_swap_in(struct proc *p);
 long  mem_total_free(void);
@@ -556,6 +601,13 @@ short klock_held(void);
 void  sched_init(void);
 void  make_ready(struct proc *p);
 void  schedule(void);
+long  spr_thread(ulong entry, long arg, ulong stack, long size, long flags);
+long  spr_thread_exit(long value);
+long  spr_thread_join(short tid, long *value, long ms);
+long  spr_thread_self(void);
+long  spr_wait(long *addr, long expected, long ms);
+long  spr_wakeup(long *addr, long n);
+void  thread_gone(struct proc *p, long value);
 long  sleep(void *chan, short state);
 long  sleep_timeout(void *chan, long tmo_ticks);
 void  wakeup(void *chan);
@@ -829,8 +881,11 @@ extern ushort vs_hotkey;        /* a key for the AES, from such a workspace */
 void  tos_show(struct vscreen *from, struct vscreen *to);
 void  tos_forget(struct vscreen *v);
 void  tos_exit(struct proc *p);
+ulong *vecs_get(void);
+void  vecs_repair(struct proc *p);
 void  tos_freeze(void);
 short tos_own(struct tframe *tf);
+short hog(struct tframe *tf);
 void  tos_hotkey(void);
 void  tos_ikbd(uchar c);
 long  spr_joystick(void);
@@ -840,7 +895,8 @@ void  clock_init(void);
 long  clock_setdate(ushort d);
 long  clock_settime(ushort t);
 short clock_xbios(short fn, ushort *args, long *r);
-enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM, VS_KEY, VS_VEX, VS_TAKE, VS_GIVE };
+enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM, VS_KEY, VS_VEX, VS_TAKE, VS_GIVE,
+       VS_DIRTY };
 extern ulong **vs_vex;           /* where the VDI has four vectors, see VS_VEX */
 extern struct vscreen *vs_now, *vs_front;
 long  spr_vscreen(short op, void *arg);

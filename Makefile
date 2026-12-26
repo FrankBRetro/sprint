@@ -35,7 +35,7 @@ KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/nettest.tos fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -51,6 +51,9 @@ src/%.o: src/%.c src/sprint.h src/types.h src/mintfs.h
 src/sprint.prg: $(KOBJS)
 	$(CC) -m68000 -nostdlib -nostartfiles -o $@ $(KOBJS) -lgcc
 	$(STRIP) $@
+
+demos/lines.prg: demos/lines.c
+	$(CC) $(UCFLAGS) -s -o $@ demos/lines.c -lgem
 
 sprwin/sprwin.prg: sprwin/sprwin.c sprwin/vt52.c sprwin/vt52.h
 	$(CC) $(UCFLAGS) -o $@ sprwin/sprwin.c sprwin/vt52.c -lgem
@@ -68,10 +71,21 @@ fullscr/fullscr.prg: fullscr/fullscr.c fullscr/sprfull.h
 	$(CC) $(UCFLAGS) -o $@ fullscr/fullscr.c
 	$(STRIP) $@
 
+tests/vectest.tos: tests/vectest.c
+	$(CC) $(UCFLAGS) -o $@ tests/vectest.c
+
 # for a 68030 with FPU: several processors on SpriNTtoMac
 tests/smptest.tos: tests/smptest.c
 	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
 	$(STRIP) $@
+
+THREADS = include/sprthrd.c include/sprthrd.S
+
+tests/thrtest.tos: tests/thrtest.c $(THREADS) include/sprthrd.h
+	$(CC) -m68000 -O2 -Wall -s -o $@ tests/thrtest.c $(THREADS)
+
+tests/thraes.prg: tests/thraes.c $(THREADS) include/sprthrd.h
+	$(CC) -m68000 -O2 -Wall -s -o $@ tests/thraes.c $(THREADS)
 
 tests/nettest.tos: tests/nettest.c
 	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
@@ -102,8 +116,11 @@ dist: all
 	cp tests/sprtest.ttp dist/SPRINT/SPRTEST.TTP
 	cp xfs/ramfs.xfs dist/SPRINT/RAMFS.XFS
 	cp ext2/e2tool.ttp dist/SPRINT/E2TOOL.TTP
+	cp dist/SPRINT/KILLALL.TTP
 	cp ext2/ext2.xfs dist/SPRINT/EXT2.XFS
 	mkdir -p dist/CPX
+	mkdir -p dist/DEMOS
+	cp demos/lines.prg dist/DEMOS/LINES.PRG
 	cp acc/alert.acc dist/ALERT.ACC
 	cp acc/sprpanel.acc dist/SPRPANEL.ACC
 	cp acc/general.cpx dist/CPX/GENERAL.CPX
@@ -112,10 +129,11 @@ dist: all
 	cp acc/window.cpx dist/CPX/WINDOW.CPX
 	cp acc/sprint.cpx dist/CPX/SPRINT.CPX
 	cp acc/screens.cpx dist/CPX/SCREENS.CPX
+	cp acc/themes.cpx dist/CPX/THEMES.CPX
 
 clean:
 	$(MAKE) -C acc clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/nettest.tos fullscr/fullscr.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist clean

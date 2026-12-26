@@ -867,7 +867,7 @@ long xfs_open(const char *abs, short mode, short create, short attr,
         }
         if (r == EFILNF) {
             r = xcall((void *)dir.fs->creat, "llwwl", &dir, name,
-                      (long)((MFS_S_IFREG | 0777) & ~curproc->umask),
+                      (long)((MFS_S_IFREG | 0777) & ~curproc->tk->umask),
                       (long)attr, &fc);
             made = 1;
         } else if (r == E_OK && create) {
@@ -946,7 +946,7 @@ long xfs_mkdir(const char *abs)
     if (r < 0)
         return r;
     r = xcall((void *)dir.fs->mkdir, "llw", &dir, name,
-              (long)((MFS_S_IFDIR | 0777) & ~curproc->umask));
+              (long)((MFS_S_IFDIR | 0777) & ~curproc->tk->umask));
     rel(&dir);
     return r;
 }

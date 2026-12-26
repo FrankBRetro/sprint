@@ -78,6 +78,8 @@ typedef signed char    schar;
  * Values follow the MiNT 1.x atarierr.h numbering.  If mintlib on your
  * toolchain maps any of these differently, change them here only. */
 #define ELOOP   -80L
+#define ETIMEDOUT -320L          /* these two as in MiNTnet */
+#define EAGAIN  -326L
 #define EPIPE   -81L
 #define EINTR  -128L
 

@@ -55,6 +55,7 @@
 #define TURN     20             /* ticks, if others are waiting for a processor */
 
 #define NF_RUNNING 37
+#define NF_HIGH  49              /* (0 or 1) memory beyond 2 GB, that the ROM does not know: where, how much */
 long nf_feature;                /* the native feature SPRINTTOMAC, or 0 */
 short smp_others;               /* how many there are ... */
 short smp_use;                  /* ... and may be used */
@@ -64,6 +65,7 @@ static struct cpu {
     ulong until;
     ulong since;
     ulong ticks;
+    short off;                  /* the user has switched it off */
 } cpu[SMP_MOST];
 ulong cpu0_user, cpu0_sys;
 
@@ -136,7 +138,11 @@ void smp_init(void)
         return;
     cookie_set(0x5F5F4E46UL /* __NF */, (ulong)&natfeats);
     /* who is running? For the windows that are layers there (host/layer.c) */
-    nf(NF_RUNNING, (long)&curproc, (long)&((struct proc *)0)->pid);
+    nf(NF_RUNNING, (long)&curproc, (long)&((struct proc *)0)->tgid);
+    sysconf_maxproc = MACPROC;
+    mem_moreregs(8L * MACPROC);
+    if (nf(NF_HIGH, 0, 0))
+        m_addalt(nf(NF_HIGH, 0, 0), nf(NF_HIGH, 1, 0));
     smp_others = nf(NF_COUNT, 0, 0);
     if (smp_others > SMP_MOST)
         smp_others = SMP_MOST;
@@ -155,8 +161,10 @@ static short alone(struct proc *p)
 {
     short i;
 
-    for (i = 0; i < p->nmem; i++)
-        if (p->mem[i].reg->links > 1 || (p->mem[i].reg->flags & M_FORKED))
+    if (p->tk->users > 1)
+        return 0;
+    for (i = 0; i < p->tk->nmem; i++)
+        if (p->tk->mem[i].reg->links > 1 || (p->tk->mem[i].reg->flags & M_FORKED))
             return 0;
     return 1;
 }
@@ -167,7 +175,7 @@ static short find(struct proc *p)
     short i, r = -1;
 
     for (i = 0; i < smp_use; i++) {
-        if (cpu[i].p)
+        if (cpu[i].p || cpu[i].off)
             continue;
         if (cpu[i].next == p)
             return i;
@@ -286,7 +294,7 @@ void smp_clock(void)
     for (i = 0; i < smp_others; i++) {
         c = &cpu[i];
         if (!c->p) {
-            if (i < smp_use && !c->next)
+            if (i < smp_use && !c->off && !c->next)
                 return;                 /* one is free */
             continue;
         }
@@ -307,6 +315,39 @@ void smp_clock(void)
     smp_recall(old->p);
 }
 
+/* Processor n (from 0) gets no programs any more, or gets some again; the one that
+ * it has comes back.  Returns those that are on, bit 0: the first one, ours. */
+long smp_set(short n, short on)
+{
+    long r = 1;
+    short i;
+    ushort sr = spl7();
+
+    if (n >= 0 && n < smp_others) {
+        cpu[n].off = !on;
+        if (!on) {
+            cpu[n].next = NULL;
+            if (cpu[n].p)
+                smp_recall(cpu[n].p);
+        }
+    }
+    for (i = 0; i < smp_use; i++)
+        if (!cpu[i].off)
+            r |= 2L << i;
+    spl(sr);
+    return r;
+}
+
+short smp_count(void)
+{
+    long on = smp_set(-1, 0);
+    short n = 0;
+
+    for (; on; on >>= 1)
+        n += on & 1;
+    return n;
+}
+
 void smp_recall(struct proc *p)
 {
     if (!p->away)
@@ -323,8 +364,8 @@ void smp_shared(struct mregion *r)
 
     for (i = 0; i < smp_others; i++) {
         p = cpu[i].p;
-        for (k = 0; p && k < p->nmem; k++)
-            if (p->mem[k].reg == r) {
+        for (k = 0; p && k < p->tk->nmem; k++)
+            if (p->tk->mem[k].reg == r) {
                 nf(NF_STOP, i, 0);
                 smp_recall(p);
                 break;

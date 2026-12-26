@@ -395,7 +395,8 @@ static int t_nice(void)
     n1 = Prenice((short)Pgetpid(), 5);
     n2 = Pnice(-5);
     note("nice %ld -> %ld -> %ld", n0, n1, n2);
-    return n1 == n0 + 5 && n2 == n0 ? PASS : FAIL;
+    /* the priority comes back, a word: the higher the nice value the less it is */
+    return (short)n1 == (short)n0 - 5 && (short)n2 == (short)n0 ? PASS : FAIL;
 }
 
 static int t_domain(void)

@@ -104,14 +104,14 @@ static long gen_pidfile(struct proc *p, const char *file, char *buf)
                 p->usrtime, p->systime, p->chusr, p->chsys,
                 20 - p->nice, p->nice);
         n = add(buf, n, "%lu %lu %lu\n",
-                p->start_tick, p->memused, (p->memused + 4095) / 4096);
+                p->start_tick, p->tk->memused, (p->tk->memused + 4095) / 4096);
         return n;
     }
     if (!kstricmp(file, "status")) {
         n = add(buf, n, "Name:\t%s\nState:\t%c\nPid:\t%d\nPPid:\t%d\n",
                 p->name, state_letter(p), p->pid, p->ppid);
         n = add(buf, n, "Uid:\t%d\t%d\nGid:\t%d\t%d\nVmSize:\t%ld kB\n",
-                p->uid, p->euid, p->gid, p->egid, p->memused / 1024);
+                p->uid, p->euid, p->gid, p->egid, p->tk->memused / 1024);
         return n;
     }
     if (!kstricmp(file, "cmdline")) {
@@ -120,13 +120,13 @@ static long gen_pidfile(struct proc *p, const char *file, char *buf)
         kmemcpy(buf, s, l);
         n = l;
         buf[n++] = 0;
-        if (p->base) {
-            short alen = (uchar)p->base->p_cmdlin[0];
+        if (p->tk->base) {
+            short alen = (uchar)p->tk->base->p_cmdlin[0];
             short i;
             if (alen > 125)
                 alen = 0;
             for (i = 1; i <= alen && n < KBUF - 2; i++) {
-                char c = p->base->p_cmdlin[i];
+                char c = p->tk->base->p_cmdlin[i];
                 if (c == ' ') {
                     if (n && buf[n - 1])
                         buf[n++] = 0;
@@ -148,7 +148,7 @@ static long gen_topfile(const char *file, char *buf)
         struct proc *p;
         short running = 0, total = 0;
         for (p = proclist; p; p = p->gnext) {
-            if (p->state == S_FREE)
+            if (p->state == S_FREE || p->state == S_ZOMBIE)
                 continue;
             total++;
             if (p->state == S_RUN || p->state == S_READY || p->away)
@@ -177,8 +177,8 @@ static long gen_topfile(const char *file, char *buf)
                    (idle_ticks % HZ) / 2);
     if (!kstricmp(file, "meminfo")) {
         extern long mem_total(void);
-        long n = add(buf, 0, "MemTotal: %ld kB\n", mem_total() / 1024);
-        return add(buf, n, "MemFree:  %ld kB\n", mem_total_free() / 1024);
+        long n = add(buf, 0, "MemTotal: %ld kB\n", (ulong)mem_total() / 1024);
+        return add(buf, n, "MemFree:  %ld kB\n", (ulong)mem_total_free() / 1024);
     }
     if (!kstricmp(file, "sched")) {
         extern ulong nswitches, nswaps, swap_bytes, swap_ticks;
@@ -192,8 +192,8 @@ static long gen_topfile(const char *file, char *buf)
         return mem_map(buf, KBUF);
     }
     if (!kstricmp(file, "version"))
-        return add(buf, 0, "%s %d.%d (%s), MiNT %d.%02d compatible\n",
-                   SPRINT_NAME, SPRINT_MAJOR, SPRINT_MINOR, SPRINT_PHASE,
+        return add(buf, 0, "%s %d.%d, MiNT %d.%02d compatible\n",
+                   SPRINT_NAME, SPRINT_MAJOR, SPRINT_MINOR,
                    mint_version >> 8, mint_version & 0xff);
     return EFILNF;
 }
@@ -376,4 +376,60 @@ long kernfs_open(const char *rest, short mode, struct fdesc **out)
     f->drv = 20;
     *out = f;
     return E_OK;
+}
+
+static void plist_fill(struct plist *l, struct proc *t, struct proc *p)
+{
+    short i;
+
+    kmemset(l, 0, sizeof(*l));
+    l->pid = t->pid;
+    l->tgid = p->pid;
+    l->ppid = p->ppid;
+    l->state = state_letter(t);
+    l->cpu = t->away ? t->away : t == curproc ? 0 : -1;
+    l->user = t->usrtime;
+    l->sys = t->systime;
+    l->nice = t->nice;
+    l->mem = t == p && t->state != S_ZOMBIE ? t->tk->memused : 0;
+    for (i = 0; i < 15 && t->name[i]; i++)
+        l->name[i] = t->name[i];
+}
+
+/*
+ * 0x1fe, for meters that look 20 times a second.  what 0: three longs for each
+ * processor: ticks in programs, in the kernel, idle.  what 1: a struct plist for each
+ * process and thread, a thread after its process.  Returns how many there are, at most
+ * 'max' of them in buf.
+ */
+long spr_list(short what, void *buf, short max)
+{
+    struct proc *p, *t;
+    struct plist *l = buf;
+    ulong v[3], *o = buf;
+    short n = 0, i;
+
+    if (what == 0) {
+        while (smp_info(n, &v[0], &v[1], &v[2])) {
+            if (n < max)
+                for (i = 0; i < 3; i++)
+                    *o++ = v[i];
+            n++;
+        }
+        return n;
+    }
+    if (what != 1)
+        return EINVFN;
+    for (p = proclist; p; p = p->gnext) {
+        if (p->leader)
+            continue;
+        if (n++ < max)
+            plist_fill(l++, p, p);
+        if (p->tk->users < 2)
+            continue;
+        for (t = proclist; t; t = t->gnext)
+            if (t->leader == p && n++ < max)
+                plist_fill(l++, t, p);
+    }
+    return n;
 }

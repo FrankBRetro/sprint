@@ -32,7 +32,7 @@ struct proc *proclist;
 struct proc *rootproc;
 struct proc *initproc;
 static short lastpid;
-long sysconf_maxproc = MAXPROC;
+long sysconf_maxproc = MAXPROC;  /* smp_init() */
 static short nprocs;
 
 static ulong get_usp(void)
@@ -47,21 +47,24 @@ void proc_init(void)
     struct proc *p = kcalloc(sizeof(struct proc));
     short i;
 
-    if (!p)
+    if (p)
+        p->tk = kcalloc(sizeof(struct task));
+    if (!p || !p->tk)
         panic("no memory for process 0");
     p->pid = 0;
+    p->tk->users = 1;
     p->state = S_RUN;
     p->kstack = (ulong *)boot_stack;
     p->systop = (ulong)boot_stack + 8192;
     p->syslo = p->systop - SYSSTACK_SIZE;
     p->sysbusy = 1;               /* always in the kernel, on boot_stack */
-    p->base = kbase;
-    p->curdrv = boot_drive;
-    p->umask = 0;
+    p->tk->base = kbase;
+    p->tk->curdrv = boot_drive;
+    p->tk->umask = 0;
     p->midiin = p->midiout = 3;
     kstrcpy(p->name, "SPRINT");
     for (i = 0; i < NSIG; i++)
-        p->sa[i].handler = SIG_DFL;
+        p->tk->sa[i].handler = SIG_DFL;
     proclist = p;
     rootproc = p;
     curproc = p;
@@ -87,34 +90,46 @@ static short new_pid(void)
     }
 }
 
-struct proc *proc_new(void)
+/* tk: of the program whose thread it will be, or NULL: a new process */
+static struct proc *make_proc(struct task *tk)
 {
     struct proc *p;
     ushort sr;
     short i;
 
-    if (nprocs >= MAXPROC)
+    if (nprocs >= sysconf_maxproc)
         return NULL;
     p = kcalloc(sizeof(struct proc));
     if (!p)
         return NULL;
     p->kstack = kmalloc(KSTACK_SIZE);
-    if (!p->kstack) {
+    p->tk = tk ? tk : kcalloc(sizeof(struct task));
+    if (!p->kstack || !p->tk) {
+        kfree(p->kstack);
+        if (!tk)
+            kfree(p->tk);
         kfree(p);
         return NULL;
     }
-    for (i = 0; i < NSIG; i++)
-        p->sa[i].handler = SIG_DFL;
+    p->tk->users++;
+    for (i = 0; !tk && i < NSIG; i++)
+        p->tk->sa[i].handler = SIG_DFL;
     p->state = S_STOP;            /* not runnable until set up */
     p->midiin = p->midiout = 3;
     p->start_tick = ticks;
+    p->vecs = tk ? NULL : vecs_get();     /* or NULL */
     sr = spl7();
-    p->pid = new_pid();
+    p->tgid = p->pid = new_pid();
     p->gnext = proclist;
     proclist = p;
     nprocs++;
     spl(sr);
     return p;
+}
+
+struct proc *proc_new(void)
+{
+    return make_proc(NULL);
 }
 
 struct proc *pid2proc(short pid)
@@ -136,24 +151,25 @@ static void inherit(struct proc *p, struct proc *parent)
     p->uid = parent->uid;  p->gid = parent->gid;
     p->euid = parent->euid; p->egid = parent->egid;
     p->nice = parent->nice;
-    p->umask = parent->umask;
+    p->tk->umask = parent->tk->umask;
     p->domain = parent->domain;
-    p->curdrv = parent->curdrv;
+    p->tk->curdrv = parent->tk->curdrv;
     p->logbase = parent == curproc ? V_BAS_AD : parent->logbase;
     p->vs = parent->vs;
+    p->intos = p->vs && p->vs->tos;
     if (p->vs && p->vs->tos)
         p->tosvs = p->vs;
     p->sigmask = parent->sigmask;
     p->lim_cpu = parent->lim_cpu;
-    p->lim_mem = parent->lim_mem;
-    p->lim_data = parent->lim_data;
+    p->tk->lim_mem = parent->tk->lim_mem;
+    p->tk->lim_data = parent->tk->lim_data;
     p->midiin = parent->midiin;
     p->midiout = parent->midiout;
     for (i = 0; i < NSIG; i++)
-        p->sa[i] = parent->sa[i];
+        p->tk->sa[i] = parent->tk->sa[i];
     for (i = 0; i < NDRIVES; i++)
-        if (parent->cwd[i])
-            p->cwd[i] = kstrdup(parent->cwd[i]);
+        if (parent->tk->cwd[i])
+            p->tk->cwd[i] = kstrdup(parent->tk->cwd[i]);
     kstrcpy(p->name, parent->name);
     kstrcpy(p->fname, parent->fname);
 }
@@ -198,7 +214,7 @@ void proc_setup_frame(struct proc *p, struct tframe *tf)
 void fork_child_start(void)
 {
     spl(0x2000);
-    if (curproc->nmem)
+    if (curproc->tk->nmem)
         mem_swap_in(curproc);
 }
 
@@ -287,8 +303,8 @@ void frame_report(void)
         kprintf("%04x%s", fdamage.around[i], (i & 7) == 7 ? "\r\n" : " ");
     for (p = proclist; p; p = p->gnext)
         kprintf(" pid %d %s: base %lx-%lx usp %lx kstack %lx frame %lx\r\n",
-                p->pid, p->name, (ulong)p->base,
-                p->base ? (ulong)p->base->p_hitpa : 0UL,
+                p->pid, p->name, (ulong)p->tk->base,
+                p->tk->base ? (ulong)p->tk->base->p_hitpa : 0UL,
                 p->ctx.usp, p->syslo, (ulong)p->wtf);
 }
 
@@ -310,11 +326,15 @@ void proc_free(struct proc *p)
     nprocs--;
     p->state = S_FREE;
     spl(sr);
-    for (i = 0; i < NDRIVES; i++)
-        kfree(p->cwd[i]);
-    kfree(p->env_copy);
+    if (!p->leader) {               /* the last one: do_exit() has waited for the others */
+        for (i = 0; i < NDRIVES; i++)
+            kfree(p->tk->cwd[i]);
+        kfree(p->tk->env_copy);
+        kfree(p->tk->mem);
+        kfree(p->tk);
+    }
+    kfree(p->vecs);
     kfree(p->mintview);
-    kfree(p->mem);
     if (p->kstack != (ulong *)boot_stack)
         kfree(p->kstack);
     kfree(p);
@@ -326,9 +346,240 @@ void reap_orphans(struct proc *self)
     struct proc *p, *n;
     for (p = proclist; p; p = n) {
         n = p->gnext;
-        if (p != self && p->state == S_ZOMBIE && p->ppid == 0)
+        if (p != self && p->state == S_ZOMBIE && p->ppid == 0 && !p->joined)
             proc_free(p);
     }
+}
+
+/* ---------- threads ----------
+ *
+ * A thread is a struct proc with the struct task of another one: it has registers,
+ * stacks, signals that it lets through, and times of its own; memory, files, folders
+ * and signal handlers are the program's.  The first one is the process for everybody
+ * else: Pwait(), U:\PROC and the AES do not see the others.
+ */
+
+/* p, the one that runs, is a thread and at its end */
+void thread_gone(struct proc *p, long value)
+{
+    ushort sr;
+    ulong stack = (ulong)p->tstack;
+
+    p->kpreempt = 0;
+    xfs_proc_gone(p);
+    msg_cancel(p);
+    sem_release_all(p);
+    if (stack)
+        m_free(stack);              /* it is on its kernel stack now */
+    sr = spl7();
+    p->tstack = NULL;
+    p->tosvs = NULL;
+    p->exitcode = value;
+    p->state = S_ZOMBIE;
+    p->alarm = 0;
+    p->tmo_when = 0;
+    if (p->detached || p->tk->ending)
+        p->ppid = 0;                /* reap_orphans() */
+    p->tk->users--;
+    wakeup(&p->tk->users);
+    sched_unready(p);
+    spl(sr);
+    klock_drop_dead(p);
+    schedule();
+    panic("thread %d scheduled", p->pid);
+}
+
+/* p, the first thread, ends: the others before it */
+static void threads_stop(struct proc *p)
+{
+    struct proc *q;
+    ushort sr = spl7();
+
+    p->sigpending = 0;
+    while (p->tk->users > 1) {
+        for (q = proclist; q; q = q->gnext)
+            if (q->leader == p && q->state != S_ZOMBIE)
+                post_sig(q, SIGKILL);
+        sleep(&p->tk->users, S_IOWAIT);
+    }
+    for (q = proclist; q; q = q->gnext)
+        if (q->leader == p) {
+            q->ppid = 0;            /* those that nobody has asked for */
+            q->leader = rootproc;   /* (only: not NULL) */
+        }
+    spl(sr);
+}
+
+/*
+ * A new thread: entry(arg), on a stack of 'size' bytes from 'stack' on; stack 0: we
+ * make one.  Returns its number, that is never the one of a process.
+ */
+long spr_thread(ulong entry, long arg, ulong stack, long size, long flags)
+{
+    extern void thread_end(void);
+    struct proc *c, *lead = curproc->leader ? curproc->leader : curproc;
+    struct task *tk = curproc->tk;
+    struct tframe tf;
+    ulong own = 0, *sp;
+    short i;
+
+    if (size < 512 || !entry || (entry & 1) || (stack & 1))
+        return ERANGE;
+    for (i = 0; i < tk->nmem; i++)
+        if (tk->mem[i].reg->flags & M_FORKED)
+            return EACCDN;          /* Pfork(): that memory is exchanged */
+    if (tk->ending)
+        return EACCDN;
+    if (!stack) {
+        size = (size + 15) & ~15L;
+        own = stack = (ulong)m_xalloc(size, (tk->base && (tk->base->p_flags & 6)) ? 3 : 0);
+        if (!stack)
+            return ENSMEM;
+    }
+    c = make_proc(tk);
+    if (!c) {
+        if (own)
+            m_free(own);
+        return ENSMEM;
+    }
+    c->tstack = (void *)own;
+    c->leader = lead;
+    c->tgid = lead->pid;
+    c->detached = (flags & THREAD_DETACHED) != 0;
+    c->ppid = lead->ppid;
+    c->pgrp = lead->pgrp;
+    c->uid = lead->uid;  c->gid = lead->gid;
+    c->euid = lead->euid; c->egid = lead->egid;
+    c->nice = curproc->nice;
+    c->domain = lead->domain;
+    c->logbase = V_BAS_AD;
+    c->vs = curproc->vs;
+    c->intos = lead->intos;
+    c->tosvs = curproc->tosvs;
+    c->sigmask = curproc->sigmask;
+    c->lim_cpu = lead->lim_cpu;
+    c->midiin = lead->midiin;
+    c->midiout = lead->midiout;
+    kstrcpy(c->name, lead->name);
+    kstrcpy(c->fname, lead->fname);
+
+    kmemset(&tf, 0, sizeof(tf));
+    tf.sr = curproc->tf->sr & 0x0700;
+    tf.pc = entry;
+    /* what a function may expect: a4 or a5 can be the base of its variables */
+    for (i = 0; i < 7; i++)
+        tf.a[i] = curproc->tf->a[i];
+    sp = (ulong *)((stack + size) & ~3UL);
+    *--sp = arg;
+    *--sp = (ulong)thread_end;      /* it may simply return */
+    proc_setup_frame(c, &tf);
+    c->ctx.usp = (ulong)sp;
+    c->state = S_STOP;
+    make_ready(c);
+    return c->pid;
+}
+
+long spr_thread_exit(long value)
+{
+    if (!curproc->leader)
+        do_exit(curproc, value & 0xffff);
+    thread_gone(curproc, value);
+    return 0;
+}
+
+/* ms: -1 for ever, 0 only looks (EAGAIN: it is still running) */
+long spr_thread_join(short tid, long *value, long ms)
+{
+    struct proc *p;
+    ulong end = ticks + MS2TICKS(ms);
+    ushort sr = spl7();
+    long r;
+
+    for (;;) {
+        p = pid2proc(tid);
+        if (!p || !p->leader || p->tk != curproc->tk || p == curproc || p->detached || (p->joined && p->joined != curproc->pid)) {
+            spl(sr);
+            return EIHNDL;
+        }
+        if (p->state == S_ZOMBIE)
+            break;
+        p->joined = curproc->pid;
+        if (ms == 0 || (ms > 0 && (long)(end - ticks) <= 0)) {
+            p->joined = 0;
+            spl(sr);
+            return ms ? ETIMEDOUT : EAGAIN;
+        }
+        r = ms < 0 ? sleep(&p->tk->users, S_WAIT) : sleep_timeout(&p->tk->users, end - ticks);
+        if (r == EINTR) {
+            if ((p = pid2proc(tid)) != NULL && p->joined == curproc->pid)
+                p->joined = 0;
+            spl(sr);
+            return EINTR;
+        }
+    }
+    r = p->exitcode;
+    spl(sr);
+    if (value)
+        *value = r;
+    proc_free(p);
+    return E_OK;
+}
+
+long spr_thread_self(void)
+{
+    return curproc->pid;
+}
+
+/*
+ * Wait as long as *addr is what the caller has seen there: locks, conditions and
+ * semaphores can be made of this, and only have to come here if there is something to
+ * wait for.  ms: -1 for ever.  E_OK: spr_wakeup(), or perhaps nothing: look again.
+ * EAGAIN: it was something else already.
+ */
+long spr_wait(long *addr, long expected, long ms)
+{
+    ushort sr = spl7();
+    long r;
+
+    if ((ulong)addr & 1) {
+        spl(sr);
+        return ERANGE;
+    }
+    if (*addr != expected) {
+        spl(sr);
+        return EAGAIN;
+    }
+    if (ms == 0) {
+        spl(sr);
+        return ETIMEDOUT;
+    }
+    r = ms < 0 ? sleep(addr, S_WAIT) : sleep_timeout(addr, MS2TICKS(ms));
+    if (r != EINTR)
+        r = ms >= 0 && curproc->timed_out ? ETIMEDOUT : E_OK;
+    spl(sr);
+    return r;
+}
+
+/* wakes n of those that wait there, the ones that wait longest first; how many it were */
+long spr_wakeup(long *addr, long n)
+{
+    struct proc *p, *old;
+    long r = 0;
+    ushort sr = spl7();
+
+    while (r < n) {
+        old = NULL;
+        for (p = proclist; p; p = p->gnext)
+            if (p->state == S_WAIT && p->wchan == (void *)addr
+                && (!old || (long)(p->ready_at - old->ready_at) < 0))
+                old = p;
+        if (!old)
+            break;
+        wakeup_proc(old);
+        r++;
+    }
+    spl(sr);
+    return r;
 }
 
 void do_exit(struct proc *p, long code)
@@ -336,12 +587,29 @@ void do_exit(struct proc *p, long code)
     struct proc *q, *parent, *vforker = NULL;
     ushort sr;
 
+    if (p->leader) {                /* a thread has said Pterm(), or crashed */
+        if (!p->tk->ending) {
+            p->tk->ending = 1;
+            p->tk->code = code;
+            post_sig(p->leader, SIGKILL);
+        }
+        thread_gone(p, code);
+    }
+    if (p->tk->ending) {
+        code = p->tk->code;
+    } else {                        /* the others die now: not their code */
+        p->tk->ending = 1;
+        p->tk->code = code;
+    }
+    threads_stop(p);
     kdebug(2, "pid %d (%s) exits, code %ld", p->pid, p->name, code);
     /* never preempted from here on: once it is a zombie it is off the
      * run queue, and must still get to wake its parent */
     p->kpreempt = 0;
     if (p->tosvs)
         tos_exit(p);
+    else
+        vecs_repair(p);
     close_all_fds(p, 0);
     xfs_proc_gone(p);
     msg_cancel(p);
@@ -362,7 +630,7 @@ void do_exit(struct proc *p, long code)
      * that is the AES, which never waits for them, and each zombie keeps
      * its kernel stack (12 KB). */
     for (q = proclist; q; q = q->gnext) {
-        if (q->ppid == p->pid && q != p) {
+        if (q->ppid == p->pid && q != p && !q->leader) {
             q->ppid = 0;
         }
     }
@@ -415,10 +683,10 @@ long p_term0(void)
 long p_termres(long keep, short code)
 {
     short i;
-    struct basepage *b = curproc->base;
+    struct basepage *b = curproc->tk->base;
 
-    for (i = 0; i < curproc->nmem; i++)
-        curproc->mem[i].reg->flags |= M_KEEP;
+    for (i = 0; i < curproc->tk->nmem; i++)
+        curproc->tk->mem[i].reg->flags |= M_KEEP;
     if (b && keep > 0)
         m_shrink((ulong)b, keep);
     do_exit(curproc, (long)(ushort)code);
@@ -429,7 +697,7 @@ long p_termres(long keep, short code)
 
 static short wait_match(struct proc *c, short pid)
 {
-    if (c->ppid != curproc->pid || c->state == S_FREE)
+    if (c->leader || c->ppid != curproc->tgid || c->state == S_FREE)
         return 0;
     if (pid == -1)
         return 1;
@@ -511,8 +779,9 @@ static struct proc *clone_proc(long *err)
         *err = ENSMEM;
         return NULL;
     }
-    inherit(c, curproc);
-    c->base = curproc->base;
+    inherit(c, curproc->leader ? curproc->leader : curproc);
+    c->sigmask = curproc->sigmask;
+    c->tk->base = curproc->tk->base;
     copy_fds(curproc, c);
     tf = *curproc->tf;
     tf.d[0] = 0;                     /* child sees 0 */
@@ -527,8 +796,11 @@ static struct proc *clone_proc(long *err)
 long p_fork(void)
 {
     long err;
-    struct proc *c = clone_proc(&err);
+    struct proc *c;
 
+    if (curproc->tk->users > 1)     /* the others need that memory at the same time */
+        return EACCDN;
+    c = clone_proc(&err);
     if (!c)
         return err;
     err = mem_fork_copy(curproc, c);
@@ -552,8 +824,8 @@ long p_vfork(void)
 
     if (!c)
         return err;
-    for (i = 0; i < curproc->nmem; i++) {
-        if (mem_attach(c, curproc->mem[i].reg) < 0) {
+    for (i = 0; i < curproc->tk->nmem; i++) {
+        if (mem_attach(c, curproc->tk->mem[i].reg) < 0) {
             close_all_fds(c, 0);
             mem_release_all(c);
             proc_free(c);
@@ -561,7 +833,7 @@ long p_vfork(void)
         }
     }
     kdebug(3, "Pvfork: pid %d runs in pid %d's memory (%d regions)",
-           c->pid, curproc->pid, c->nmem);
+           c->pid, curproc->pid, c->tk->nmem);
     sr = spl7();
     c->vfork_parent = curproc;
     curproc->vfork_child = c;
@@ -574,8 +846,8 @@ long p_vfork(void)
 
 /* ---------- simple queries ---------- */
 
-long p_getpid(void)  { return curproc->pid; }
-long p_getppid(void) { return curproc->ppid; }
+long p_getpid(void)  { return curproc->tgid; }
+long p_getppid(void) { return curproc->leader ? curproc->leader->ppid : curproc->ppid; }
 long p_getpgrp(void) { return curproc->pgrp; }
 long p_getuid(void)  { return curproc->uid; }
 long p_getgid(void)  { return curproc->gid; }
@@ -618,7 +890,7 @@ static long do_nice(struct proc *p, short delta)
     if (n < -20) n = -20;
     if (n > 20) n = 20;
     p->nice = n;
-    return n;
+    return -n & 0xffff;         /* the priority, as MiNT: more is more urgent */
 }
 
 long p_nice(short delta)
@@ -652,8 +924,8 @@ long p_domain(short d)
 
 long p_umask(short m)
 {
-    short old = curproc->umask;
-    curproc->umask = m & 0777;
+    short old = curproc->tk->umask;
+    curproc->tk->umask = m & 0777;
     return old;
 }
 
@@ -665,7 +937,7 @@ long p_rusage(long *r)
     r[1] = TICKS2MS(curproc->usrtime);
     r[2] = TICKS2MS(curproc->chsys);
     r[3] = TICKS2MS(curproc->chusr);
-    r[4] = curproc->memused;
+    r[4] = curproc->tk->memused;
     r[5] = r[6] = r[7] = 0;
     return E_OK;
 }
@@ -675,8 +947,8 @@ long p_setlimit(short lim, long val)
     long *l, old;
     switch (lim) {
     case 1: l = &curproc->lim_cpu; break;
-    case 2: l = &curproc->lim_mem; break;
-    case 3: l = &curproc->lim_data; break;
+    case 2: l = &curproc->tk->lim_mem; break;
+    case 3: l = &curproc->tk->lim_data; break;
     default: return EINVFN;
     }
     old = *l;
@@ -693,7 +965,7 @@ long s_ysconf(short n)
     case 1:  return 126;           /* Pexec command line length    */
     case 2:  return MAX_OPEN;      /* open files per process       */
     case 3:  return 0;             /* supplementary groups         */
-    case 4:  return MAXPROC;       /* processes per user           */
+    case 4:  return sysconf_maxproc;       /* processes per user           */
     default: return EINVFN;
     }
 }

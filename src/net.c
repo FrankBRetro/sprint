@@ -40,10 +40,8 @@
 #define EAFNOSUPPORT -309L
 #define ENOTSOCK     -300L
 #define ENOTCONN     -318L
-#define ETIMEDOUT    -320L
 #define EALREADY     -324L
 #define EINPROGRESS  -325L
-#define EAGAIN       -326L
 
 #define NF_NET   96
 #define MSG_DONTWAIT 0x80

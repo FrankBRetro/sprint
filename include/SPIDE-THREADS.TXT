@@ -1,0 +1,65 @@
+THREADS UNDER SPRINT: A NOTE FOR SPIDE
+======================================
+
+SpriNT has threads now, on the ST, STE and Falcon as on SpriNTtoMac.  TOS,
+MultiTOS and MagiC have none, so a program must also work without them.
+
+The files (MIT licence, copy them into SpIDE's library):
+
+  include/sprthrd.h    the calls, and what each one does
+  include/sprthrd.S    the traps, and a swap that works on the 68000
+  include/sprthrd.c    mutex, condition, semaphore, message to the first thread
+
+They are written for GCC with 32-bit int.  For SpIDE's own compiler the .S has
+to be adapted if an int is 16 bits there: the tid of spr_thread_join() is then
+one word on the stack and not two.  Everything else is a long or a pointer.  The calls themselves:
+
+  GEMDOS 0x1f8  spr_thread(long entry, long arg, long stack, long size,
+                           long flags)         -> number, or an error < 0
+  GEMDOS 0x1f9  spr_thread_exit(long value)
+  GEMDOS 0x1fa  spr_thread_join(short tid, long *value, long ms)
+  GEMDOS 0x1fb  spr_thread_self(void)          -> -32 where there are none
+  GEMDOS 0x1fc  spr_wait(long *addr, long expected, long ms)
+  GEMDOS 0x1fd  spr_wakeup(long *addr, long n)
+
+THE RULES
+
+- The first thread has the windows, menus and dialogs, and does the drawing.
+  Another one calculates, reads, writes, waits for the network.
+- When it has something to say: thr_message(ap_id, msg), a normal AES message
+  of 8 words.  The first one gets it from evnt_multi() like WM_REDRAW.
+  Use a number of your own, from 0x7000 on.
+- A thread must not use the AES and VDI bindings that keep their arrays in
+  static memory: the first thread uses the same ones.
+- The C library is shared as well.  malloc(), stdio and anything with a static
+  buffer (strtok, sprintf of some libraries) need one mutex around them, or
+  SpIDE's library takes it itself when thr_there() is true and there is more
+  than one thread.  Malloc(), Fread(), Fwrite() of GEMDOS need none.
+- The stack: 4 KB at least, 8 KB with sprintf or floating point.
+- When the first thread ends, all end; exit() in any of them ends the program.
+  Before that, tell the others to stop, and join them.
+- No Pfork() while there is more than one.  Pexec() and Pvfork() work.
+
+A THREAD CONTROL, as in Delphi or Visual Basic (BackgroundWorker):
+
+  properties   Running (read only), Progress, Stack
+  methods      Start(arg), Cancel, Report(percent), Wait
+  events       OnWork      runs in the thread; must look at Cancelled
+               OnProgress  runs in the first thread, after Report()
+               OnDone      runs in the first thread, when OnWork has returned
+
+  Start        spr_thread() with a small function that calls OnWork and then
+               sends the message "done, control n"
+  Report       sends "progress, control n, percent"; skip it when the last one
+               has not been handled yet (a flag), as only 8 messages fit and
+               the thread waits when they are full
+  main loop    a message with your number: find the control, run its event
+  OnDone       after spr_thread_join(tid, &value, THR_FOREVER), or the thread
+               stays there as a finished one
+  Close        of the window: Cancel, then join, then free the control
+
+  Without threads (thr_there() is 0): Start calls OnWork at once, with the bee
+  as the mouse pointer, and Report calls OnProgress directly.  The same
+  program then runs under TOS; it only does not answer while it works.
+
+tests/thraes.c is a complete example: eight threads that send messages.

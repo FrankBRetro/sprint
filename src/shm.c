@@ -151,8 +151,8 @@ static long shm_ioctl(struct fdesc *f, short cmd, void *arg)
         short i;
         if (!s->reg)
             return 0;
-        for (i = 0; i < curproc->nmem; i++)
-            if (curproc->mem[i].reg == s->reg)
+        for (i = 0; i < curproc->tk->nmem; i++)
+            if (curproc->tk->mem[i].reg == s->reg)
                 return (long)s->reg->base;  /* already mapped */
         if (mem_attach(curproc, s->reg) < 0)
             return 0;

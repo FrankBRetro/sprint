@@ -49,6 +49,7 @@
 #define PR_SYSLO   344
 #define PR_SYSTOP  348
 #define PR_SYSBUSY 352
+#define PR_OLDSSP  354
 #define SYSSTACK_SIZE 4096
 
 #endif

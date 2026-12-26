@@ -95,7 +95,7 @@ struct fdesc *getfd(struct proc *p, short h)
 {
     if (h < MIN_HANDLE || h >= MAX_OPEN)
         return NULL;
-    return p->fd[IDX(h)];
+    return p->tk->fd[IDX(h)];
 }
 
 long setfd(struct proc *p, short h, struct fdesc *f)
@@ -103,11 +103,11 @@ long setfd(struct proc *p, short h, struct fdesc *f)
     struct fdesc *old;
     if (h < MIN_HANDLE || h >= MAX_OPEN)
         return EIHNDL;
-    old = p->fd[IDX(h)];
-    p->fd[IDX(h)] = f;
-    p->fdflags[IDX(h)] = 0;
+    old = p->tk->fd[IDX(h)];
+    p->tk->fd[IDX(h)] = f;
+    p->tk->fdflags[IDX(h)] = 0;
     if (old)
-        fdesc_put(old, p->pid);
+        fdesc_put(old, p->tgid);
     return E_OK;
 }
 
@@ -115,7 +115,7 @@ long fd_alloc(struct proc *p, short min)
 {
     short h;
     for (h = min; h < MAX_OPEN; h++)
-        if (!p->fd[IDX(h)])
+        if (!p->tk->fd[IDX(h)])
             return h;
     return ENHNDL;
 }
@@ -124,10 +124,10 @@ void copy_fds(struct proc *from, struct proc *to)
 {
     short i;
     for (i = 0; i < NHANDLES; i++) {
-        to->fd[i] = from->fd[i];
-        to->fdflags[i] = from->fdflags[i];
-        if (to->fd[i])
-            fdesc_get(to->fd[i]);
+        to->tk->fd[i] = from->tk->fd[i];
+        to->tk->fdflags[i] = from->tk->fdflags[i];
+        if (to->tk->fd[i])
+            fdesc_get(to->tk->fd[i]);
     }
 }
 
@@ -135,27 +135,27 @@ void close_all_fds(struct proc *p, short cloexec_only)
 {
     short i;
     for (i = 0; i < NHANDLES; i++) {
-        struct fdesc *f = p->fd[i];
+        struct fdesc *f = p->tk->fd[i];
         if (!f)
             continue;
-        if (cloexec_only && !(p->fdflags[i] & FD_CLOEXEC))
+        if (cloexec_only && !(p->tk->fdflags[i] & FD_CLOEXEC))
             continue;
-        p->fd[i] = NULL;
-        p->fdflags[i] = 0;
-        fdesc_put(f, p->pid);
+        p->tk->fd[i] = NULL;
+        p->tk->fdflags[i] = 0;
+        fdesc_put(f, p->tgid);
     }
 }
 
 void file_init(struct proc *p0)
 {
-    p0->fd[IDX(-1)] = con_fdesc(2);
-    p0->fd[IDX(-2)] = con_fdesc(1);
-    p0->fd[IDX(-3)] = con_fdesc(0);
-    p0->fd[IDX(-4)] = con_fdesc(3);
-    p0->fd[IDX(-5)] = con_fdesc(3);
-    p0->fd[IDX(0)] = con_fdesc(2);
-    p0->fd[IDX(1)] = con_fdesc(2);
-    p0->fd[IDX(2)] = con_fdesc(2);
+    p0->tk->fd[IDX(-1)] = con_fdesc(2);
+    p0->tk->fd[IDX(-2)] = con_fdesc(1);
+    p0->tk->fd[IDX(-3)] = con_fdesc(0);
+    p0->tk->fd[IDX(-4)] = con_fdesc(3);
+    p0->tk->fd[IDX(-5)] = con_fdesc(3);
+    p0->tk->fd[IDX(0)] = con_fdesc(2);
+    p0->tk->fd[IDX(1)] = con_fdesc(2);
+    p0->tk->fd[IDX(2)] = con_fdesc(2);
 }
 
 /* ---------------- paths ---------------- */
@@ -314,7 +314,7 @@ static long make_abs0(const char *in, char *out)
         drv = ktoupper(in[0]) - 'A';
         s = in + 2;
     } else {
-        drv = curproc->curdrv;
+        drv = curproc->tk->curdrv;
         s = in;
     }
     if (drv < 0 || drv >= NDRIVES)
@@ -322,8 +322,8 @@ static long make_abs0(const char *in, char *out)
 
     tmp[0] = 0;
     if (!is_sep(*s)) {
-        if (curproc->cwd[drv])
-            kstrcpy(tmp, curproc->cwd[drv]);
+        if (curproc->tk->cwd[drv])
+            kstrcpy(tmp, curproc->tk->cwd[drv]);
         kstrcat(tmp, "\\");
     }
     n = (short)kstrlen(tmp);
@@ -556,16 +556,16 @@ long d_lock(short mode, short drv)
     if (drv < 0 || drv >= NDRIVES)
         return EDRIVE;
     if (mode & 1) {
-        if (dlocked[drv] && dlocked[drv] != curproc->pid + 1)
+        if (dlocked[drv] && dlocked[drv] != curproc->tgid + 1)
             return ELOCKED;
         for (p = proclist; p; p = p->gnext)
             for (i = 0; i < NHANDLES; i++)
-                if (p->fd[i] && p->fd[i]->drv == drv)
+                if (p->tk->fd[i] && p->tk->fd[i]->drv == drv)
                     return EACCDN;
-        dlocked[drv] = curproc->pid + 1;
+        dlocked[drv] = curproc->tgid + 1;
         return E_OK;
     }
-    if (dlocked[drv] != curproc->pid + 1)
+    if (dlocked[drv] != curproc->tgid + 1)
         return ENSLOCK;
     dlocked[drv] = 0;
     return E_OK;
@@ -574,7 +574,7 @@ long d_lock(short mode, short drv)
 static long drive_ok(short drv)
 {
     if (drv >= 0 && drv < NDRIVES && dlocked[drv] &&
-        dlocked[drv] != curproc->pid + 1)
+        dlocked[drv] != curproc->tgid + 1)
         return ELOCKED;
     return E_OK;
 }
@@ -600,11 +600,11 @@ static long install(struct fdesc *f)
 {
     long h = fd_alloc(curproc, 6);
     if (h < 0) {
-        fdesc_put(f, curproc->pid);
+        fdesc_put(f, curproc->tgid);
         return h;
     }
-    curproc->fd[IDX(h)] = f;
-    curproc->fdflags[IDX(h)] = 0;
+    curproc->tk->fd[IDX(h)] = f;
+    curproc->tk->fdflags[IDX(h)] = 0;
     return h;
 }
 
@@ -631,12 +631,12 @@ static long file_in_use(const char *abs)
 
     for (p = proclist; p; p = p->gnext)
         for (i = 0; p != curproc && i < NHANDLES; i++)
-            if (is_file(p->fd[i], abs))
+            if (is_file(p->tk->fd[i], abs))
                 return EACCDN;
     if (xfs_drive(abs[0] - 'A'))
         return E_OK;
     for (i = 0; i < NHANDLES; i++) {
-        f = curproc->fd[i];
+        f = curproc->tk->fd[i];
         if (is_file(f, abs) && f->ops == &tos_ops) {
             tos_close(f, 0);
             f->ops = &gone_ops;
@@ -660,7 +660,7 @@ static long share_file(const char *abs, short writes, struct tosfile **tp)
 
     for (p = proclist; p; p = p->gnext)
         for (i = 0; i < NHANDLES; i++) {
-            f = p->fd[i];
+            f = p->tk->fd[i];
             if (!is_file(f, abs) || f->ops != &tos_ops)
                 continue;
             if (!first)
@@ -677,10 +677,10 @@ static long share_file(const char *abs, short writes, struct tosfile **tp)
     if (t) {
         for (p = proclist; p; p = p->gnext)
             for (i = 0; i < NHANDLES; i++)
-                if (is_file(p->fd[i], abs) && p->fd[i]->data == t) {
+                if (is_file(p->tk->fd[i], abs) && p->tk->fd[i]->data == t) {
                     t->links++;
                     *tp = t;
-                    return p->fd[i]->rom;
+                    return p->tk->fd[i]->rom;
                 }
     }
 
@@ -698,7 +698,7 @@ static long share_file(const char *abs, short writes, struct tosfile **tp)
     }
     for (p = proclist; p; p = p->gnext)
         for (i = 0; i < NHANDLES; i++) {
-            f = p->fd[i];
+            f = p->tk->fd[i];
             if (!is_file(f, abs) || f->ops != &tos_ops || f->data)
                 continue;
             f->pos = rom_dos("wlww", 0x42, 0L, f->rom, 1);
@@ -863,12 +863,12 @@ long f_close(short h)
 
     if (!f)
         return EIHNDL;
-    curproc->fd[IDX(h)] = NULL;
-    curproc->fdflags[IDX(h)] = 0;
-    fdesc_put(f, curproc->pid);
+    curproc->tk->fd[IDX(h)] = NULL;
+    curproc->tk->fdflags[IDX(h)] = 0;
+    fdesc_put(f, curproc->tgid);
     /* TOS semantics: closing a standard handle reverts it to the console */
     if (h >= 0 && h <= 2 && curproc->domain == 0)
-        curproc->fd[IDX(h)] = con_fdesc(2);
+        curproc->tk->fd[IDX(h)] = con_fdesc(2);
     return E_OK;
 }
 
@@ -950,8 +950,8 @@ long f_dup(short h)
     if (n < 0)
         return n;
     fdesc_get(f);
-    curproc->fd[IDX(n)] = f;
-    curproc->fdflags[IDX(n)] = 0;
+    curproc->tk->fd[IDX(n)] = f;
+    curproc->tk->fdflags[IDX(n)] = 0;
     return n;
 }
 
@@ -1053,7 +1053,7 @@ static struct flk *flock_conflict(struct fdesc *f, long start, long len)
     short i;
     for (i = 0; i < NFLOCK; i++) {
         struct flk *k = &flocks[i];
-        if (k->f && k->pid != curproc->pid &&
+        if (k->f && k->pid != curproc->tgid &&
             (k->f == f || (k->f->name && f->name && !kstricmp(k->f->name, f->name))) &&
             overlap(k->start, k->len, start, len))
             return k;
@@ -1086,7 +1086,7 @@ static long lock_range(struct fdesc *f, long start, long len, short wait)
                 return ENSLOCK;
             }
             flocks[i].f = f;
-            flocks[i].pid = curproc->pid;
+            flocks[i].pid = curproc->tgid;
             flocks[i].start = start;
             flocks[i].len = len;
             spl(sr);
@@ -1108,7 +1108,7 @@ static long unlock_range(struct fdesc *f, long start, long len)
 {
     short i;
     for (i = 0; i < NFLOCK; i++) {
-        if (flocks[i].f == f && flocks[i].pid == curproc->pid &&
+        if (flocks[i].f == f && flocks[i].pid == curproc->tgid &&
             flocks[i].start == start && flocks[i].len == len) {
             flocks[i].f = NULL;
             wakeup(&flock_chan);
@@ -1152,13 +1152,13 @@ long f_cntl(short h, long arg, short cmd)
         if (n < 0)
             return n;
         fdesc_get(f);
-        curproc->fd[IDX(n)] = f;
-        curproc->fdflags[IDX(n)] = 0;
+        curproc->tk->fd[IDX(n)] = f;
+        curproc->tk->fdflags[IDX(n)] = 0;
         return n;
     case F_GETFD:
-        return curproc->fdflags[IDX(h)];
+        return curproc->tk->fdflags[IDX(h)];
     case F_SETFD:
-        curproc->fdflags[IDX(h)] = (uchar)arg;
+        curproc->tk->fdflags[IDX(h)] = (uchar)arg;
         return E_OK;
     case F_GETFL:
         return f->flags;
@@ -1496,7 +1496,7 @@ long d_delete(const char *n)
     /* refuse to remove somebody's current directory */
     for (p = proclist; p; p = p->gnext)
         for (i = 0; i < NDRIVES; i++)
-            if (p->cwd[i] && i == abs[0] - 'A' && !kstricmp(p->cwd[i], abs + 2))
+            if (p->tk->cwd[i] && i == abs[0] - 'A' && !kstricmp(p->tk->cwd[i], abs + 2))
                 return EACCDN;
     klock();
     r = xfs_drive(abs[0] - 'A') ? xfs_rmdir(abs) : rom_dos("wl", 0x3a, abs);
@@ -1514,13 +1514,13 @@ static long drvmap(void)
 long d_setdrv(short d)
 {
     if (d >= 0 && d < NDRIVES && (drvmap() & (1L << d)))
-        curproc->curdrv = d;
+        curproc->tk->curdrv = d;
     return drvmap();
 }
 
 long d_getdrv(void)
 {
-    return curproc->curdrv;
+    return curproc->tk->curdrv;
 }
 
 static long is_dir(const char *abs)
@@ -1559,20 +1559,20 @@ long d_setpath(const char *path)
     if (!is_dir(abs))
         return EPTHNF;
     drv = abs[0] - 'A';
-    old = curproc->cwd[drv];
-    curproc->cwd[drv] = abs[3] ? kstrdup(abs + 2) : NULL;
+    old = curproc->tk->cwd[drv];
+    curproc->tk->cwd[drv] = abs[3] ? kstrdup(abs + 2) : NULL;
     kfree(old);
     return E_OK;
 }
 
 long d_getcwd(char *buf, short d, short len)
 {
-    short drv = d ? d - 1 : curproc->curdrv;
+    short drv = d ? d - 1 : curproc->tk->curdrv;
     const char *c;
 
     if (drv < 0 || drv >= NDRIVES)
         return EDRIVE;
-    c = curproc->cwd[drv] ? curproc->cwd[drv] : "";
+    c = curproc->tk->cwd[drv] ? curproc->tk->cwd[drv] : "";
     if (kstrlen(c) + 1 > len)
         return ERANGE;
     kstrcpy(buf, c);
@@ -1586,11 +1586,11 @@ long d_getpath(char *buf, short d)
 
 long d_free(long *buf, short d)
 {
-    short drv = d ? d - 1 : curproc->curdrv;
+    short drv = d ? d - 1 : curproc->tk->curdrv;
     long tmp[4], r;
 
     if (drv == U_DRV) {
-        const char *cwd = curproc->cwd[U_DRV];
+        const char *cwd = curproc->tk->cwd[U_DRV];
 
         while (cwd && *cwd == '\\')
             cwd++;
@@ -1598,8 +1598,8 @@ long d_free(long *buf, short d)
         if (cwd && !kstrnicmp(cwd, "PROC", 4) && (!cwd[4] || cwd[4] == '\\')) {
             /* as on MiNT, in U:\PROC this is the free memory: the MultiTOS
              * desktop shows it as "System Free Memory" */
-            buf[0] = mem_total_free() / 512;
-            buf[1] = mem_total() / 512;
+            buf[0] = (ulong)mem_total_free() / 512;
+            buf[1] = (ulong)mem_total() / 512;
             buf[3] = 1;
         } else {
             buf[0] = 0; buf[1] = 1; buf[3] = 2;
@@ -1798,7 +1798,7 @@ static long snext_into(uchar *dta)
 
 long f_sfirst(const char *spec, short attr)
 {
-    uchar *dta = (uchar *)curproc->base->p_dta;
+    uchar *dta = (uchar *)curproc->tk->base->p_dta;
     if (!dta)
         return EINTRN;
     return sfirst_into(spec, attr, dta);
@@ -1806,7 +1806,7 @@ long f_sfirst(const char *spec, short attr)
 
 long f_snext(void)
 {
-    uchar *dta = (uchar *)curproc->base->p_dta;
+    uchar *dta = (uchar *)curproc->tk->base->p_dta;
     if (!dta)
         return EINTRN;
     return snext_into(dta);
@@ -1814,13 +1814,13 @@ long f_snext(void)
 
 long f_setdta(char *dta)
 {
-    curproc->base->p_dta = dta;
+    curproc->tk->base->p_dta = dta;
     return E_OK;
 }
 
 long f_getdta(void)
 {
-    return (long)curproc->base->p_dta;
+    return (long)curproc->tk->base->p_dta;
 }
 
 /* ---------------- Fxattr ---------------- */

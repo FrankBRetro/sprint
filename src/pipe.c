@@ -357,7 +357,7 @@ static long tty_jobctl(struct pipe *p, short sig)
         p->pgrp = me->pgrp;
         return 0;
     }
-    if (me->sa[sig].handler == SIG_IGN || (me->sigmask & (1UL << sig)))
+    if (me->tk->sa[sig].handler == SIG_IGN || (me->sigmask & (1UL << sig)))
         return sig == SIGTTIN ? EACCDN : 0;
     killgroup(me->pgrp, sig);
     return EINTR;
@@ -549,7 +549,7 @@ static void trace_data(const char *what, struct pipe *p, const char *buf, long n
         hex[k++] = ' ';
     }
     hex[k] = 0;
-    kdebug(4, "%d: %s %s %ld: %s%s", curproc->pid, what,
+    kdebug(4, "%d: %s %s %ld: %s%s", curproc->tgid, what,
            p->named ? p->name : "(pipe)", n, hex, n > 12 ? "..." : "");
 }
 
@@ -622,19 +622,19 @@ static long pipe_ioctl(struct fdesc *f, short cmd, void *arg)
             (((ushort)cmd >> 8) != 'T'))
             return EINVFN;
         p->tty = 1;
-        kdebug(2, "%d: U:\\PIPE\\%s is now a terminal", curproc->pid, p->name);
+        kdebug(2, "%d: U:\\PIPE\\%s is now a terminal", curproc->tgid, p->name);
     }
     if (debug_level >= 3) {
         const uchar *a = (const uchar *)arg;
         if (cmd == TIOCSETN)
-            kdebug(3, "%d: %s TIOCSETN erase %x kill %x flags %x", curproc->pid,
+            kdebug(3, "%d: %s TIOCSETN erase %x kill %x flags %x", curproc->tgid,
                    p->name, a[2], a[3], ((struct sgttyb *)arg)->sg_flags);
         else if (cmd == TIOCSETC || cmd == TIOCSLTC)
-            kdebug(3, "%d: %s %s %x %x %x %x %x %x", curproc->pid, p->name,
+            kdebug(3, "%d: %s %s %x %x %x %x %x %x", curproc->tgid, p->name,
                    cmd == TIOCSETC ? "TIOCSETC" : "TIOCSLTC",
                    a[0], a[1], a[2], a[3], a[4], a[5]);
         else
-            kdebug(4, "%d: %s tty ioctl %x", curproc->pid, p->name, cmd);
+            kdebug(4, "%d: %s tty ioctl %x", curproc->tgid, p->name, cmd);
     }
     switch (cmd) {
     case TIOCGETP:  *(struct sgttyb *)arg = p->sg;  return E_OK;
@@ -829,7 +829,7 @@ long f_pipe(short *fds)
     w = r ? end_new(p, 0, O_WRONLY) : NULL;
     if (!w) {
         if (r)
-            fdesc_put(r, curproc->pid);     /* frees the pipe */
+            fdesc_put(r, curproc->tgid);     /* frees the pipe */
         else
             kfree(p);
         return ENSMEM;
@@ -986,6 +986,6 @@ short kalert(const char *msg)
         n = 0;
     else if (PIPESIZ - q->count >= n)
         pipe_write_nb(f, buf, n);
-    fdesc_put(f, curproc->pid);
+    fdesc_put(f, curproc->tgid);
     return n != 0;
 }

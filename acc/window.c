@@ -24,10 +24,10 @@ static SETTINGS now, before;
 /*
  * Until the user saves others, with 16 colours or more: grey, for the 3D look of
  * the AES.  Surfaces light grey; the border of the active window black, of the
- * others dark grey with white text.
+ * others dark grey, with text in the same colour.
  */
 #define ACTIVE  0x1178
-#define BEHIND  0x9078
+#define BEHIND  0x9978
 static const SETTINGS grey =
 {
     MAGIC,
@@ -37,7 +37,7 @@ static const SETTINGS grey =
         /* vbar, up, down, vslide, velev, hbar, left, right, hslide, helev */
           ACTIVE, ACTIVE, ACTIVE, 0x1179, ACTIVE, ACTIVE, ACTIVE, ACTIVE, 0x1179, ACTIVE },
         { BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, BEHIND, 0x8068, BEHIND,
-          BEHIND, BEHIND, BEHIND, 0x9079, BEHIND, BEHIND, BEHIND, BEHIND, 0x9079, BEHIND }
+          BEHIND, BEHIND, BEHIND, 0x9979, BEHIND, BEHIND, BEHIND, BEHIND, 0x9979, BEHIND }
     }
 };
 static WORD part = 3, which;    /* W_NAME; 0: active */

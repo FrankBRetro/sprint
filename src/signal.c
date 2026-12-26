@@ -55,7 +55,7 @@ static void set_usp(ulong u)
 
 static short is_ignored(struct proc *p, short sig)
 {
-    void (*h)(long) = p->sa[sig].handler;
+    void (*h)(long) = p->tk->sa[sig].handler;
     if (sig == SIGKILL || sig == SIGSTOP)
         return 0;
     if (h == SIG_IGN)
@@ -113,7 +113,7 @@ void killgroup(short pgrp, short sig)
     struct proc *p;
     ushort sr = spl7();             /* the list must not change under us */
     for (p = proclist; p; p = p->gnext)
-        if (p->pgrp == pgrp && p->pid != 0)
+        if (p->pgrp == pgrp && p->pid != 0 && !p->leader)
             post_sig(p, sig);
     spl(sr);
 }
@@ -131,7 +131,7 @@ static void stop_me(short sig)
     parent = pid2proc(curproc->ppid);
     spl(sr);
     if (parent) {
-        if (!(parent->sa[SIGCHLD].flags & 1))   /* SA_NOCLDSTOP */
+        if (!(parent->tk->sa[SIGCHLD].flags & 1))   /* SA_NOCLDSTOP */
             post_sig(parent, SIGCHLD);
         wakeup(parent);
     }
@@ -184,7 +184,7 @@ void check_sigs(struct tframe *tf)
         sr = spl7();
         p->sigpending &= ~(1UL << sig);
         spl(sr);
-        sa = &p->sa[sig];
+        sa = &p->tk->sa[sig];
 
         if (sig == SIGKILL || sa->handler == SIG_DFL) {
             if ((1UL << sig) & STOPSIGS) {
@@ -281,7 +281,7 @@ void kernel_exit(struct tframe *tf)
      * it releases the _UMI semaphore the client is waiting for.  Otherwise
      * need_resched stays set for the next exit or tick in user mode. */
 again:
-    if (need_resched && !(tf->sr & SR_SUPER))
+    if (need_resched && (!(tf->sr & SR_SUPER) || hog(tf)))
         schedule();
     if (p->tosvs && tos_own(tf))
         tos_freeze();
@@ -325,7 +325,7 @@ long p_kill(short pid, short sig)
         return E_OK;
     }
     p = pid2proc(pid);
-    if (!p || p->state == S_ZOMBIE)
+    if (!p || p->state == S_ZOMBIE || (sig && p->leader && p->tk != curproc->tk))
         return EFILNF;
     if (p->pid == 0)
         return EACCDN;
@@ -343,10 +343,10 @@ long p_signal(short sig, long handler)
     if (sig == SIGKILL || sig == SIGSTOP)
         return EACCDN;
     sr = spl7();
-    old = (long)curproc->sa[sig].handler;
-    curproc->sa[sig].handler = (void (*)(long))handler;
-    curproc->sa[sig].mask = 0;
-    curproc->sa[sig].flags = 0;
+    old = (long)curproc->tk->sa[sig].handler;
+    curproc->tk->sa[sig].handler = (void (*)(long))handler;
+    curproc->tk->sa[sig].mask = 0;
+    curproc->tk->sa[sig].flags = 0;
     if (is_ignored(curproc, sig))
         curproc->sigpending &= ~(1UL << sig);
     spl(sr);
@@ -363,10 +363,10 @@ long p_sigaction(short sig, const struct sigaction_k *act, struct sigaction_k *o
         return EACCDN;
     sr = spl7();
     if (oact)
-        *oact = curproc->sa[sig];
+        *oact = curproc->tk->sa[sig];
     if (act) {
-        curproc->sa[sig] = *act;
-        curproc->sa[sig].mask &= ~UNMASKABLE;
+        curproc->tk->sa[sig] = *act;
+        curproc->tk->sa[sig].mask &= ~UNMASKABLE;
         if (is_ignored(curproc, sig))
             curproc->sigpending &= ~(1UL << sig);
     }
@@ -468,7 +468,59 @@ long t_alarm(long secs)
     return left;
 }
 
-/* A CPU exception in user mode. */
+/*
+ * A CPU exception in supervisor mode.  Mostly that is the program, too: many are
+ * there all the time, after Super(0).  Then only it has to go, and not the whole
+ * machine, as with the TOS.  Not if it was the kernel, the ROM, the AES or a driver:
+ * nobody knows what they were in the middle of.
+ */
+long super_fault(ushort sr, ulong pc)
+{
+    extern short exc_vec;
+    struct proc *p = curproc;
+    ulong sp;
+
+    __asm__ volatile ("move.l sp,%0" : "=r"(sp));
+    if (!p || !p->tk->base || p->pid <= 1)
+        return 0;
+    if (mem_find(p, pc & ~1UL, NULL))
+        return 1;
+    /* it has jumped to nowhere: on whose stack? */
+    if ((pc < *(ulong *)0x432 /* _membot */ || (pc & 1) || !mem_used(pc))
+        && (mem_find(p, sp, NULL) || (!rom_depth && !p->lockdepth && (sr & 0x0700) < 0x0400)))
+        return 1;
+    /* the ROM, called by the program and not by the kernel, on a stack of the program:
+     * Line-A, or the VDI with something that it does not understand */
+    if (!rom_depth && !p->in_rom && !p->lockdepth && !p->sysbusy
+        && (mem_find(p, sp, NULL) || sp - (ulong)p->kstack < KSTACK_SIZE))
+        return 1;
+    kdebug(1, "pid %d (%s): exception %d at pc %lx, sr %x, sp %lx, not in its own code (%d %d %d %d)",
+           p->pid, p->name, exc_vec, pc, sr, sp, rom_depth, p->lockdepth, p->in_rom, p->sysbusy);
+    return 0;
+}
+
+/* The user wants the program to end that has the processor now: see nmi_entry */
+long nmi_stop(ushort sr, ulong pc)
+{
+    extern struct proc *initproc;
+    extern short idling;
+    struct proc *p = curproc, *q;
+
+    if (!p)
+        return 0;
+    if (idling || p->pid <= 1 || p == initproc || !p->tk->base) {
+        for (q = proclist; q; q = q->gnext)     /* one that waits, in a TOS workspace */
+            if (q->tosvs && q->tosvs == vs_front)
+                post_sig(q, SIGKILL);
+        return 0;
+    }
+    if (!(sr & SR_SUPER) || mem_find(p, pc, NULL))
+        return 1;
+    post_sig(p, SIGKILL);                       /* when the kernel, the ROM or the AES are done */
+    return 0;
+}
+
+/* A CPU exception in user mode, or what super_fault() says. */
 void exception_signal(short vec, struct tframe *tf)
 {
     static const char *names[] = {
@@ -485,6 +537,10 @@ void exception_signal(short vec, struct tframe *tf)
     case 8:  sig = SIGPRIV; break;
     default: sig = SIGFPE; break;
     }
+    if (vec == 31)                      /* nmi_stop() */
+        sig = SIGKILL;
+    if (vec == 11)                      /* Line-F: there is no such ROM any more */
+        sig = SIGILL;
     p->tf = tf;
     {
         extern short super_count;
@@ -493,13 +549,16 @@ void exception_signal(short vec, struct tframe *tf)
                tf->pc, tf->sr, super_count);
     }
     /* a blocked or ignored fault would just fault again */
-    if (p->sa[sig].handler == SIG_IGN || (p->sigmask & (1UL << sig)) ||
-        p->sa[sig].handler == SIG_DFL)
+    if (vec == 31 || (tf->sr & SR_SUPER) || p->tk->sa[sig].handler == SIG_IGN || (p->sigmask & (1UL << sig)) ||
+        p->tk->sa[sig].handler == SIG_DFL)
     {
         char buf[100];
 
-        ksprintf(buf, "%s has crashed (%s at %lx) and was ended.", p->name,
-                 vec <= 8 ? names[vec] : "exception", tf->pc);
+        ksprintf(buf, vec == 31 ? "%s was stopped." : "%s has crashed (%s at %lx) and was ended.",
+                 p->name, vec <= 8 ? names[vec] : "exception", tf->pc);
+        super_req = 0;                  /* it was in the middle of that? */
+        if (rom_depth || p->in_rom)     /* in Supexec(), or called by the ROM */
+            rom_depth = p->in_rom = 0;
         kalert(buf);
         do_exit(p, (long)sig << 8);
     }

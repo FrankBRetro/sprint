@@ -82,7 +82,10 @@ static int grow(ulong need)
     ulong len = need + HDR > KCHUNK ? (need + HDR + 1023) & ~1023UL : KCHUNK;
     struct kblk *b;
 
-    r = mem_alloc(len, 0, M_KERNEL);
+    /* fast RAM, if there is: old programs are in the other, and those that write
+     * more into their own memory than there is (what they fetch from a screen
+     * with 16 or 32 bits, say) hit whatever comes behind it */
+    r = mem_alloc(len, 3, M_KERNEL);
     if (!r)
         return 0;
     b = (struct kblk *)r->base;

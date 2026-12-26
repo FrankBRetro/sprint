@@ -98,7 +98,7 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
         pause_tick();
 
     if (!env)
-        env = curproc->base ? curproc->base->p_env : NULL;
+        env = curproc->tk->base ? curproc->tk->base->p_env : NULL;
     elen = env_len(env);
     envr = mem_alloc(elen, (prgflags & 4) ? 3 : 0, 0);
     if (!envr)
@@ -118,6 +118,9 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
         tpalen -= KERNEL_RESERVE;
     if (lim && tpalen > lim)
         tpalen = lim;
+    lim = mem_oldlimit(prgflags);       /* and leave it some to ask for */
+    if (lim && tpalen > lim - lim / 3)
+        tpalen = need + MINSTACK > lim - lim / 3 ? need + MINSTACK : lim - lim / 3;
     if (tpalen < need + MINSTACK || tpalen < 256 + MINSTACK) {
         mem_free_region(envr);
         return NULL;
@@ -139,10 +142,10 @@ static struct basepage *make_bp(const char *cmd, const char *env, long prgflags,
     bp->p_hitpa = (char *)(tpa->base + tpa->len);
     bp->p_tbase = (char *)bp + 256;
     bp->p_env = (char *)envr->base;
-    bp->p_parent = curproc->base;
+    bp->p_parent = curproc->tk->base;
     bp->p_flags = prgflags;
     bp->p_dta = bp->p_cmdlin;
-    bp->p_curdrv = (char)curproc->curdrv;
+    bp->p_curdrv = (char)curproc->tk->curdrv;
     if (cmd)
         kmemcpy(bp->p_cmdlin, cmd, 128);
     *tpa_out = tpa;
@@ -350,10 +353,10 @@ static void sig_newprog(struct proc *p)
     short i;
 
     for (i = 0; i < NSIG; i++) {
-        if (p->sa[i].handler != SIG_IGN)
-            p->sa[i].handler = SIG_DFL;
-        p->sa[i].mask = 0;
-        p->sa[i].flags = 0;
+        if (p->tk->sa[i].handler != SIG_IGN)
+            p->tk->sa[i].handler = SIG_DFL;
+        p->tk->sa[i].mask = 0;
+        p->tk->sa[i].flags = 0;
     }
 }
 
@@ -370,7 +373,7 @@ static struct proc *spawn(struct basepage *bp, struct mregion *tpa,
     sig_newprog(c);
     copy_fds(curproc, c);
     close_all_fds(c, 1);          /* FD_CLOEXEC handles stay behind */
-    c->base = bp;
+    c->tk->base = bp;
     set_name(c, fname ? fname : "");
     if (tpa) {
         mem_attach(c, tpa);
@@ -385,7 +388,7 @@ static struct proc *spawn(struct basepage *bp, struct mregion *tpa,
     start_frame(&tf, bp, &usp);
     proc_setup_frame(c, &tf);
     c->ctx.usp = usp;
-    bp->p_parent = curproc->base;
+    bp->p_parent = curproc->tk->base;
     icache_flush();               /* Pexec 4/6: the caller wrote the code */
     return c;
 }
@@ -494,7 +497,10 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         return wait_child(c);
     }
 
-    case 200: {
+    case 200:
+        if (curproc->tk->users > 1)     /* threads: what would they do in the new one? */
+            return EACCDN;
+        {
         struct tframe *tf = curproc->tf;
         struct proc *q;
         ulong usp;
@@ -519,8 +525,8 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         close_all_fds(curproc, 1);
         sig_newprog(curproc);
         curproc->sigdepth = 0;
-        bp->p_parent = curproc->base ? curproc->base->p_parent : NULL;
-        curproc->base = bp;
+        bp->p_parent = curproc->tk->base ? curproc->tk->base->p_parent : NULL;
+        curproc->tk->base = bp;
         curproc->starting = ticks | 1;  /* shells: vfork + exec */
         if (p_run)
             *p_run = bp;

@@ -84,7 +84,7 @@ struct proc *proc_at_or_after(short *cursor)
     ushort sr = spl7();
 
     for (p = proclist; p; p = p->gnext)
-        if (p->state != S_FREE && p->pid >= *cursor &&
+        if (p->state != S_FREE && !p->leader && p->pid >= *cursor &&
             (!best || p->pid < best->pid))
             best = p;
     if (best)
@@ -105,7 +105,7 @@ short procfs_entry(short *cursor, char *name, uchar *attr, long *size)
     }
     proc_fname(p, name);
     *attr = (uchar)proc_attr(p);
-    *size = p->memused;
+    *size = p->tk->memused;
     spl(sr);
     return 1;
 }
@@ -136,9 +136,9 @@ void procfs_xattr(struct proc *p, struct xattr *x)
     x->nlink = 1;
     x->uid = p->uid;
     x->gid = p->gid;
-    x->size = p->memused;
+    x->size = p->tk->memused;
     x->blksize = 1;
-    x->nblocks = p->memused;
+    x->nblocks = p->tk->memused;
     /* CPU seconds, encoded as a DOS time (2 s units) */
     x->mtime = x->atime = x->ctime = (short)(((t / 3600) << 11) |
                                              (((t / 60) % 60) << 5) |
@@ -240,7 +240,7 @@ static void mint_fill(struct proc *p, struct mint_proc_pub *m)
     short i;
 
     m->magic = 0xabcdef98L;
-    m->base = p->base;
+    m->base = p->tk->base;
     m->pid = p->pid;
     m->ppid = p->ppid;
     m->pgrp = p->pgrp;
@@ -248,7 +248,7 @@ static void mint_fill(struct proc *p, struct mint_proc_pub *m)
     m->rgid = p->gid;
     m->euid = p->euid;
     m->egid = p->egid;
-    m->memflags = p->base ? (ushort)p->base->p_flags : 0;
+    m->memflags = p->tk->base ? (ushort)p->tk->base->p_flags : 0;
     m->pri = -p->nice;
     m->curpri = -p->nice;
     m->wait_q = mint_wait_q(p);
@@ -257,9 +257,9 @@ static void mint_fill(struct proc *p, struct mint_proc_pub *m)
     m->usrtime = TICKS2MS(p->usrtime);
     m->chldstime = TICKS2MS(p->chsys);
     m->chldutime = TICKS2MS(p->chusr);
-    m->maxmem = p->lim_mem;
-    m->maxdata = p->lim_data;
-    m->maxcore = p->lim_mem;
+    m->maxmem = p->tk->lim_mem;
+    m->maxdata = p->tk->lim_data;
+    m->maxcore = p->tk->lim_mem;
     m->maxcpu = p->lim_cpu;
     m->domain = p->domain;
     m->suid = p->uid;
@@ -327,12 +327,12 @@ static long pf_ioctl(struct fdesc *f, short cmd, void *arg)
                    *(short *)(a + 4 + 2 * MINT_CTXT + 8));
         return E_OK;
     }
-    case PBASEADDR: *(long *)arg = (long)p->base; return E_OK;
+    case PBASEADDR: *(long *)arg = (long)p->tk->base; return E_OK;
     case PCTXTSIZE: *(long *)arg = MINT_CTXT; return E_OK;
-    case PGETFLAGS: *(long *)arg = p->base ? p->base->p_flags : 0; return E_OK;
+    case PGETFLAGS: *(long *)arg = p->tk->base ? p->tk->base->p_flags : 0; return E_OK;
     case PSETFLAGS:
-        if (p->base)
-            p->base->p_flags = *(long *)arg;
+        if (p->tk->base)
+            p->tk->base->p_flags = *(long *)arg;
         return E_OK;
     case FSTAT:     procfs_xattr(p, (struct xattr *)arg); return E_OK;
     case FIONREAD:  *(long *)arg = 0x7fffffffL; return E_OK;

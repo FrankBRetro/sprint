@@ -140,6 +140,31 @@ the keyboard (mouse or joystick) is remembered in `tos_ikbd()`; for that its BIO
 come to the kernel even at IPL 3 (`tos_traps`).
 fullscr/fullscr.txt is for those who write such programs, with a header and an example.
 
+### Threads
+
+GEMDOS 0x1f8 to 0x1fd (proc.c) are threads: more than one flow of control in a program,
+on the ST as on SpriNTtoMac. include/sprthrd.h describes them for programs, with locks,
+conditions and semaphores made of them.
+
+A thread is a `struct proc` of its own, with its own stacks, registers, signal mask and
+time slices; what belongs to the program is in `struct task`, which they share: memory,
+files, drive and folders, umask, limits. `leader` points to the first thread, whose number
+is that of the process; `Pgetpid`, U:\PROC, `Pwait` and process groups only know that one.
+
+- When the first thread ends, or any says `Pterm` or crashes, all end (`threads_stop()`):
+  the first one waits for the others and then takes the program down, with the exit code of
+  the one that began it.
+- With more than one, `Pfork` and `Pexec` 200 are refused (EACCDN): they would exchange the
+  memory under the feet of the others.
+- `spr_wait(addr, expected, ms)` and `spr_wakeup(addr, n)` are what Linux calls a futex; a
+  lock that nobody disputes never comes to the kernel.
+- On SpriNTtoMac the threads of a program all run on the first processor: old libraries
+  assume that nobody else runs *at the same time*. They are preempted there, too.
+- Our AES takes a thread that calls it for a program of its own while the call lasts, so it
+  can `appl_write()` to the first one, that waits in `evnt_multi()`.
+
+tests/thrtest.tos and tests/thraes.prg test all that.
+
 ### The clock
 
 ST and STE keep the time in the keyboard, with two digits for the year, and the ROM

@@ -12,7 +12,7 @@ Copyright (C) 2026 Frank C. Bullen. Free software under the GNU General
 Public License, version 2 or (at your option) any later version — see
 `COPYING`. Every source file carries the GPL notice.
 
-## Status: phase 2 of 3 under way
+## Status: version 1.0 "Tyndrum"; phase 2 of 3 under way
 
 | Phase | Contents | State |
 |---|---|---|
@@ -114,7 +114,7 @@ on the programs in a folder.  By hand:
 ## MINT.CNF keywords
 
 `INIT=` `GEM=` `setenv` `cd` `echo` `exec`/`run` `ren` `CON=` `PRN=` `SLICES=`
-`MAXMEM=` `DEBUG_LEVEL=` `DEBUG_DEVNO=` `MINT_VERSION=` `PREEMPT_KERNEL=`.
+`MAXMEM=` `OLDMEM=` `DEBUG_LEVEL=` `DEBUG_DEVNO=` `MINT_VERSION=` `PREEMPT_KERNEL=`.
 `sln`, `alias`, `PSEUDODRIVES`, `BIOSBUF`, `HARDSCROLL`, `MEMPROT` and
 `SECURELEVEL` are recognised and reported as arriving in a later phase.
 
@@ -150,6 +150,9 @@ on the programs in a folder.  By hand:
   the `TOSRUN` environment variable (XaAES then runs
   `SPRWIN.PRG program arguments`).  If a SprWin is already running, the
   new one hands the program to it through the pipe and exits.
+* **Options ▸ Background …** — on SpriNTtoMac, where windows are layers, one
+  sees through the background of the text; the letters stay solid. This and
+  the font are kept in `SPRINT\SPRWIN.CNF`.
 * Alt‑W closes the top window; Alt‑Q quits (asking first if programs are
   still running).
 

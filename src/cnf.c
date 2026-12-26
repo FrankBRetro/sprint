@@ -34,6 +34,8 @@
  *   CON=file  PRN=file    redirect the console / printer handles
  *   SLICES=n              time slice in 5 ms ticks (default 2)
  *   MAXMEM=kb             default memory limit per process
+ *   OLDMEM=kb             the same for programs that do not ask for fast RAM, on
+ *                         machines that have some (default 6144; 0: no limit)
  *   DEBUG_LEVEL=n  DEBUG_DEVNO=n
  *   DEBUG_FILE=path       write debug lines to a file instead of the screen
  *   MINT_VERSION=0x0108   version put in the MiNT cookie
@@ -47,6 +49,7 @@
 char *init_prog, *gem_prog;
 char *init_args, *gem_args;
 long maxmem_default;
+long oldmem = 6144L * 1024;     /* 0: no limit */
 extern short debug_devno, debug_fh;
 
 static char *envbuf;
@@ -171,6 +174,8 @@ static void var(char *name, char *val)
             slices_base = (short)n;
     } else if (!kstricmp(name, "MAXMEM")) {
         maxmem_default = katol(v) * 1024L;
+    } else if (!kstricmp(name, "OLDMEM")) {
+        oldmem = katol(v) * 1024L;
     } else if (!kstricmp(name, "DEBUG_LEVEL")) {
         debug_level = (short)katol(v);
     } else if (!kstricmp(name, "DEBUG_FILE")) {
@@ -228,7 +233,7 @@ static void line(char *s)
         if (d_setpath(s) < 0)
             kprintf("MINT.CNF: cd %s failed\n", s);
         else if (s[0] && s[1] == ':')
-            curproc->curdrv = ktoupper(s[0]) - 'A';
+            curproc->tk->curdrv = ktoupper(s[0]) - 'A';
     } else if (!kstricmp(cmd, "exec") || !kstricmp(cmd, "run")) {
         run(s);
     } else if (!kstricmp(cmd, "ren")) {

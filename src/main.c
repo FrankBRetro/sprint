@@ -1,6 +1,6 @@
 /*
  * SpriNT - Sprint is Not TOS
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,7 +37,7 @@ extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
 extern void timerc_entry(void);
 extern void buserr_entry(void), addrerr_entry(void), illegal_entry(void);
 extern void zerodiv_entry(void), chk_entry(void), trapv_entry(void);
-extern void priv_entry(void);
+extern void priv_entry(void), linef_entry(void), nmi_entry(void);
 extern struct proc *initproc;
 extern char *init_args, *gem_args;
 extern struct proc *spawn_file(const char *path, const char *args);
@@ -106,6 +106,11 @@ static void install_vectors(void)
     hook((void *)0x18, &old_exc[6], chk_entry);
     hook((void *)0x1c, &old_exc[7], trapv_entry);
     hook((void *)0x20, &old_exc[8], priv_entry);
+    hook((void *)0x2c, &old_exc[11], linef_entry);
+    {
+        long (*was)(void);
+        hook((void *)0x7c, &was, nmi_entry);    /* nobody else has a use for that */
+    }
     spl(sr);
 }
 
@@ -115,13 +120,13 @@ static void banner(void)
     short c = cpu_level / 10;
 
     kprintf("\033v");               /* wrap long lines (40 column modes) */
-    kprintf("\r\n\033p SpriNT %d.%d (%s) - Sprint is Not TOS \033q\r\n",
-            SPRINT_MAJOR, SPRINT_MINOR, SPRINT_PHASE);
-    kprintf("Copyright (C) 2026 Frank C. Bullen.  GNU GPL v2 or later;\r\n"
+    kprintf("\r\n\033p SpriNT %d.%d %s - Sprint is Not TOS \033q\r\n",
+            SPRINT_MAJOR, SPRINT_MINOR, SPRINT_RELEASE);
+    kprintf("Copyright (C) 2026 Francis C Bullen.  GNU GPL v2 or later;\r\n"
             "this program comes with ABSOLUTELY NO WARRANTY.\r\n");
     kprintf("TOS %x, %s%s, %ld KB free, MiNT %d.%02d compatible\r\n\r\n",
             sysbase->os_version, c >= 0 && c <= 4 ? cpus[c] : "680x0",
-            fpu_present ? " + FPU" : "", mem_total_free() / 1024,
+            fpu_present ? " + FPU" : "", (ulong)mem_total_free() / 1024,
             mint_version >> 8, mint_version & 0xff);
     if (smp_others)
         kprintf("%d processors\r\n\r\n", smp_others + 1);
@@ -163,6 +168,8 @@ void kmain(struct basepage *bp)
     con_init();
     file_init(rootproc);
     cookie_init();
+    *(volatile ulong *)0x4c2 |= 1UL << 20;  /* _drvbits: U: is a drive, as with MiNT; programs
+                                               ask Drvmap() if there are /dev and /pipe */
     mmu_init();
     sched_init();
 
@@ -172,7 +179,7 @@ void kmain(struct basepage *bp)
     banner();
 
     read_config();              /* also loads .XDD/.XFS drivers */
-    kdebug(1, "SpriNT %d.%d built " __DATE__ " " __TIME__, SPRINT_MAJOR, SPRINT_MINOR);
+    kdebug(1, "SpriNT %d.%d " SPRINT_RELEASE " built " __DATE__ " " __TIME__, SPRINT_MAJOR, SPRINT_MINOR);
 
     klock();
     clock_init();

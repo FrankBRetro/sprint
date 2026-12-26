@@ -7,9 +7,9 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx themes.cpx
 
-all: alert.acc sprpanel.acc $(CPX)
+all: alert.acc sprpanel.acc procbar.acc pulse.app $(CPX)
 
 alert.acc: start.S traps.S gem.c gem.h alert.c
 	$(LINK) -DSTACKSIZE=2048 -o $@ start.S traps.S gem.c alert.c -lgcc
@@ -17,6 +17,16 @@ alert.acc: start.S traps.S gem.c gem.h alert.c
 
 sprpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h
 	$(LINK) -DSTACKSIZE=8192 -o $@ start.S traps.S gem.c panel.c -lgcc
+	$(STRIP) $@
+
+# the meters, for SpriNTtoMac
+DRAW     = start.S traps.S gem.c draw.c
+procbar.acc: $(DRAW) gem.h draw.h procbar.c
+	$(LINK) -DSTACKSIZE=8192 -o $@ $(DRAW) procbar.c -lgcc
+	$(STRIP) $@
+
+pulse.app: $(DRAW) gem.h draw.h pulse.c
+	$(LINK) -DSTACKSIZE=8192 -o $@ $(DRAW) pulse.c -lgcc
 	$(STRIP) $@
 
 # the extensions.  SAVESIZE: room for the settings that Save writes into the file
@@ -35,6 +45,8 @@ sprint.cpx: SAVESIZE = 8
 sprint.cpx: CPXHEAD = SSPR SpriNT "SpriNT Setup"
 screens.cpx: SAVESIZE = 10
 screens.cpx: CPXHEAD = SSCR Screens "Screens"
+themes.cpx: SAVESIZE = 8
+themes.cpx: CPXHEAD = STHM Themes "Themes"
 
 %.cpx: %.c %.txt $(CPXDEP)
 	$(LINK) -DSAVESIZE=$(SAVESIZE) -o $*.prg $(CPXSRC) $*.c -lgcc
@@ -43,6 +55,6 @@ screens.cpx: CPXHEAD = SSCR Screens "Screens"
 	rm -f $*.prg
 
 clean:
-	rm -f alert.acc sprpanel.acc $(CPX) *.prg
+	rm -f alert.acc sprpanel.acc procbar.acc pulse.app $(CPX) *.prg
 
 .PHONY: all clean

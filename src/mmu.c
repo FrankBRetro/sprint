@@ -46,8 +46,7 @@ void mmu_init(void)
     mmu_present = (cpu_level == 30);
     cookie_get(0x5F4D4348UL /* _MCH */, &mch);
     if (mmu_present)
-        kdebug(1, "68030 PMMU found (_MCH %lx); memory protection "
-                  "arrives in phase 3", mch);
+        kdebug(1, "68030 PMMU found (_MCH %lx), not used yet", mch);
     mem_protect = 0;
 }
 

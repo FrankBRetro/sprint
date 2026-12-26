@@ -20,7 +20,7 @@
 /*
  * sched.c - scheduler, sleep/wakeup, the 200 Hz tick.
  *
- * Round robin over one ready queue.  A process's time slice is
+ * Round robin over one ready queue (but see rank()).  A process's time slice is
  * SLICES ticks (MINT.CNF, default 2 = 10 ms) adjusted by its nice
  * value.  Processes woken from sleep with nice <= 0 go to the front of
  * the queue, which keeps GEM applications responsive; those whose
@@ -48,7 +48,7 @@ short slices_base = 2;
 void *select_chan = &select_chan;
 
 static struct proc *rq_head, *rq_tail;
-static short idling;
+short idling;
 static short ntimeouts;
 static short keytick;
 static short vectick;
@@ -81,6 +81,7 @@ static void calc_load(void)
 }             /* bit 0 trap #1, 1 trap #13, 2 trap #14 */
 
 static void vs_load(struct vscreen *v);
+static short is_hidden(struct proc *p);
 
 static void rq_append(struct proc *p)
 {
@@ -102,14 +103,37 @@ static void rq_push(struct proc *p)
         rq_tail = p;
 }
 
+/*
+ * Who goes first?  After Haiku: the most urgent one that is ready, but whoever computes
+ * for a whole slice falls behind all those that only wake up for a moment (->hog).  Nice
+ * -20 and 20 are not touched by that: the first comes before everybody, the other when
+ * nobody else wants to run.  The rest differs in the length of its slices, too.  Nobody
+ * is left out: see rq_longest().
+ */
+#define RANK_IDLE   -1
+#define RANK_HOG    0           /* 1 to 39: 20 - nice */
+#define RANK_REAL   100
+
+static short rank(struct proc *p)
+{
+    if (p->nice <= -20)
+        return RANK_REAL;
+    if (p->nice >= 20)
+        return RANK_IDLE;
+    return p->hog || is_hidden(p) ? RANK_HOG : 20 - p->nice;
+}
+
+static void rq_remove(struct proc *p);
+
 static struct proc *rq_pop(void)
 {
-    struct proc *p = rq_head;
+    struct proc *p = rq_head, *q;
+
     if (p) {
-        rq_head = p->qnext;
-        if (!rq_head)
-            rq_tail = NULL;
-        p->qnext = NULL;
+        for (q = p->qnext; q; q = q->qnext)
+            if (rank(q) > rank(p))
+                p = q;
+        rq_remove(p);
     }
     return p;
 }
@@ -220,6 +244,21 @@ void make_ready(struct proc *p)
     ushort sr = spl7();
     if (p->state != S_READY && p->state != S_RUN) {
         p->state = S_READY;
+        /* It has waited for something, so it does not only compute.  A timeout alone
+         * says nothing: a program may poll.  Only those that have asked for it with a
+         * nice value below 0 (an animation, sound) come in time then */
+        if (!p->timed_out || p->nice < 0)
+            p->hog = 0;
+        if (!idling && rank(p) != rank(curproc)) {
+            if (rank(p) > rank(curproc) && (!p->timed_out || p->nice < 0)) {
+                rq_push(p);
+                need_resched = 1;
+            } else {
+                rq_append(p);
+            }
+            spl(sr);
+            return;
+        }
         /* Woken by an event (input, a pipe, a child) and not niced: to
          * the front, for snappy interaction.  Woken because a timeout ran
          * out (a program polling with Fselect or evnt_multi timers): to
@@ -255,6 +294,8 @@ void schedule(void)
 
     need_resched = 0;
     if (old->state == S_RUN) {
+        if (old->slice <= 0)
+            old->hog = 1;               /* all of its slice, and it wants more */
         old->state = S_READY;
         rq_append(old);
     } else {
@@ -283,8 +324,8 @@ void schedule(void)
         nswitches++;
         curproc = new;
         tos_traps = new->tosvs != NULL;
-        if (p_run && new->base)
-            *p_run = new->base;
+        if (p_run && new->tk->base)
+            *p_run = new->tk->base;
         if (screens) {
             old->logbase = V_BAS_AD;
             if (new->vs && new->vs != vs_now)
@@ -294,7 +335,7 @@ void schedule(void)
         }
         switch_to(old, new);
         /* we are 'old' again, resumed by someone else's schedule() */
-        if (curproc->nmem) {
+        if (curproc->tk->nmem) {
             ushort cur = getsr();
             spl(cur & ~SR_IPLMASK);
             mem_swap_in(curproc);
@@ -517,6 +558,7 @@ long spr_wake(short *own)
 short screens;
 struct vscreen *vs_now;         /* whose words are in the TOS's variables */
 struct vscreen *vs_front;       /* on the monitor */
+static short screen_dirty;      /* see video_repair() */
 static struct vtable *vs_table;
 ulong *vs_devtab;               /* the largest x and y: vs_table->devtab, or NULL */
 
@@ -567,7 +609,7 @@ void vs_vbl_out(struct vscreen *v)
  * what it is afterwards.  For the control panel. */
 long spr_setting(short which, short value)
 {
-    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3, SMP_MOST + 1, 0 };
+    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3, SMP_MOST + 1, 0, 0 };
     short *v;
 
     switch (which) {
@@ -586,9 +628,18 @@ long spr_setting(short which, short value)
         v = &debug_level;
         break;
     case SET_CPUS:
-        if (value > 0)
-            smp_use = (value > smp_others + 1 ? smp_others + 1 : value) - 1;
-        return smp_use + 1;
+        if (value > 0) {                /* the first ones */
+            short i;
+            for (i = 0; i < smp_others; i++)
+                smp_set(i, i + 1 < value);
+        }
+        return smp_count();
+    case SET_CPU:
+        if (value < 0)
+            return smp_set(-1, 0);
+        if ((value & ~CPU_OFF) < 2 || (value & ~CPU_OFF) > smp_others + 1)
+            return ERANGE;
+        return smp_set((value & ~CPU_OFF) - 2, !(value & CPU_OFF));
     case SET_MAXCPUS:
         return smp_others + 1;
     default:
@@ -618,7 +669,9 @@ long spr_setting(short which, short value)
  *                      vex_curv(), vex_timv()): four pointers, or NULL
  *           VS_TAKE:   the caller has the machine now, as if it had been started in
  *                      this TOS workspace, which is shown
- *           VS_GIVE:   and now it has not any more */
+ *           VS_GIVE:   and now it has not any more
+ *           VS_DIRTY:  has a program left another resolution, which we have put back?
+ *                      Then the screen has to be drawn again */
 long spr_vscreen(short op, void *arg)
 {
     static short hooked;
@@ -627,6 +680,7 @@ long spr_vscreen(short op, void *arg)
     ushort sr = spl7();
     long r = E_OK;
 
+    curproc->tk->system = 1;            /* see mem_limit() */
     switch (op) {
     case VS_TABLE:
         vs_table = arg;
@@ -669,6 +723,10 @@ long spr_vscreen(short op, void *arg)
         vs_front = v;
         screens = 1;
         need_resched = 1;
+        break;
+    case VS_DIRTY:
+        r = screen_dirty;
+        screen_dirty = 0;
         break;
     case VS_FORGET:
         tos_forget(v);
@@ -802,6 +860,10 @@ static void machine_put(const struct machine *m)
     MFP(0x09) = 0;
     MFP(0x19) = 0;
     MFP(0x1b) = 0;
+    /* what is being served: if the program was stopped in the middle of that,
+     * nobody would say that it is done, and the clock would stand still */
+    MFP(0x0f) = 0;
+    MFP(0x11) = 0;
     copy_longs((ulong *)VEC_FIRST, m->vec, sizeof(m->vec) / 4);
     copy_longs((ulong *)0x400, m->etv, 3);
     copy_longs(kbdvec, m->kbd, 10);
@@ -834,6 +896,173 @@ static void machine_put(const struct machine *m)
         VIDEO(0x65) = m->scroll;
         *(volatile uchar *)0xffff8901L = 0;     /* it is not known where it was */
     }
+}
+
+/*
+ * A program that ends, or is killed, while a vector still goes into its memory
+ * would take the machine with it.  So each process has the vectors as they were
+ * when it was made, and what still goes to it at its end is put back.  Only that:
+ * the others may have changed since for good reasons.  (A program that stays in
+ * memory with Ptermres keeps what it has.)
+ */
+#define VEC_NO(a) (((a) - 8) / 4)
+#define NVEC   78                       /* 0x08 to 0x13c */
+#define NSYS   8
+#define NVECS  (NVEC + NSYS + 10 + NVBLQ)       /* and then the MFP's registers */
+static const ushort sys_vecs[NSYS] = {
+    0x400, 0x404, 0x408, 0x46a, 0x46e, 0x502, 0x506, 0x50a };
+static ulong *first_vecs;
+
+static volatile ulong *vec_at(short i)
+{
+    if (i < NVEC)
+        return (volatile ulong *)(long)(8 + i * 4);
+    if ((i -= NVEC) < NSYS)
+        return (volatile ulong *)(long)sys_vecs[i];
+    if ((i -= NSYS) < 10)
+        return kbdvec + i;
+    i -= 10;
+    return i < *(short *)0x454 ? *(volatile ulong **)0x456 + i : NULL;
+}
+
+/*
+ * The resolution and the screen: a program may have changed them without asking
+ * the AES, and then nobody else can draw.  -1: there is no VsetMode()
+ */
+
+static short video_mode(void)
+{
+    static short videl = -1;
+    ulong vdo = 0;
+
+    if (videl < 0) {
+        cookie_get(0x5F56444FUL /* _VDO */, &vdo);
+        videl = (vdo >> 16) == 3;
+    }
+    return videl ? (short)rom_xbios("ww", 88, -1) : -1;
+}
+
+static void video_repair(struct proc *p, const long *was)
+{
+    long phys = was[0], log = was[1];
+    short mode = (short)(was[2] >> 16), rez = (short)was[2];
+
+    /* a TOS workspace: when its program goes the AES shows another one, with the
+     * resolution of that, and here we would be in the middle of it */
+    if (!was[0] || p->intos)
+        return;
+    if (screens) {
+        if (vs_front->tos)
+            return;                     /* its program may do that */
+        phys = log = vs_front->base;
+        mode = vs_front->mode;
+        rez = vs_front->rez;
+    }
+    if ((mode < 0 ? (short)rom_xbios("w", 4) == rez : video_mode() == mode)
+        && rom_xbios("w", 2) == phys)
+        return;
+    kdebug(1, "pid %d (%s) left another resolution, put back", p->pid, p->name);
+    if (screens && vs_now != vs_front)
+        vs_load(vs_front);
+    /* not only the hardware: the variables of the VDI and the BIOS, too */
+    if (mode < 0)
+        rom_xbios("wllw", 5, log, phys, rez);
+    else
+        rom_xbios("wllww", 5, log, phys, 3, mode);
+    screen_dirty = 1;
+}
+
+ulong *vecs_get(void)
+{
+    ulong *v = kmalloc(NVECS * 4L + sizeof(mfp_regs) + 2 + 3 * 4L);
+    volatile ulong *a;
+    uchar *m = (uchar *)(v + NVECS);
+    short i;
+
+    if (!v)
+        return NULL;
+    if (!kbdvec)
+        kbdvec = (ulong *)rom_xbios("w", 34) - 1;
+    for (i = 0; i < NVECS; i++)
+        v[i] = (a = vec_at(i)) ? *a : 0;
+    for (i = 0; i < 10; i++)
+        m[i] = MFP(mfp_regs[i]);
+    m[10] = MFP(0x09);
+    m[11] = MFP(0x1d);
+    ((long *)(m + 12))[0] = rom_xbios("w", 2);
+    ((long *)(m + 12))[1] = V_BAS_AD;
+    ((long *)(m + 12))[2] = (long)video_mode() << 16 | (ushort)rom_xbios("w", 4);
+    if (!first_vecs) {                  /* for ever: those of the first process */
+        first_vecs = v;
+        return NULL;
+    }
+    return v;
+}
+
+void vecs_repair(struct proc *p)
+{
+    volatile ulong *a;
+    struct mregion *r;
+    static const uchar relative = 0x08;
+    uchar *m;
+    ulong old;
+    short i, n = 0, keys = 0;
+    ushort sr, irq = 0, want, now, mask;
+
+    if (!p->vecs || !first_vecs)
+        return;
+    m = (uchar *)(p->vecs + NVECS);
+    for (i = 0; i < NVECS; i++) {
+        a = vec_at(i);
+        if (!a || *a < 0x800 || !(r = mem_find(p, *a, NULL)) || (r->flags & M_KEEP) || r->links > 1)
+            continue;
+        old = p->vecs[i];
+        if (mem_find(p, old, NULL) || !mem_used(old))
+            old = first_vecs[i];
+        sr = spl7();
+        *a = old;
+        if (i >= 62 && i < NVEC)        /* 0x100...: the MFP */
+            irq |= 1 << (i - 62);
+        spl(sr);
+        n++;
+        if (i == VEC_NO(0x118) || i >= NVEC + NSYS)
+            keys = 1;
+    }
+    /* interrupts that it has switched off, the clock for example */
+    sr = spl7();
+    want = m[9] << 8 | m[10];
+    now = MFP(0x07) << 8 | MFP(0x09);
+    mask = MFP(0x13) << 8 | MFP(0x15);
+    if (irq || (now & want) != want || (mask & (m[7] << 8 | m[8]) & want) != want
+        || ((MFP(0x1d) ^ m[11]) & 0x70)) {
+        now = (now & ~irq) | want;
+        mask = (mask & ~irq) | (m[7] << 8 | m[8]);
+        MFP(0x17) = m[2];
+        MFP(0x03) = m[0];
+        MFP(0x05) = m[1];
+        if (irq & 0x2000)               /* timers A and B */
+            MFP(0x19) = m[5];
+        if (irq & 0x0100)
+            MFP(0x1b) = m[6];
+        if (MFP(0x1d) != m[11] || (irq & 0x0020)) {
+            MFP(0x1d) = m[11] & 0x07;
+            MFP(0x23) = 192;            /* 200 Hz */
+            MFP(0x1d) = m[11];
+        }
+        MFP(0x0f) = 0;                  /* nothing is being served any more */
+        MFP(0x11) = 0;
+        MFP(0x13) = mask >> 8;
+        MFP(0x15) = (uchar)mask;
+        MFP(0x07) = now >> 8;
+        MFP(0x09) = (uchar)now;
+        n++;
+    }
+    spl(sr);
+    if (keys)                           /* the mouse, not a joystick */
+        rom_xbios("wwl", 25, 0, (long)&relative);
+    video_repair(p, (long *)(m + 12));
+    if (n)
+        kdebug(1, "pid %d (%s) left the machine in disorder (%d), put back", p->pid, p->name, n);
 }
 
 /* etv_timer is the clock of the AES, for all programs.  One that is shown in
@@ -1025,6 +1254,19 @@ short tos_own(struct tframe *tf)
            mem_find(curproc, tf->pc, NULL) != NULL;
 }
 
+/* A program that has been in supervisor mode for a tenth of a second
+ * is one from before multitasking: it may be there for ever, and nobody else
+ * would get the processor again.  So it is interrupted like any other, but only
+ * there: not in the ROM, the kernel or the AES.  Not the AES's own process. */
+#define HOG 20                          /* ticks */
+
+short hog(struct tframe *tf)
+{
+    extern struct proc *initproc;
+
+    return curproc->hogs >= HOG && curproc->pid > 1 && curproc != initproc && tos_own(tf);
+}
+
 /* It stands still while its workspace is not shown.  Only signals get through. */
 void tos_freeze(void)
 {
@@ -1167,7 +1409,7 @@ static short can_preempt(struct tframe *tf)
     /* A program from before multitasking may be in supervisor mode all the
      * time, or even wait there.  Its own code is interrupted then, but not
      * what it calls: the ROM, or an AES. */
-    if (curproc->tosvs && tos_own(tf))
+    if ((curproc->tosvs && tos_own(tf)) || hog(tf))
         return 1;
     /* a system call made from supervisor mode is not interrupted either:
      * the caller may be on a shared stack (see kernel_exit) */
@@ -1199,6 +1441,10 @@ void timer_tick(struct tframe *tf)
     if (idling)
         idle_ticks++;
     if (!idling) {
+        if (!(tf->sr & SR_SUPER))
+            curproc->hogs = 0;
+        else if (curproc->hogs < HOG)
+            curproc->hogs++;
         if (tf->sr & SR_SUPER) {
             curproc->systime++;
             cpu0_sys++;
@@ -1260,7 +1506,7 @@ void timer_tick(struct tframe *tf)
     preempt_check(tf);
 
     /* a signal may be waiting for a CPU bound user process */
-    if (!(tf->sr & SR_SUPER) && curproc->sigpending &&
+    if ((!(tf->sr & SR_SUPER) || hog(tf)) && curproc->sigpending &&
         sig_deliverable(curproc)) {
         /* We interrupted user code and the ROM handler has already
          * acknowledged the MFP, so it is safe to drop to IPL 0 here:

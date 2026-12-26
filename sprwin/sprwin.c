@@ -1,6 +1,6 @@
 /*
  * SprWin - TOS programs in GEM windows, for SpriNT
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -63,7 +63,7 @@
 #include <string.h>
 #include "vt52.h"
 
-#define VERSION   "0.3"
+#define VERSION   "1.0"
 #define DEF_COLS  80
 #define DEF_ROWS  25
 #define MIN_COLS  12
@@ -75,6 +75,9 @@
                    UPARROW | DNARROW | VSLIDE)
 #define NSLOTS    10                /* windows listed in the Window menu */
 #define SLOTW     30
+#define NGLASS    5                 /* how opaque the background is: menu lines */
+#define WF_GLASS  0x5753            /* SpriNT's AES on SpriNTtoMac */
+#define SETTINGS  "SPRINT\\SPRWIN.CNF"
 
 #define SPR_CONCAP  (('S' << 8) | 0x43)
 #ifndef SIGINT
@@ -96,6 +99,7 @@ struct wsize { short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 
 struct win {
     struct win *next;
+    short opaque;                   /* its background, 100: not see-through */
     short handle;
     struct term t;
     short view;              /* lines scrolled back, 0 = live       */
@@ -108,6 +112,11 @@ struct win {
     char title[100];
 };
 
+static long boot_drive(void)
+{
+    return *(short *)0x446;
+}
+
 static short ap_id, vh, wchar, hchar, cw, ch;
 static short small_font;
 static GRECT desk;
@@ -115,6 +124,9 @@ static struct win *wins;
 static OBJECT *menu;
 static short quit;
 static struct win *capwin;
+static const short glass[NGLASS] = { 100, 90, 80, 65, 50 };
+static short opaque = 80;           /* where windows are layers: what a new one gets */
+static short opaque_tick = -1;      /* what the menu says */
 
 /* ------------------------------------------------------------------ */
 /* menu, built in code so SprWin needs no resource file                */
@@ -125,8 +137,8 @@ enum {
     B_DESK, I_ABOUT, I_SEP0, I_ACC1, I_ACC2, I_ACC3, I_ACC4, I_ACC5, I_ACC6,
     B_FILE, I_RUN, I_RUNARGS, I_SEP1, I_CLOSE, I_QUIT,
     B_WIN, I_CYCLE, I_SEP2, I_SLOT0,
-    B_OPT = I_SLOT0 + NSLOTS, I_CAPTURE, I_SMALL,
-    M_COUNT
+    B_OPT = I_SLOT0 + NSLOTS, I_CAPTURE, I_SMALL, I_SEP3, I_GLASS0,
+    M_COUNT = I_GLASS0 + NGLASS
 };
 
 static OBJECT mtree[M_COUNT];
@@ -160,6 +172,48 @@ static void mk(short i, short type, long spec, short x, short y, short w, short 
     mtree[i].ob_height = h;
 }
 
+/* one sees through the background of the text, blurred, on SpriNTtoMac */
+static short has_glass(void)
+{
+    return shel_write(0x57, 5, (3 << 8) | 0xff, NULL, NULL) & 0x100     /* AIS_LAYERS: known? */
+        && shel_write(0x57, 7, 0xff, NULL, NULL);       /* ... and possible on this screen */
+}
+
+static void set_glass(struct win *w)
+{
+    wind_set(w->handle, WF_GLASS, w->opaque, 1, 0xff, (short)0xffff);
+}
+
+static void settings(short save)
+{
+    char name[32], buf[40];
+    long fd, n;
+
+    sprintf(name, "%c:\\%s", 'A' + (short)Supexec(boot_drive), SETTINGS);
+    if (save) {
+        fd = Fcreate(name, 0);
+        if (fd < 0)
+            return;
+        sprintf(buf, "OPACITY=%d\r\nSMALL=%d\r\n", opaque, small_font);
+        Fwrite((short)fd, (long)strlen(buf), buf);
+        Fclose((short)fd);
+        return;
+    }
+    fd = Fopen(name, 0);
+    if (fd < 0)
+        return;
+    n = Fread((short)fd, (long)sizeof(buf) - 1, buf);
+    Fclose((short)fd);
+    buf[n > 0 ? n : 0] = 0;
+    if (!strncmp(buf, "OPACITY=", 8)) {
+        opaque = atoi(buf + 8);
+        if (opaque < 10 || opaque > 100)
+            opaque = 100;
+    }
+    if (strstr(buf, "SMALL=1"))
+        small_font = 1;
+}
+
 static void build_menu(void)
 {
     static char *titles[] = { " SprWin ", " File ", " Window ", " Options " };
@@ -175,6 +229,8 @@ static void build_menu(void)
     };
     static char cycle_text[] = "  Cycle windows      Alt-Tab ";
     static char sep_text[] =   "-----------------------------";
+    static char sep3_text[] =  "-------------------------";
+    static char glass_text[NGLASS][26];
     short scols = desk.g_w / wchar;
     short x, i, tx[4];
 
@@ -223,12 +279,28 @@ static void build_menu(void)
         mk(I_SLOT0 + i, G_STRING, (long)slot_text[i], 0, 2 + i, 29, 1);
         link_child(B_WIN, I_SLOT0 + i);
     }
-    mk(B_OPT, G_BOX, 0x00FF1100L, 2 + tx[3], 0, 25, 2);
+    mk(B_OPT, G_BOX, 0x00FF1100L, 2 + tx[3], 0, 25, has_glass() ? 3 + NGLASS : 2);
     link_child(M_SCREEN, B_OPT);
     mk(I_CAPTURE, G_STRING, (long)cap_text, 0, 0, 25, 1);
     link_child(B_OPT, I_CAPTURE);
     mk(I_SMALL, G_STRING, (long)small_text, 0, 1, 25, 1);
     link_child(B_OPT, I_SMALL);
+    mk(I_SEP3, G_STRING, (long)sep3_text, 0, 2, 25, 1);
+    mtree[I_SEP3].ob_state = OS_DISABLED;
+    link_child(B_OPT, I_SEP3);
+    for (i = 0; i < NGLASS; i++) {
+        if (glass[i] == 100)
+            strcpy(glass_text[i], "  Background solid       ");
+        else
+            sprintf(glass_text[i], "  Background %d %%        ", glass[i]);
+        mk(I_GLASS0 + i, G_STRING, (long)glass_text[i], 0, 3 + i, 25, 1);
+        if (glass[i] == opaque)
+            mtree[I_GLASS0 + i].ob_state = OS_CHECKED;
+        link_child(B_OPT, I_GLASS0 + i);
+    }
+    if (!has_glass())
+        for (i = I_SEP3; i < M_COUNT; i++)
+            mtree[i].ob_flags |= OF_HIDETREE;
     mtree[M_COUNT - 1].ob_flags |= OF_LASTOB;
 
     for (i = 0; i < M_COUNT; i++)
@@ -314,6 +386,30 @@ static short top_handle(void)
     short top, d;
     wind_get(0, WF_TOP, &top, &d, &d, &d);
     return top;
+}
+
+/* our window on top, or NULL */
+static struct win *top_one(void)
+{
+    struct win *w;
+    short h = top_handle();
+
+    for (w = wins; w && w->handle != h; w = w->next)
+        ;
+    return w;
+}
+
+/* the menu shows how opaque the window on top is */
+static void tick_glass(void)
+{
+    struct win *w = top_one();
+    short i;
+
+    if (!w || w->opaque == opaque_tick)
+        return;
+    opaque_tick = w->opaque;
+    for (i = 0; i < NGLASS; i++)
+        menu_icheck(menu, I_GLASS0 + i, glass[i] == opaque_tick);
 }
 
 static short is_top(struct win *w)
@@ -555,6 +651,8 @@ static struct win *open_win(const char *title)
     }
     strncpy(w->title, title, sizeof(w->title) - 1);
     wind_set_str(w->handle, WF_NAME, w->title);
+    w->opaque = opaque;
+    set_glass(w);
     x = desk.g_x + stagger * wchar * 2;
     y = desk.g_y + stagger * hchar;
     if (x + ww > desk.g_x + desk.g_w) x = desk.g_x;
@@ -1171,7 +1269,7 @@ static void menu_item(short title, short item)
     case I_ABOUT:
         form_alert(1, "[1][SprWin " VERSION " for SpriNT|"
                       "TOS programs in GEM windows.|"
-                      "(C) 2026 Frank C. Bullen|GNU GPL v2 or later][ OK ]");
+                      "(C) 2026 Francis C Bullen|GNU GPL v2 or later][ OK ]");
         break;
     case I_RUN:     ask_and_run(0); break;
     case I_RUNARGS: ask_and_run(1); break;
@@ -1183,6 +1281,7 @@ static void menu_item(short title, short item)
         struct win *w;
         small_font = !small_font;
         menu_icheck(menu, I_SMALL, small_font);
+        settings(1);
         set_font();
         /* keep each window's rows and columns: the window changes size */
         for (w = wins; w; w = w->next) {
@@ -1197,6 +1296,19 @@ static void menu_item(short title, short item)
         break;
     }
     default:
+        if (item >= I_GLASS0 && item < I_GLASS0 + NGLASS) {
+            /* for the window on top, and for those that come */
+            struct win *w = top_one();
+
+            opaque = glass[item - I_GLASS0];
+            if (w)
+            {
+                w->opaque = opaque;
+                set_glass(w);
+            }
+            tick_glass();
+            settings(1);
+        }
         if (item >= I_SLOT0 && item < I_SLOT0 + NSLOTS) {
             struct win *w = slot_win[item - I_SLOT0];
             short ok = 0;
@@ -1320,8 +1432,10 @@ int main(int argc, char **argv)
         return 1;
     }
     wind_get(0, WF_WORKXYWH, &desk.g_x, &desk.g_y, &desk.g_w, &desk.g_h);
+    settings(0);
     set_font();
     build_menu();
+    menu_icheck(menu, I_SMALL, small_font);
     update_win_menu();
     menu_bar(menu, 1);
     graf_mouse(ARROW, NULL);
@@ -1338,7 +1452,10 @@ int main(int argc, char **argv)
                         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         msg, tmo, &mx, &my, &mb, &ks, &key, &clicks);
         if (ev & MU_MESAG)
+        {
             message(msg);
+            tick_glass();
+        }
         if (ev & MU_KEYBD) {
             short scan = (key >> 8) & 0xff;
             if (ks & K_ALT) {

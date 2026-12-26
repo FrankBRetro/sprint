@@ -19,6 +19,15 @@ _vdi_trap:
         movem.l (sp)+,d2/a2
         rts
 
+| short vq_gdos(void)
+        .globl  _vq_gdos
+_vq_gdos:
+        movem.l d2/a2,-(sp)
+        moveq   #-2,d0
+        trap    #2
+        movem.l (sp)+,d2/a2
+        rts
+
 | long gemdos(short fn, ...), xbios(short fn, ...): the arguments are where
 | the trap wants them, but for our return address
         .globl  _gemdos,_xbios
