@@ -27,6 +27,7 @@ typedef struct
     WORD debug;
     WORD cpus;                  /* SpriNTtoMac: how many are used, 0: all */
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
 static SETTINGS now, before;

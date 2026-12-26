@@ -23,6 +23,7 @@ typedef struct
     WORD aes[N_AES];            /* gadgets, dialogs, keys, layers */
     WORD solid[3];              /* menus, dialogs, windows of programs: how opaque, 10 - 100 */
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
 static SETTINGS now, before;

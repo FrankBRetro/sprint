@@ -28,6 +28,7 @@ typedef struct
     WORD set;                   /* bit n: port n has been set */
     PORT p[PORTS];
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;
 static SETTINGS now, before;

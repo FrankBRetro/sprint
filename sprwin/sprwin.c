@@ -48,6 +48,10 @@
  *  - Alternate-O run, Alternate-W close window, Alternate-Tab next
  *    window, Alternate-C console capture, Alternate-Q quit
  *  - 200 lines of scrollback per window (arrows / slider)
+ *  - a text instead of a program: it is shown in a window, its lines wrapped
+ *    to the width of that; arrows, Space, B, Home, End and Esc or Q as in less
+ *  - where windows are layers (SpriNTtoMac) one sees through the background, as
+ *    much as the control panel says for all programs, or the Options menu for ours
  *
  * The program's handles 0, 1, 2 and -1 are the terminal, so it sees
  * everything a TOS program expects from the console except the BIOS
@@ -63,6 +67,9 @@
 #include <string.h>
 #include "vt52.h"
 
+#ifndef max
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#endif
 #define VERSION   "1.0"
 #define DEF_COLS  80
 #define DEF_ROWS  25
@@ -75,7 +82,9 @@
                    UPARROW | DNARROW | VSLIDE)
 #define NSLOTS    10                /* windows listed in the Window menu */
 #define SLOTW     30
-#define NGLASS    5                 /* how opaque the background is: menu lines */
+#define NGLASS    6                 /* how opaque the background is: menu lines */
+#define AIS_WINDOWS 8               /* what the user has set for all programs */
+#define THEME_CHANGED 0x5448        /* that has changed: from the AES */
 #define WF_GLASS  0x5753            /* SpriNT's AES on SpriNTtoMac */
 #define SETTINGS  "SPRINT\\SPRWIN.CNF"
 
@@ -107,6 +116,9 @@ struct win {
                              /* pseudo terminal), -1 = none        */
     short pid;               /* child, 0 = none / exited            */
     short console;           /* the console capture window          */
+    char *file;              /* a text that is shown: all of it     */
+    long size, *line;        /* ... and where its lines begin       */
+    long nlines, first;      /* how many; the one at the top        */
     short full;              /* fulled; 'prev' is the size before   */
     GRECT prev;
     char title[100];
@@ -124,8 +136,10 @@ static struct win *wins;
 static OBJECT *menu;
 static short quit;
 static struct win *capwin;
-static const short glass[NGLASS] = { 100, 90, 80, 65, 50 };
-static short opaque = 80;           /* where windows are layers: what a new one gets */
+static const short glass[NGLASS] = { 0, 100, 90, 80, 65, 50 };
+static short opaque;                /* where windows are layers: what a new one gets; */
+                                    /* 0: as the control panel says */
+static short only_text;             /* started to show a text: ends with its window */
 static short opaque_tick = -1;      /* what the menu says */
 
 /* ------------------------------------------------------------------ */
@@ -181,7 +195,16 @@ static short has_glass(void)
 
 static void set_glass(struct win *w)
 {
-    wind_set(w->handle, WF_GLASS, w->opaque, 1, 0xff, (short)0xffff);
+    short n = w->opaque;
+
+    if (!n) {                           /* as for all programs */
+        long all = shel_write(0x57, 5, (AIS_WINDOWS << 8) | 0xff, NULL, NULL);
+
+        n = (all & 0x100) ? (short)(all & 0xff) : 100;
+        if (n < 10 || n > 100)
+            n = 100;
+    }
+    wind_set(w->handle, WF_GLASS, n, 1, 0xff, (short)0xffff);
 }
 
 static void settings(short save)
@@ -208,7 +231,7 @@ static void settings(short save)
     if (!strncmp(buf, "OPACITY=", 8)) {
         opaque = atoi(buf + 8);
         if (opaque < 10 || opaque > 100)
-            opaque = 100;
+            opaque = 0;
     }
     if (strstr(buf, "SMALL=1"))
         small_font = 1;
@@ -289,7 +312,9 @@ static void build_menu(void)
     mtree[I_SEP3].ob_state = OS_DISABLED;
     link_child(B_OPT, I_SEP3);
     for (i = 0; i < NGLASS; i++) {
-        if (glass[i] == 100)
+        if (!glass[i])
+            strcpy(glass_text[i], "  Background as set      ");
+        else if (glass[i] == 100)
             strcpy(glass_text[i], "  Background solid       ");
         else
             sprintf(glass_text[i], "  Background %d %%        ", glass[i]);
@@ -525,11 +550,20 @@ static void redraw_all(struct win *w)
 
 static void update_slider(struct win *w)
 {
+    if (w->file) {
+        long more = w->nlines - w->t.rows;
+
+        wind_set(w->handle, WF_VSLSIZE, more > 0 ? (short)max(1000L * w->t.rows / w->nlines, 1) : 1000, 0, 0, 0);
+        wind_set(w->handle, WF_VSLIDE, more > 0 ? (short)(w->first * 1000 / more) : 0, 0, 0, 0);
+        return;
+    }
+    {
     short total = w->t.hist + w->t.rows;
     short size = (short)(1000L * w->t.rows / total);
     short pos = w->t.hist ? (short)(1000L * (w->t.hist - w->view) / w->t.hist) : 1000;
     wind_set(w->handle, WF_VSLSIZE, size, 0, 0, 0);
     wind_set(w->handle, WF_VSLIDE, pos, 0, 0, 0);
+    }
 }
 
 static void flush_term(struct win *w)
@@ -566,6 +600,119 @@ static struct win *find_win(short handle)
         if (w->handle == handle)
             return w;
     return NULL;
+}
+
+/* ---- a text ---- */
+
+/* one line of the text, as wide as the window: returns where the next one begins */
+static long text_line(struct win *w, long at, char *out)
+{
+    short n = 0, cols = w->t.cols, blank_n = 0;
+    long blank = 0;
+    char c;
+
+    while (at < w->size) {
+        c = w->file[at];
+        if (c == '\r' || c == '\n') {
+            at++;
+            if (c == '\r' && at < w->size && w->file[at] == '\n')
+                at++;
+            blank = 0;
+            break;
+        }
+        if (n >= cols) {                /* too long: from the last blank on, if there is one */
+            if (c == ' ') {
+                while (at < w->size && w->file[at] == ' ')
+                    at++;
+                if (at < w->size && (w->file[at] == '\r' || w->file[at] == '\n'))
+                    continue;
+                break;
+            }
+            if (blank && blank_n > cols / 3) {
+                at = blank;
+                n = blank_n;
+            }
+            break;
+        }
+        at++;
+        if (c == '\t') {
+            do
+                if (out)
+                    out[n] = ' ';
+            while (++n < cols && (n & 7));
+        } else {
+            if (out)
+                out[n] = (c == '\0' || c == '\f' || c == '\033') ? ' ' : c;
+            n++;
+        }
+        if (c == ' ' || c == '\t') {
+            blank = at;
+            blank_n = n;
+        }
+    }
+    if (out)
+        while (n < cols)
+            out[n++] = ' ';
+    return at;
+}
+
+/* where the lines begin: again when the window has another width */
+static short text_lines(struct win *w)
+{
+    long at = 0, n = 0, room = 0, *more, was = w->nlines ? w->line[w->first] : 0;
+
+    free(w->line);
+    w->line = NULL;
+    w->nlines = 0;
+    do {
+        if (n == room) {
+            room += room / 2 + 500;
+            more = realloc(w->line, room * sizeof(long));
+            if (!more)
+                break;                  /* then only so many */
+            w->line = more;
+        }
+        w->line[n++] = at;
+        at = text_line(w, at, NULL);
+    } while (at < w->size);
+    w->nlines = n;
+    for (w->first = 0; w->first + 1 < n && w->line[w->first + 1] <= was; w->first++)
+        ;
+    return w->line != NULL;
+}
+
+/* puts the part that one sees into the terminal's lines */
+static void text_show(struct win *w)
+{
+    unsigned char *a;
+    char *s;
+    short r;
+    long last = max(w->nlines - w->t.rows, 0);
+
+    if (w->first > last)
+        w->first = last;
+    if (w->first < 0)
+        w->first = 0;
+    for (r = 0; r < w->t.rows; r++) {
+        s = term_line(&w->t, r, &a);
+        memset(a, 0, w->t.cols);
+        if (w->first + r < w->nlines)
+            text_line(w, w->line[w->first + r], s);
+        else
+            memset(s, ' ', w->t.cols);
+    }
+}
+
+static void text_go(struct win *w, long first)
+{
+    long was = w->first;
+
+    w->first = first;
+    text_show(w);
+    if (w->first == was)
+        return;
+    update_slider(w);
+    redraw(w, NULL, 0, w->t.rows - 1);
 }
 
 /* tell the program on the terminal how big it is now */
@@ -609,6 +756,8 @@ static void sync_size(struct win *w, short snap)
             if (w->view > w->t.hist)
                 w->view = w->t.hist;
             tell_size(w);
+            if (w->file && text_lines(w))
+                text_show(w);
         }
     }
     if (snap) {
@@ -693,8 +842,81 @@ static void close_win(struct win *w)
             break;
         }
     term_free(&w->t);
+    free(w->file);
+    free(w->line);
     free(w);
     update_win_menu();
+    if (only_text && !wins)
+        quit = 1;
+}
+
+/* does the name that ends there have the extension of a program? */
+static short is_program(const char *name, const char *end)
+{
+    static const char *const ext[] = { ".TOS", ".TTP", ".PRG", ".APP", ".GTP", ".ACC", ".ACX", ".PRX" };
+    short i;
+
+    if (end - name < 5)
+        return 0;
+    for (i = 0; i < (short)(sizeof(ext) / sizeof(ext[0])); i++)
+        if (!strncasecmp(end - 4, ext[i], 4))
+            return 1;
+    return 0;
+}
+
+/* Is all of it the name of a text, or of anything else that isn't a program?  One with
+ * arguments may look like an existing file, too: TOS cuts the name. */
+static short is_text(const char *name)
+{
+    const char *dot = strrchr(name, '.'), *back = strrchr(name, '\\'), *p;
+    long mode;
+
+    for (p = name; (p = strchr(p, ' ')) != NULL; p++)
+        if (is_program(name, p))
+            return 0;
+    if (is_program(name, name + strlen(name)) || !dot || (back && back > dot))
+        return 0;                       /* without an extension: a script, perhaps */
+    mode = Fattrib(name, 0, 0);
+    return mode >= 0 && !(mode & 0x18);
+}
+
+static void open_text(const char *name)
+{
+    const char *back = strrchr(name, '\\');
+    struct win *w;
+    char *all;
+    long fd = Fopen(name, 0), n;
+
+    if (fd < 0) {
+        form_alert(1, "[1][SprWin cannot open that file.][ OK ]");
+        return;
+    }
+    n = Fseek(0L, (short)fd, 2);
+    Fseek(0L, (short)fd, 0);
+    all = malloc(n > 0 ? n : 1);
+    if (all)
+        n = Fread((short)fd, n, all);
+    Fclose((short)fd);
+    if (!all || n < 0) {
+        free(all);
+        form_alert(1, "[1][There is not enough memory|for this text.][ OK ]");
+        return;
+    }
+    w = open_win(back ? back + 1 : name);
+    if (!w) {
+        free(all);
+        return;
+    }
+    w->t.curs_on = 0;
+    w->file = all;
+    w->size = n;
+    if (!text_lines(w)) {
+        close_win(w);
+        return;
+    }
+    text_show(w);
+    update_slider(w);
+    redraw_all(w);
 }
 
 /* bring the next of our windows to the top (oldest after newest) */
@@ -1042,6 +1264,15 @@ static void tosrun_command(char *s)
     if (!*s)
         return;
 
+    if ((*s == '"' || *s == '\'') && l > 1 && s[l - 1] == *s) {        /* a name with blanks */
+        s[l - 1] = 0;
+        s++;
+    }
+    if (is_text(s)) {
+        open_text(s);
+        return;
+    }
+    only_text = 0;
     tok = s;
     for (rest = s; *rest && *rest != ' '; rest++)
         ;
@@ -1198,6 +1429,26 @@ static void key_to_window(struct win *w, short key, short kstate)
     short scan = (key >> 8) & 0xff;
     (void)kstate;
 
+    if (w->file) {
+        switch (ascii) {
+        case ' ': text_go(w, w->first + w->t.rows - 1); return;
+        case 'b': case 'B': text_go(w, w->first - w->t.rows + 1); return;
+        case 'g': text_go(w, 0); return;
+        case 'G': text_go(w, w->nlines); return;
+        case 13: case 'j': text_go(w, w->first + 1); return;
+        case 'k': text_go(w, w->first - 1); return;
+        case 27: case 'q': case 'Q': close_win(w); return;
+        }
+        switch (scan) {
+        case 0x48: text_go(w, w->first - (kstate & 3 ? w->t.rows - 1 : 1)); break;
+        case 0x50: text_go(w, w->first + (kstate & 3 ? w->t.rows - 1 : 1)); break;
+        case 0x49: text_go(w, w->first - w->t.rows + 1); break;     /* Page Up, Page Down, End */
+        case 0x51: text_go(w, w->first + w->t.rows - 1); break;
+        case 0x4f: text_go(w, w->nlines); break;
+        case 0x47: text_go(w, kstate & 3 ? w->nlines : 0); break;
+        }
+        return;
+    }
     if (w->console)
         return;
     if (w->view) {                         /* typing returns to live */
@@ -1223,7 +1474,13 @@ static void key_to_window(struct win *w, short key, short kstate)
 
 static void scroll_view(struct win *w, short delta)
 {
-    short v = w->view + delta;
+    short v;
+
+    if (w->file) {
+        text_go(w, w->first - delta);
+        return;
+    }
+    v = w->view + delta;
     if (v < 0) v = 0;
     if (v > w->t.hist) v = w->t.hist;
     if (v == w->view)
@@ -1321,6 +1578,7 @@ static void menu_item(short title, short item)
         }
         break;
     }
+    only_text = 0;
     menu_tnormal(menu, title, 1);
 }
 
@@ -1370,7 +1628,16 @@ static void message(short *msg)
             }
         }
         break;
+    case THEME_CHANGED:                 /* how solid the windows shall be, perhaps */
+        for (w = wins; w; w = w->next)
+            if (!w->opaque)
+                set_glass(w);
+        break;
     case WM_VSLID:
+        if (w && w->file) {
+            text_go(w, ((w->nlines - w->t.rows) * msg[4] + 500) / 1000);
+            break;
+        }
         if (w && w->t.hist) {
             short v = w->t.hist - (short)((long)msg[4] * w->t.hist / 1000);
             scroll_view(w, v - w->view);
@@ -1442,8 +1709,12 @@ int main(int argc, char **argv)
     if (aes_global[0] >= 0x0400)           /* older ones would start a program */
         shel_write(9, 1, 0, NULL, NULL);   /* we understand AP_TERM */
     tosrun_open();
-    if (start_cmd[0])
+    if (start_cmd[0]) {
+        only_text = 1;
         tosrun_command(start_cmd);
+        if (!wins)
+            only_text = 0;
+    }
 
     while (!quit) {
         /* poll every 20 ms while output is flowing, backing off to

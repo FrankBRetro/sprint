@@ -37,6 +37,9 @@ void k_label(char *to, const char *item); /* its text without the blanks around 
 
 void k_redraw(OBJECT *tree, WORD i);
 
+/* there is room in the file for the settings that Save writes: SAVESIZE in the Makefile */
+#define K_FITS(type) typedef char k_fits[sizeof(type) <= SAVESIZE ? 1 : -1]
+
 /* Save, OK and Cancel: the last three objects of the page */
 void k_buttons(OBJECT *tree, WORD i);
 

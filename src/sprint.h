@@ -39,7 +39,7 @@
 #define MIN_HANDLE  (-5)        /* -1 CON -2 AUX -3 PRN -4 MIDIIN -5 MIDIOUT */
 #define NHANDLES    (MAX_OPEN - MIN_HANDLE)
 #define MAXPROC     64             /* on SpriNTtoMac more: maxproc */
-#define MACPROC     900            /* (a number is below 1000) */
+#define MACPROC     28000          /* as good as unlimited: the memory ends first */
 /* Per-process stacks, one block: the system stack the kernel runs on, and
  * above it the initial supervisor stack (trap frames, ROM VDI, the trap #2
  * handler of an AES).  They must be separate: see ENTER in entry.S. */
@@ -585,7 +585,7 @@ long  m_xalloc(long n, short mode);
 long  m_free(ulong addr);
 long  m_shrink(ulong addr, long newlen);
 long  m_addalt(ulong start, long len);
-void mem_moreregs(long n);
+void mem_spareregs(void);
 extern long sysconf_maxproc;
 long  mem_fork_copy(struct proc *parent, struct proc *child);
 void  mem_swap_in(struct proc *p);
@@ -760,6 +760,13 @@ long  pipe_write_nb(struct fdesc *f, const char *buf, long n);
 
 /* net.c: sockets */
 void  net_tick(void);
+
+/* audio.c: U:\DEV\AUDIO and the XBIOS sound calls */
+short au_there(void);
+void  au_tick(void);
+long  au_dev_open(struct fdesc **out);
+short au_xbios(short fn, ushort *args, long *r);
+void  au_exit(struct proc *p);
 long  net_dev_open(struct fdesc **out);
 struct msg;
 long  f_socket(long domain, long type, long proto);

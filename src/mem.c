@@ -48,10 +48,13 @@ static struct mregion *regfree;
 static struct mregion *st_arena, *tt_arena;
 ulong mem_quantum = 16;      /* 8192 when MMU protection is enabled  */
 
+static long nregfree;
+
 static struct mregion *newreg(void)
 {
     struct mregion *r = regfree;
     if (r) {
+        nregfree--;
         regfree = r->next;
         kmemset(r, 0, sizeof(*r));
     }
@@ -70,10 +73,10 @@ static void dropreg(struct mregion *r)
     r->flags = 0;
     r->next = regfree;
     regfree = r;
+    nregfree++;
 }
 
-/* more of them, where there are more processes */
-void mem_moreregs(long n)
+static void moreregs(long n)
 {
     struct mregion *r = kmalloc((ulong)n * sizeof(*r));
     ushort sr;
@@ -85,6 +88,13 @@ void mem_moreregs(long n)
         dropreg(r);
         spl(sr);
     }
+}
+
+/* more of them, where there can be more processes: called for each new one */
+void mem_spareregs(void)
+{
+    if (nregfree < 256)
+        moreregs(1024);
 }
 
 static void arena_add(struct mregion **arena, ulong base, ulong len, short tt)

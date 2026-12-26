@@ -31,11 +31,11 @@ UCFLAGS := -m68000 -O2 -fomit-frame-pointer -Wall
 # start.o must come first: it is the program's entry point
 KASM    := start entry switch romtrap xcall
 KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
-           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm smp net
+           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm smp net audio
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/audtest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -78,6 +78,9 @@ tests/vectest.tos: tests/vectest.c
 tests/smptest.tos: tests/smptest.c
 	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
 	$(STRIP) $@
+
+tests/audtest.tos: tests/audtest.c include/spraudio.h
+	$(CC) -m68000 -O2 -Wall -s -o $@ tests/audtest.c
 
 THREADS = include/sprthrd.c include/sprthrd.S
 

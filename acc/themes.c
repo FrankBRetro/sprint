@@ -21,6 +21,7 @@ typedef struct
     WORD opaque;
     WORD fly;                           /* windows fly away when a program is hidden, and back */
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
 static SETTINGS now, before;

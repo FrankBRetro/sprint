@@ -17,6 +17,7 @@ typedef struct
     WORD magic;
     WORD c[2][PARTS];           /* [0]: the active window */
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;
 static SETTINGS now, before;

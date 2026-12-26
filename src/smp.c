@@ -57,6 +57,8 @@
 #define TURN     20             /* ticks, if others are waiting for a processor */
 
 #define NF_RUNNING 37
+#define NF_WORKED 98            /* (0...) ticks that this processor has drawn for programs, on the Mac */
+#define NF_ON    99             /* (bits) those that are on: only they draw */
 #define NF_HIGH  49              /* (0 or 1) memory beyond 2 GB, that the ROM does not know: where, how much */
 long nf_feature;                /* the native feature SPRINTTOMAC, or 0 */
 short smp_others;               /* how many there are ... */
@@ -68,6 +70,7 @@ static struct cpu {
     ulong since;
     ulong ticks;
     short off;                  /* the user has switched it off */
+    ulong idle;                 /* smp_info() */
 } cpu[SMP_MOST];
 ulong cpu0_user, cpu0_sys;
 
@@ -142,7 +145,6 @@ void smp_init(void)
     /* who is running? For the windows that are layers there (host/layer.c) */
     nf(NF_RUNNING, (long)&curproc, (long)&((struct proc *)0)->tgid);
     sysconf_maxproc = MACPROC;
-    mem_moreregs(8L * MACPROC);
     if (nf(NF_HIGH, 0, 0))
         m_addalt(nf(NF_HIGH, 0, 0), nf(NF_HIGH, 1, 0));
     smp_others = nf(NF_COUNT, 0, 0);
@@ -156,6 +158,7 @@ void smp_init(void)
     MFP(0x07) |= BIT6;                  /* IERA */
     MFP(0x13) |= BIT6;                  /* IMRA */
     spl(sr);
+    nf(NF_ON, smp_set(-1, 0), 0);
 }
 
 /* Is all that p has its own? */
@@ -341,6 +344,8 @@ long smp_set(short n, short on)
     for (i = 0; i < smp_use; i++)
         if (!cpu[i].off)
             r |= 2L << i;
+    if (nf_feature && n >= 0)
+        nf(NF_ON, r, 0);
     spl(sr);
     return r;
 }
@@ -402,6 +407,15 @@ short smp_info(short i, ulong *user, ulong *sys, ulong *idle)
     *user = i ? cpu[i - 1].ticks : cpu0_user;
     *sys = i ? 0 : cpu0_sys;
     *idle = i ? ticks - cpu[i - 1].ticks : idle_ticks;
+    if (i) {                            /* SprGL draws with all of them, too */
+        ulong drawn = nf(NF_WORKED, i, 0);
+
+        *user += drawn;
+        *idle = *user < ticks ? ticks - *user : 0;
+        if (*idle < cpu[i - 1].idle)    /* it did both at once: time does not go back */
+            *idle = cpu[i - 1].idle;
+        cpu[i - 1].idle = *idle;
+    }
     return 1;
 }
 

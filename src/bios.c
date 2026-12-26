@@ -212,7 +212,8 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         }
         /* fall through */
     default:
-        r = rom_pass(14, args);
+        if (!au_xbios(fn, args, &r))
+            r = rom_pass(14, args);
         break;
     }
     p->tf = otf;

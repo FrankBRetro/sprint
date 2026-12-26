@@ -21,6 +21,7 @@ typedef struct
     WORD dclick;                /* 0 - 4 */
     WORD click, bell, blitter;
 } SETTINGS;
+K_FITS(SETTINGS);
 #define MAGIC   0x5347
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */

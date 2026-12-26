@@ -80,7 +80,8 @@ static short new_pid(void)
 {
     for (;;) {
         struct proc *q;
-        if (++lastpid >= 1000)
+        /* three digits, as programs expect, while there are enough of them */
+        if (++lastpid >= (nprocs < 900 ? 1000 : 32000))
             lastpid = 1;
         for (q = proclist; q; q = q->gnext)
             if (q->pid == lastpid || q->pgrp == lastpid)
@@ -99,6 +100,8 @@ static struct proc *make_proc(struct task *tk)
 
     if (nprocs >= sysconf_maxproc)
         return NULL;
+    if (sysconf_maxproc > MAXPROC)
+        mem_spareregs();
     p = kcalloc(sizeof(struct proc));
     if (!p)
         return NULL;
@@ -611,6 +614,7 @@ void do_exit(struct proc *p, long code)
     else
         vecs_repair(p);
     close_all_fds(p, 0);
+    au_exit(p);
     xfs_proc_gone(p);
     msg_cancel(p);
     sem_release_all(p);

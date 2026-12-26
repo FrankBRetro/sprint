@@ -734,10 +734,13 @@ static long open_common(const char *name, short mode, short create, short attr)
     if (u_is(abs, "DEV")) {
         f = abs[6] ? dev_by_name(abs + 7) : NULL;
         if (!f && abs[6]) {
-            r = kstricmp(abs + 7, "SOCKET") ? xfs_dev_open(abs + 7, mode, &f)   /* from an .XDD */
+            r = !kstricmp(abs + 7, "AUDIO") ? au_dev_open(&f)
+              : kstricmp(abs + 7, "SOCKET") ? xfs_dev_open(abs + 7, mode, &f)   /* from an .XDD */
                                               : net_dev_open(&f);
             if (r < 0)
                 return r;
+            if (!kstricmp(abs + 7, "AUDIO"))
+                f->flags = mode;
             return install(f);
         }
         if (!f)
@@ -1707,6 +1710,10 @@ static short synth_entry(short kind, short *ip, char *name, uchar *attr,
         return shm_name_at(i, name, size);
     case 1:
         if (i < 6) { kstrcpy(name, devs[i]); return 1; }
+        if (au_there()) {
+            if (i == 6) { kstrcpy(name, "AUDIO"); return 1; }
+            i--;
+        }
         return xfs_dev_name_at(i - 6, name);
     case 3:
         return procfs_entry(ip, name, attr, size);
@@ -1728,10 +1735,15 @@ static long synth_next(uchar *dta)
     long size;
 
     synth_pid = (short)(((dta[6] >> 4) << 8) | dta[7]);
+    if (kind == 5) {                /* there are few entries, but the number can be long */
+        synth_pid |= dta[4] << 12;
+        i = dta[5];
+    }
     while (synth_entry(kind, &i, name, &attr, &size)) {
         i++;
         if (match((char *)dta + 8, name)) {
-            dta[4] = (uchar)(i >> 8);
+            if (kind != 5)
+                dta[4] = (uchar)(i >> 8);
             dta[5] = (uchar)i;
             dta[21] = attr;
             *(ushort *)(dta + 22) = 0;
@@ -1777,7 +1789,8 @@ static long sfirst_into(const char *spec, short attr, uchar *dta)
             return EPTHNF;
         kmemset(dta, 0, 44);
         *(long *)dta = DTA_MAGIC;
-        dta[6] = (uchar)(kind | ((pid >> 8) << 4));
+        dta[4] = (uchar)(pid >> 12);
+        dta[6] = (uchar)(kind | (((pid >> 8) & 15) << 4));
         dta[7] = (uchar)pid;
         kstrncpy((char *)dta + 8, slash + 1, 13);
         return synth_next(dta) == E_OK ? E_OK : EFILNF;

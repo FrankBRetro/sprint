@@ -65,9 +65,13 @@ static short proc_attr(struct proc *p)
 static void proc_fname(struct proc *p, char *out)
 {
     short i;
-    for (i = 0; i < 8 && p->name[i]; i++)
+    for (i = 0; i < (p->pid < 10000 ? 8 : 7) && p->name[i]; i++)
         out[i] = (char)ktoupper(p->name[i]);
     out[i++] = '.';
+    if (p->pid >= 10000)
+        out[i++] = (char)('0' + p->pid / 10000);
+    if (p->pid >= 1000)
+        out[i++] = (char)('0' + (p->pid / 1000) % 10);
     out[i++] = (char)('0' + (p->pid / 100) % 10);
     out[i++] = (char)('0' + (p->pid / 10) % 10);
     out[i++] = (char)('0' + p->pid % 10);

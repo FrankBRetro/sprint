@@ -25,6 +25,7 @@ typedef struct
     /* Falcon: output and input levels (0 - 15), input, speaker */
     WORD left, right, gleft, gright, input, speaker;
 } SETTINGS;
+K_FITS(SETTINGS);
 
 extern SETTINGS saved;
 static SETTINGS now, before;
