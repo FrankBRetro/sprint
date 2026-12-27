@@ -9,7 +9,7 @@ LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
 CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx programs.cpx themes.cpx
 
-all: alert.acc launch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX)
+all: alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX)
 
 alert.acc: start.S traps.S gem.c gem.h alert.c
 	$(LINK) -DSTACKSIZE=2048 -o $@ start.S traps.S gem.c alert.c -lgcc
@@ -18,6 +18,12 @@ alert.acc: start.S traps.S gem.c gem.h alert.c
 # the installed applications in groups; as LAUNCH.PRG it takes the place of the desktop
 launch.acc: start.S traps.S gem.c gem.h launch.c
 	$(LINK) -Os -DSTACKSIZE=3072 -o $@ start.S traps.S gem.c launch.c -lgcc
+	$(STRIP) $@
+
+# SpriNTtoMac's (LAUNCH.ACC there): wallpaper, icons in SVG
+MACDOCK = dock.c sprshape.c draw.c
+maclaunch.acc: start.S traps.S gem.c gem.h draw.h dock.h sprshape.h launch.c $(MACDOCK)
+	$(LINK) -Os -DMAC -DSTACKSIZE=8192 -o $@ start.S traps.S gem.c launch.c $(MACDOCK) -lgcc
 	$(STRIP) $@
 
 sprpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h kit.h look.h
@@ -59,7 +65,7 @@ motion.cpx: SAVESIZE = 14
 motion.cpx: CPXHEAD = SMOT Motion "Moving Windows"
 programs.cpx: SAVESIZE = 4
 programs.cpx: CPXHEAD = SPRO Programs "Programs"
-themes.cpx: SAVESIZE = 8
+themes.cpx: SAVESIZE = 10
 themes.cpx: CPXHEAD = STHM Themes "Themes"
 
 %.cpx: %.c %.txt $(CPXDEP)
@@ -69,6 +75,6 @@ themes.cpx: CPXHEAD = STHM Themes "Themes"
 	rm -f $*.prg
 
 clean:
-	rm -f alert.acc launch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX) *.prg
+	rm -f alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX) *.prg
 
 .PHONY: all clean

@@ -10,6 +10,8 @@
  * comes along when another workspace is shown.  Where there is a desktop, that shows the
  * icons of the groups, and only the windows are ours.
  *
+ * SpriNTtoMac has a version of its own (-DMAC): with the wallpaper, and icons in SVG.
+ *
  *   LAUNCH.ACC   an accessory, beside a desktop in the first workspace
  *   LAUNCH.PRG   the same file, instead of the desktop: "shell C:\LAUNCH.PRG" in GEM.CNF
  *   LAUNCH.ICN   the icons (icons/mkicons.py), LAUNCH.INF where the windows were
@@ -45,6 +47,8 @@
 #define  AIS_LAYERS 3
 #define  AIS_DESK   16          /* how solid our windows are, as the desktop's */
 #define WSO_PICTURE 8
+#define WSO_LAYERS  7
+#define WSO_SVG     18
 #define WSO_PLANES  0x0100
 #define WSO_MODE    0x4000
 #define WSO_TOS     0x2000
@@ -92,6 +96,14 @@ static WORD has_desk = 1;               /* ... here */
 static WORD me_menu, over;              /* our menu bar is there */
 static WORD cw, ch, bw, bh, planes;
 static GRECT desk;
+
+#ifdef MAC
+#include "dock.h"
+#define CLEARER(solid) (((solid) == 100) ? 100 : (solid) * 3 / 4)      /* one sees through our windows a little better */
+#define MS_DOCK     0x575f      /* to a desktop: there is a dock with the groups, or not any more */
+#else
+#define dock_there() 0
+#endif
 
 void aes_trap(void *pb);
 
@@ -541,7 +553,7 @@ static void make_line(char *to, const PROGRAM *g)
     char *p = to;
 
     strcpy(p, g->gem ? (g->parm ? "#Y" : "#G") : (g->parm ? "#P" : "#F"));
-    strcat(p, " 04 06 ");
+    strcat(p, " 06 07 ");
     p = copy(p + 9, g->path, 242);
     *p++ = '@';
     *p++ = ' ';
@@ -1481,6 +1493,10 @@ static void icons_close(void)
     icon_file = -1;
 }
 
+#ifdef MAC
+static WORD svg_named(ICON *icon);
+#endif
+
 /* the one with that name, or NULL */
 static ICON *find_icon(const char *name)
 {
@@ -1506,11 +1522,98 @@ static ICON *find_icon(const char *name)
         return NULL;
     Fseek(at, icon_file, 0);
     Fread(icon_file, sizeof(ICON), &l->icon);
+#ifdef MAC
+    svg_named(&l->icon);
+#endif
     l->next = loaded;
     loaded = l;
 
     return &l->icon;
 }
+
+#ifdef MAC
+/*
+ * The same icons as SVG, with all pixels of the Mac's display: C:\\ICONS\\NAME.SVG, for groups
+ * C:\\ICONS\\GROUPS\\NAME.SVG, or NAME.SVG beside the program.  The AES draws the SVG wherever
+ * an ICONBLK has the ib_pdata that belongs to it
+ */
+#define SVGS    200
+static long svg_pair[2 * SVGS];
+static WORD svgs;
+
+static WORD svg_load(const char *path, ICON *icon)
+{
+    long len;
+    char *text;
+    WORD h;
+
+    if ((svgs == SVGS) || ((h = (WORD)Fopen(path, 0)) < 0))
+        return 0;
+    len = Fseek(0L, h, 2);
+    Fseek(0L, h, 0);
+    text = ((len > 0) && (len < 30000L)) ? Malloc(len + 1) : NULL;
+    if (text && (Fread(h, len, text) == len))
+    {
+        text[len] = '\0';
+        svg_pair[2 * svgs] = (long)icon->data;
+        svg_pair[2 * svgs + 1] = (long)text;
+        svgs++;
+        space_call(WSO_SVG, svgs, (char *)svg_pair, NULL);
+    }
+    Fclose(h);
+
+    return text != NULL;
+}
+
+static WORD svg_named(ICON *icon)
+{
+    static char path[] = "C:\\ICONS\\GROUPS\\12345678.SVG";
+    const char *p = icon->name;
+    char *q;
+    WORD i;
+
+    path[0] = inf_name[0];
+    strcpy(path + 9, (*p == '=') ? "GROUPS\\" : "");
+    q = path + strlen(path);
+    if (*p == '=')
+        p++;
+    if (*p == '*')
+        p = (icon->name[0] == '=') ? "GROUP" : "PROGRAM";
+    for (i = 0; (i < 8) && *p; i++)
+        *q++ = *p++;
+    strcpy(q, ".SVG");
+
+    return svg_load(path, icon);
+}
+
+/* a program that is not in LAUNCH.ICN: the picture of any, or the one it has brought */
+static ICON *svg_program(const PROGRAM *g, const char *name)
+{
+    char path[140], *p, *slash;
+    LOADED *l;
+    ICON *any = find_icon("*");
+
+    l = any ? Malloc(sizeof(LOADED)) : NULL;
+    if (!l)
+        return any;
+    l->icon = *any;
+    strcpy(l->icon.name, name);
+    if (!svg_named(&l->icon))
+    {
+        copy(path, g->path, 120);
+        for (p = slash = path; *p; p++)
+            if (*p == '\\')
+                slash = p + 1;
+        strcpy(slash, name);
+        strcat(slash, ".SVG");
+        svg_load(path, &l->icon);       /* without: we needn't look again */
+    }
+    l->next = loaded;
+    loaded = l;
+
+    return &l->icon;
+}
+#endif
 
 static ICON *program_icon(const PROGRAM *g)
 {
@@ -1526,6 +1629,10 @@ static ICON *program_icon(const PROGRAM *g)
         name[i] = *q++;
     name[i] = '\0';
     c = find_icon(name);
+#ifdef MAC
+    if (!c)
+        return svg_program(g, name);
+#endif
 
     return c ? c : find_icon("*");
 }
@@ -1696,6 +1803,10 @@ static void build(WINDOW *w)
 }
 
 /* all of it, item n (from 0), or this area */
+#ifdef MAC
+static void rings(WINDOW *w, WORD hit);
+#endif
+
 static void draw(WINDOW *w, WORD n, const GRECT *area)
 {
     GRECT r, all;
@@ -1725,7 +1836,42 @@ static void draw(WINDOW *w, WORD n, const GRECT *area)
     }
     graf_mouse(M_ON, NULL);
     wind_update(END_UPDATE);
+#ifdef MAC
+    if (n < 0)
+        rings(w, -1);
+#endif
 }
+
+#ifdef MAC
+/* what one sees of its icons makes waves on the glass */
+static void rings(WINDOW *w, WORD hit)
+{
+    static GRECT at[DOCK_RINGS];
+    GRECT r;
+    WORD i, n = 0, x, y, which = -1;
+
+    if ((w->win < 0) || !here)
+        return;
+    build(w);
+    wind_get(w->win, WF_CURRXYWH, &r);
+    for (i = 0; (i < items) && (n < DOCK_RINGS); i++)
+    {
+        x = cell_root[2 * i + 1].ob_x;
+        y = cell_root[2 * i + 1].ob_y;
+        if ((y < 0) || (y + 32 > w->work.g_h))
+            continue;
+        if (i == hit)
+            which = n;
+        at[n].g_x = w->work.g_x - r.g_x + x;
+        at[n].g_y = w->work.g_y - r.g_y + y;
+        at[n].g_w = at[n].g_h = 32;
+        n++;
+    }
+    dock_rings(w->win, at, n, which);
+}
+#else
+#define rings(w, hit)
+#endif
 
 static void select(WINDOW *w, WORD n)
 {
@@ -1761,12 +1907,18 @@ static WORD count_of(const WINDOW *w)
 
 static WORD spot_x[PLACES], spot_y[PLACES];     /* where they are on this screen */
 
+/* it is there, and not in the dock */
+static WORD on_back(WORD i)
+{
+    return place[i].kind && !((place[i].kind == 'G') && dock_there());
+}
+
 static WORD spot_free(WORD n, WORD x, WORD y)
 {
     WORD i;
 
     for (i = 0; i < n; i++)
-        if (place[i].kind && (spot_x[i] > x - 70) && (spot_x[i] < x + 70) && (spot_y[i] > y - CELL_H + 4) && (spot_y[i] < y + CELL_H - 4))
+        if (on_back(i) && (spot_x[i] > x - 70) && (spot_x[i] < x + 70) && (spot_y[i] > y - CELL_H + 4) && (spot_y[i] < y + CELL_H - 4))
             return 0;
 
     return 1;
@@ -1779,7 +1931,7 @@ static void spots(void)
 
     for (i = 0; i < PLACES; i++)
     {
-        if (!place[i].kind)
+        if (!on_back(i))
             continue;
         spot_x[i] = max(min((WORD)((long)place[i].x * desk.g_w / 1000), desk.g_w - CELL_W), 0);
         spot_y[i] = max(min((WORD)((long)place[i].y * desk.g_h / 1000), desk.g_h - CELL_H), 0);
@@ -1834,6 +1986,7 @@ static void back_draw(const PLACE *p)
     wind_update(END_UPDATE);
 }
 
+#ifdef MAC
 /*
  * SpriNTtoMac: the desktop's wallpaper, as host/wall.c gives it to us (see deskwall.c of
  * the desktop).  What the user has chosen is the line #J of EMUDESK.INF
@@ -1844,6 +1997,7 @@ long nf_id(const char *name);
 long nf_call(long what, ...);
 __asm__(
     ".text\n"
+    "       .globl  _nf_id, _nf_call\n"
     "_nf_id:\n"
     "       .word   0x7300\n"
     "       rts\n"
@@ -1901,6 +2055,8 @@ static void wall_get(void)
         wall_free();
 }
 
+#endif
+
 static void back_build(void)
 {
     WORD i, x, y, n = 0;
@@ -1908,22 +2064,24 @@ static void back_build(void)
     spots();
     icons_open();
     obj(back_root, 0, -1, G_BOX, 0, 0x00001100L | pattern[(planes == 1) ? 0 : (planes == 2) ? 1 : 2], desk.g_x, desk.g_y, desk.g_w, desk.g_h);
+#ifdef MAC
     wall_get();
     if (wall.addr)
     {
         back_root[0].ob_type = 60;      /* G_PICTURE */
         back_root[0].ob_spec.ptr = &wall;
     }
+#endif
     for (i = 0; i < PLACES; i++)
     {
-        if (!place[i].kind)
+        if (!on_back(i))
             continue;
         place_at(&place[i], &x, &y);
         /* (n goes on: the AES walks through the tree) */
         add_icon(back_root, i, &back_block[i], &back_ted[i], x, y, place_icon(&place[i]), place[i].name, back_sel == i);
         n = i;
     }
-    back_root[2 * n + (place[n].kind ? 2 : 0)].ob_flags |= LASTOB;
+    back_root[2 * n + (on_back(n) ? 2 : 0)].ob_flags |= LASTOB;
     icons_close();
 }
 
@@ -1932,8 +2090,10 @@ static void back_set(WORD on)
     if (on)
         back_build();
     wind_set(0, 14 /* WF_NEWDESK */, on ? (WORD)((long)back_root >> 16) : 0, on ? (WORD)(long)back_root : 0, 0, 0);
+#ifdef MAC
     if (!on)
         wall_free();
+#endif
 }
 
 static void back_select(WORD n)
@@ -2062,8 +2222,9 @@ static void to_screen(const GRECT *from, GRECT *to)
 {
     to->g_x = desk.g_x + (WORD)((long)from->g_x * desk.g_w / 1000);
     to->g_y = desk.g_y + (WORD)((long)from->g_y * desk.g_h / 1000);
-    to->g_w = (WORD)((long)from->g_w * desk.g_w / 1000);
-    to->g_h = (WORD)((long)from->g_h * desk.g_h / 1000);
+    /* not a pixel less: that could be one column of icons */
+    to->g_w = (WORD)(((long)from->g_w * desk.g_w + 999) / 1000);
+    to->g_h = (WORD)(((long)from->g_h * desk.g_h + 999) / 1000);
 }
 
 static void remember(WINDOW *w)
@@ -2089,6 +2250,37 @@ static void close_one(WINDOW *w)
     w->win = -1;
 }
 
+#ifdef MAC
+/* the group's icon in the dock, or the dock's in the menu bar */
+static WORD in_dock(const WINDOW *w, GRECT *r)
+{
+    WORD i;
+
+    for (i = 0; (i < ngroups) && compare(group[i], w->name); i++)
+        ;
+
+    return dock_there() && dock_spot(i, r);
+}
+
+/* into its icon */
+static void put_away(WINDOW *w)
+{
+    GRECT r;
+    WORD i;
+
+    if ((w->win >= 0) && in_dock(w, &r))
+    {
+        dock_suck(w->win, 0, &r);
+        for (i = 0; (i < ngroups) && compare(group[i], w->name); i++)
+            ;
+        dock_wave(i, 1);
+    }
+    close_one(w);
+}
+#else
+#define put_away(w) close_one(w)
+#endif
+
 static WINDOW *window_of(const char *name)
 {
     WINDOW *w, *unused = NULL;
@@ -2110,16 +2302,22 @@ static WINDOW *window_of(const char *name)
     return unused;
 }
 
-/* as solid as the desktop's */
+/* as solid as the desktop's, on SpriNTtoMac a little less */
 static void glass(WINDOW *w)
 {
     WORD solid = here ? space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL) : 0;
 
+#ifdef MAC
+    solid = (solid & 0x100) | CLEARER(solid & 0xff);
+#endif
     if (solid & 0x100)
         wind_set(w->win, 0x5753 /* WF_GLASS */, solid & 0xff, 5 /* blurred; what there is most of */, 0, 0);
 }
 
 static void show_menu(WORD on);
+#ifdef MAC
+static WORD quiet;                      /* many at once: they are simply there */
+#endif
 
 static void open_group(WINDOW *w)
 {
@@ -2151,6 +2349,14 @@ static void open_group(WINDOW *w)
                 n++;
         all.g_x = desk.g_x + min(bw + n * 3 * bw, max(desk.g_w - all.g_w - 4, 0));
         all.g_y = desk.g_y + min(4 + n * bh, max(desk.g_h - all.g_h, 0));
+#ifdef MAC
+        if ((dock_window() >= 0) && in_dock(w, &r))     /* beside its icon */
+        {
+            all.g_x = (r.g_x > desk.g_x + desk.g_w / 2) ? r.g_x - 40 - all.g_w - n * 2 * bw : r.g_x + r.g_w + 40 + n * 2 * bw;
+            all.g_x = max(min(all.g_x, desk.g_x + desk.g_w - all.g_w), desk.g_x);
+            all.g_y = max(min(r.g_y - 2 * bh, desk.g_y + desk.g_h - all.g_h), desk.g_y);
+        }
+#endif
     }
     w->win = wind_create(KIND, &desk);
     if (w->win < 0)
@@ -2165,10 +2371,15 @@ static void open_group(WINDOW *w)
     w->top = 0;
     icons_open();
     wind_open(w->win, &all);
+#ifdef MAC
+    if (!quiet && in_dock(w, &r))
+        dock_suck(w->win, 1, &r);
+#endif
     wind_get(w->win, WF_WORKXYWH, &w->work);
     build(w);                           /* its icons are in memory now */
     icons_close();
     slider(w);
+    rings(w, -2);
 }
 
 /* ---- the menu bar, where there is no desktop ---- */
@@ -2234,6 +2445,46 @@ static void look_around(void)
     v_close(vdi);
 }
 
+#ifdef MAC
+/* the groups in the dock, where windows are layers; a desktop then does without them */
+static void dock_groups(void)
+{
+    static DOCKED list[GROUPS + 1];
+    WORD i, k, was = dock_there(), solid, msg[8];
+
+    icons_open();
+    for (i = 0; i < ngroups + (recent[0].kind != 0); i++)
+    {
+        const char *name = (i < ngroups) ? group[i] : recent_name;
+        const ICON *icon = group_icon(name);
+
+        list[i].name = name;
+        list[i].svg = NULL;
+        for (k = 0; icon && (k < svgs); k++)
+            if (svg_pair[2 * k] == (long)icon->data)
+                list[i].svg = (const char *)svg_pair[2 * k + 1];
+    }
+    icons_close();
+    solid = space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL);
+    ws_call(WSO_LAUNCHER, dock_show(list, i, CLEARER((solid & 0x100) ? solid & 0xff : 70)) ? 5 : 6);
+    if (has_desk && (was != dock_there()))
+    {
+        aes_ain[0] = "EMUDESK ";
+        i = aes(13, 0, 1, 1);           /* appl_find() */
+        if (i < 0)
+            return;
+        memset(msg, 0, sizeof(msg));
+        msg[0] = MS_DOCK;
+        msg[1] = ap_id;
+        msg[3] = dock_there();
+        aes_in[0] = i;
+        aes_in[1] = 16;
+        aes_ain[0] = msg;
+        aes(12, 2, 1, 1);
+    }
+}
+#endif
+
 /* our windows and menu, as they shall be here */
 static void show_all(void)
 {
@@ -2242,6 +2493,15 @@ static void show_all(void)
     look_around();
     read_inf();
     place_groups();
+#ifdef MAC
+    if (here)
+        dock_groups();
+    quiet = 1;
+    if (has_desk && dock_there())
+        for (i = 0; i < GROUPS + 2; i++)
+            if (wins[i].name[0] && (wins[i].open & (1 << me)))
+                open_group(&wins[i]);
+#endif
     if (!has_desk)
     {
         show_menu(1);
@@ -2253,6 +2513,9 @@ static void show_all(void)
             if (wins[i].name[0] && (wins[i].open & (1 << me)))
                 open_group(&wins[i]);
     }
+#ifdef MAC
+    quiet = 0;
+#endif
 }
 
 static void hide_all(void)
@@ -2261,6 +2524,9 @@ static void hide_all(void)
 
     for (i = GROUPS; i >= 0; i--)
         close_one(&wins[i]);
+#ifdef MAC
+    dock_hide();
+#endif
     if (!has_desk)
         back_set(0);
     show_menu(0);
@@ -2287,7 +2553,8 @@ static void home(void)
     if (has_desk)
     {
         show_menu(0);
-        go_to(1);
+        if (!dock_there())
+            go_to(1);
     }
 }
 
@@ -2298,6 +2565,10 @@ static void changed(void)
 
     read_inf();
     place_groups();
+#ifdef MAC
+    if (dock_there())
+        dock_groups();
+#endif
     back_sel = -1;
     icons_open();
     for (i = 0; i < GROUPS + 2; i++)
@@ -2499,11 +2770,53 @@ static void open_item(WINDOW *w, WORD n)
 }
 
 /* an outline that follows the mouse as long as the button is down: 0: it has not moved */
-static WORD drag(WORD x, WORD y, WORD *nx, WORD *ny)
+#ifdef MAC
+static const char *svg_text(const OBJECT *icon)
+{
+    WORD k;
+
+    for (k = 0; k < svgs; k++)
+        if (svg_pair[2 * k] == (long)icon->ob_spec.icon->ib_pdata)
+            return (const char *)svg_pair[2 * k + 1];
+
+    return NULL;
+}
+#endif
+
+/* x, y: of its cell; icon: in its tree, its name follows it.  With layers one sees the icon itself move */
+static WORD drag(WORD x, WORD y, WORD *nx, WORD *ny, const OBJECT *icon)
 {
     GRECT all = desk;
     WORD ok;
 
+#ifdef MAC
+    const char *svg = svg_text(icon);
+
+    if (here && (space_call(WSO_LAYERS, 2, NULL, NULL) & 1) && svg && dock_ghost(0, x + (CELL_W - 32) / 2, y + 1, 32, 32, svg))
+    {
+        MRETS m;
+        WORD x0, y0;
+
+        dock_ghost(0, x + (CELL_W - icon[1].ob_width) / 2, y + 35, icon[1].ob_width, icon[1].ob_height, NULL);
+        wind_update(BEG_UPDATE);
+        graf_mkstate(&m);
+        x0 = m.x;
+        y0 = m.y;
+        do
+        {
+            graf_mkstate(&m);
+            *nx = max(min(x + m.x - x0, desk.g_x + desk.g_w - CELL_W), desk.g_x);
+            *ny = max(min(y + m.y - y0, desk.g_y + desk.g_h - CELL_H), desk.g_y);
+            dock_ghost(1, *nx - x, *ny - y, 0, 0, NULL);
+            evnt_timer(10);
+        }
+        while (m.buttons & 1);
+        dock_ghost(2, 0, 0, 0, 0, NULL);
+        wind_update(END_UPDATE);
+
+        return (*nx < x - 3) || (*nx > x + 3) || (*ny < y - 3) || (*ny > y + 3);
+    }
+#endif
     wind_update(BEG_UPDATE);
     aes_in[0] = CELL_W;
     aes_in[1] = CELL_H;
@@ -2569,6 +2882,13 @@ static void put_down(const PROGRAM *g, const PLACE *doc, WORD x, WORD y)
     place[i] = one;
     back_build();
     back_draw(&place[i]);
+#ifdef MAC
+    if (on_back(i))
+    {
+        place_at(&place[i], &x, &y);
+        dock_ghost(3, desk.g_x + x + (CELL_W - 32) / 2, desk.g_y + y + 1, 32, 32, svg_text(&back_root[2 * i + 1]));
+    }
+#endif
     state_file(1);
 }
 
@@ -2597,6 +2917,7 @@ static void clicked(WINDOW *w, WORD x, WORD y, WORD clicks)
     select(w, o);
     if (o < 0)
         return;
+    rings(w, o);
     if (clicks > 1)
     {
         open_item(w, o);
@@ -2605,7 +2926,7 @@ static void clicked(WINDOW *w, WORD x, WORD y, WORD clicks)
     if (!held())
         return;
     build(w);
-    if (!drag(w->work.g_x + cell_root[2 * o + 1].ob_x - (CELL_W - 32) / 2, w->work.g_y + cell_root[2 * o + 1].ob_y, &nx, &ny))
+    if (!drag(w->work.g_x + cell_root[2 * o + 1].ob_x - (CELL_W - 32) / 2, w->work.g_y + cell_root[2 * o + 1].ob_y, &nx, &ny, &cell_root[2 * o + 1]))
         return;
     graf_mkstate(&m);
     o = wind_find(m.x, m.y);
@@ -2640,7 +2961,7 @@ static void back_clicked(WORD x, WORD y, WORD clicks)
     for (o = PLACES - 1; o >= 0; o--)
     {
         place_at(&place[o], &px, &py);
-        if (place[o].kind && (x - desk.g_x >= px + 8) && (x - desk.g_x < px + CELL_W - 8) && (y - desk.g_y >= py) && (y - desk.g_y < py + CELL_H))
+        if (on_back(o) && (x - desk.g_x >= px + 8) && (x - desk.g_x < px + CELL_W - 8) && (y - desk.g_y >= py) && (y - desk.g_y < py + CELL_H))
             break;
     }
     back_select(o);
@@ -2653,12 +2974,16 @@ static void back_clicked(WORD x, WORD y, WORD clicks)
         return;
     }
     place_at(p, &px, &py);
-    if (!held() || !drag(desk.g_x + px, desk.g_y + py, &nx, &ny))
+    if (!held() || !drag(desk.g_x + px, desk.g_y + py, &nx, &ny, &back_root[2 * o + 1]))
         return;
     p->x = (WORD)(1000L * (nx - desk.g_x) / desk.g_w);
     p->y = (WORD)(1000L * (ny - desk.g_y) / desk.g_h);
     back_build();
     back_draw(NULL);
+#ifdef MAC
+    place_at(p, &px, &py);
+    dock_ghost(3, desk.g_x + px + (CELL_W - 32) / 2, desk.g_y + py + 1, 32, 32, svg_text(&back_root[2 * o + 1]));
+#endif
     state_file(1);
 }
 
@@ -2776,7 +3101,7 @@ static void menu(WORD title, WORD entry)
     case M_CLOSE:
         for (i = 0; i < GROUPS + 2; i++)
         {
-            close_one(&wins[i]);
+            put_away(&wins[i]);
             wins[i].open &= ~(1 << me);
         }
         home();
@@ -2825,6 +3150,12 @@ static void message(WORD *msg)
             }
             break;
         }
+#ifdef MAC
+        go_to(msg[5]);                  /* the dock is everywhere */
+        has_desk = msg[6];
+        show_all();
+        break;
+#endif
         if (msg[6])                     /* it has a desktop: nobody has asked for us */
             break;
         go_to(msg[5]);
@@ -2848,7 +3179,20 @@ static void message(WORD *msg)
     case MS_THEME:
         for (seen = 0; seen < GROUPS + 2; seen++)
             if (wins[seen].win >= 0)
+            {
                 glass(&wins[seen]);
+                rings(&wins[seen], -1);
+            }
+#ifdef MAC
+        seen = here ? space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL) : 0;
+        if (dock_there() && (seen & 0x100))
+            dock_glass(CLEARER(seen & 0xff));
+        break;
+    case 0x5754:                        /* BAR_CLICK */
+        while (held())
+            evnt_timer(15);
+        dock_fold();
+#endif
         break;
     case MS_WORKSPACE:
         if (here && (msg[5] != me))
@@ -2865,15 +3209,41 @@ static void message(WORD *msg)
         r.g_h = msg[7];
         if (w)
             draw(w, -1, &r);
+#ifdef MAC
+        else if (msg[3] == dock_window())
+            dock_redraw(&r);
+#endif
         break;
     case WM_TOPPED:
+#ifdef MAC
+        if (!w && (msg[3] == dock_window()))
+        {
+            seen = dock_clicked();
+            if (seen < 0)
+                break;
+            w = window_of((seen < ngroups) ? group[seen] : recent_name);
+            if (w && (w->win >= 0) && (on_top() == w))
+            {
+                put_away(w);
+                w->open &= ~(1 << me);
+                home();
+            }
+            else
+            {
+                dock_wave(seen, 0);
+                open_group(w);
+            }
+            state_file(1);
+            break;
+        }
+#endif
         if (w)
             wind_set(w->win, WF_TOP, w->win, 0, 0, 0);
         break;
     case WM_CLOSED:
         if (!w)
             break;
-        close_one(w);
+        put_away(w);
         w->open &= ~(1 << me);
         state_file(1);
         home();
@@ -2959,7 +3329,7 @@ static void typed(WINDOW *w, WORD key)
     }
     else if (c == 27)
     {
-        close_one(w);
+        put_away(w);
         w->open &= ~(1 << me);
         home();
         return;
@@ -3005,7 +3375,7 @@ static void back_typed(WORD key)
     for (i = 1, k = max(back_sel, 0); step && (i <= PLACES); i++)
     {
         k = (k + step) % PLACES;
-        if (place[k].kind)
+        if (on_back(k))
         {
             back_select(k);
             break;
@@ -3033,8 +3403,11 @@ void gem_main(void)
     for (i = 0; i < GROUPS + 2; i++)
     {
         wins[i].win = wins[i].sel = -1;
-        wins[i].open &= 2;              /* only the first workspace is there again */
+        wins[i].open &= is_app ? 2 : 0; /* only the first workspace is there again */
     }
+#ifdef MAC
+    dock_init(inf_name[0]);
+#endif
     if (is_app)
     {
         shel_write(9, 1, 0, NULL, NULL);        /* we know AP_TERM */
@@ -3048,8 +3421,12 @@ void gem_main(void)
         ws_call(WSO_LAUNCHER, 1);
         give_recent();
     }
+#ifdef MAC
+    show_all();
+#else
     if (!has_desk)
         show_all();
+#endif
 
     while (!over)
     {

@@ -47,7 +47,7 @@ static void build(void)
     {
         "Move the whole window", "Draw while its size changes", "Scroll while a slider moves",
         "Windows on whole bytes",
-        "Boxes that grow and shrink", "Hide and show with waves"
+        "Boxes that grow and shrink", "Waves and flying windows"
     };
     WORD i;
 
@@ -146,7 +146,7 @@ static const char *const hints[NOBJ] =
     [WHOLE] = "Off: only its outline", [SIZING] = "Off: only its outline",
     [SCROLL] = "Off: when you let go",
     [SNAP] = "Text is drawn faster", [GROW] = "Off: windows open at once",
-    [FLY] = "Off: they go at once",
+    [FLY] = "Off: all is there at once",
     [SAVE] = "Also for the next start",
 };
 
