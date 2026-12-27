@@ -288,8 +288,29 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [D_KNOB] = "Until a held key repeats, s",
+    [R_KNOB] = "From one repeat to the next",
+    [DC0] = "The slowest", [DC4] = "The quickest",
+    [CLICK] = "A sound for every key", [BELL] = "Ctrl-G, and some alerts",
+    [BLIT] = "Draw with the blitter chip",
+    [DATE] = "Day, month and year",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
+    k_who();
+    if (k_look)                 /* a tick is beside its text */
+    {
+        tree[CLICK].ob_width = 98;
+        tree[BELL].ob_x = 106;
+        tree[BELL].ob_width = 58;
+    }
     read_system(&now);
     before = now;
     read_clock();

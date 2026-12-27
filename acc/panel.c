@@ -11,6 +11,8 @@
  * bytes each) are in memory.
  */
 #include "cpx.h"
+#include "look.h"
+#include "kit.h"
 
 #define MAXCPX      32
 #define WORKW       256
@@ -50,6 +52,14 @@ static long ev_time;
 
 static XCPB xcpb;
 
+#if LOOKS
+static WORD themed = 1;         /* what is in the window is ours, and drawn like the theme */
+static const char *const *hints;    /* of the page that is open */
+static WORD ours;               /* the open extension is one of ours, and has said so */
+#else
+#define themed  0
+#endif
+
 /* ---- drawing in the window -------------------------------------------- */
 
 static GRECT dirty, part;
@@ -87,7 +97,12 @@ static void draw_tree(OBJECT *tree, WORD obj, WORD depth, const GRECT *area)
         WORD ok;
 
         for (ok = rect_step(WF_FIRSTXYWH); ok; ok = rect_step(WF_NEXTXYWH))
-            objc_draw(tree, obj, depth, &part);
+        {
+            if (themed)
+                look_draw(tree, obj, depth, &part);
+            else
+                objc_draw(tree, obj, depth, &part);
+        }
     }
     wind_update(END_UPDATE);
     dirty = keep;
@@ -282,6 +297,15 @@ static void fill_rows(OBJECT *t, TEDINFO *ted, char **items, WORD rows, WORD n, 
 }
 
 
+static void pop_draw(OBJECT *t, WORD o, WORD depth, const GRECT *clip)
+{
+    if (themed)
+        look_draw(t, o, depth, clip);
+    else
+        objc_draw(t, o, depth, clip);
+}
+
+
 /* 'rh': the height of a row; with 20 there are lines between them */
 static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
 {
@@ -289,7 +313,10 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     static TEDINFO ted[MAXROWS];
     GRECT screen, r, out, line;
     MRETS m;
-    WORD i, w, rows, top = 0, sel = -1, now, h, first = 1, start, b, arrow, done = 0;
+    WORD i, k, w, rows, top = 0, sel = -1, now, h, first = 1, start, b, arrow, done = 0, kb = -1, ox, oy;
+#if LOOKS
+    WORD kf;
+#endif
     void *buf;
 
     if (n <= 0)
@@ -310,6 +337,16 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     r.g_y = button->g_y - ((def >= 0) ? (def - top) * rh : 0);
     r.g_y = min(r.g_y, screen.g_y + screen.g_h - r.g_h - 4);
     r.g_y = max(r.g_y, screen.g_y + 2);
+#if LOOKS
+    /* the window is a layer, and a pop-up is drawn into it: the title bar would cover it */
+    if (look_theme && (r.g_h <= work.g_h - 5))
+    {
+        r.g_y = min(r.g_y, work.g_y + work.g_h - r.g_h - 3);
+        r.g_y = max(r.g_y, work.g_y + 1);
+    }
+    kf = look_focus;
+    look_focus = -1;
+#endif
 
     memset(t, 0, sizeof(t));
     t[0].ob_next = -1;
@@ -348,7 +385,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     else
         buf = NULL;
     fill_rows(t, ted, items, rows, n, top, def);
-    objc_draw(t, 0, 1, &out);
+    pop_draw(t, 0, 1, &out);
 
     /*
      * press, move and release, or click and click again: a button that goes up
@@ -359,7 +396,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     start = objc_find(t, 0, 1, m.x, m.y);
     for (;;)
     {
-        now = objc_find(t, 0, 1, m.x, m.y);
+        now = (kb > 0) ? kb : objc_find(t, 0, 1, m.x, m.y);
         if (now < 1)
             now = -1;
         if (now != sel)
@@ -376,7 +413,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
                     line.g_w = r.g_w;
                     line.g_y = r.g_y + t[i].ob_y;
                     line.g_h = rh;
-                    objc_draw(t, 0, 1, &line);
+                    pop_draw(t, 0, 1, &line);
                 }
             }
             sel = now;
@@ -385,7 +422,31 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
             break;
         /* resting on an arrow scrolls */
         arrow = ((sel == 1) && (top > 0)) || ((sel == rows) && (top + rows < n));
-        if (evnt_mouse(!b, m.x, m.y, arrow ? 80L : 0L, &m))
+        ox = m.x;
+        oy = m.y;
+        mouse_key = 0;
+        i = evnt_mouse(!b, m.x, m.y, arrow ? 80L : 0L, &m);
+        k = mouse_key;
+        mouse_key = -1;
+        if ((m.x != ox) || (m.y != oy))
+            kb = -1;
+        if (k)
+        {
+            if ((k & 0xff) == 13)
+                done = 1;
+            else if (((k & 0xff) == 27) || (k == 0x6100))
+            {
+                kb = 0;                     /* none of them */
+                sel = -1;
+                break;
+            }
+            else if (k == 0x4800)
+                kb = (sel > 1) ? sel - 1 : (sel < 0) ? rows : 1;
+            else if (k == 0x5000)
+                kb = (sel < 0) ? 1 : (sel < rows) ? sel + 1 : rows;
+            continue;
+        }
+        if (i)
         {
             b = !b;
             if (b)
@@ -406,7 +467,7 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
             top += (sel == 1) ? -1 : 1;
             fill_rows(t, ted, items, rows, n, top, def);
             t[sel].ob_state |= SELECTED;
-            objc_draw(t, 0, 1, &out);
+            pop_draw(t, 0, 1, &out);
         }
     }
     if (buf)
@@ -418,6 +479,9 @@ static WORD popup(char **items, WORD n, WORD def, WORD rh, const GRECT *button)
     wind_update(END_UPDATE);
     if (!buf)
         draw_tree(t, 0, 0, &out);
+#if LOOKS
+    look_focus = kf;
+#endif
 
     return (sel > 0) ? top + sel - 1 : -1;
 }
@@ -513,6 +577,22 @@ static void slide(OBJECT *tree, WORD base, WORD slider, WORD v, WORD lo, WORD hi
     obj_rect(tree, base, &all);
     wider(&was);
     wider(&now);
+#if LOOKS
+    if (look_focus > 0)                     /* there is a frame around it */
+    {
+        for (d = 0; d < 2; d++)
+        {
+            wider(&was);
+            wider(&now);
+            wider(&all);
+        }
+        if (rc_intersect(&all, &was))
+            draw_tree(tree, 0, 8, &was);
+        if (rc_intersect(&all, &now))
+            draw_tree(tree, 0, 8, &now);
+        return;
+    }
+#endif
     if (dir == VERTICAL)
     {
         d = now.g_y - was.g_y;
@@ -661,8 +741,36 @@ static int x_alert(int id)
     return form_alert(1, text[id]) == 1;
 }
 
+#if LOOKS
+static void tree_draw(OBJECT *tree, WORD obj, WORD depth, const GRECT *clip)
+{
+    if (themed)
+        look_draw(tree, obj, depth, clip);
+    else
+        objc_draw(tree, obj, depth, clip);
+}
+
+
+static void it_is_mine(const char *const *texts)
+{
+    ours = themed = 1;
+    hints = texts;
+    look_glass(win, 1);
+}
+#endif
+
+
 static int x_getcookie(long id, long *value)
 {
+#if LOOKS
+    static const LOOKER looker = { 1, it_is_mine, tree_draw };
+
+    if (id == LOOK_COOKIE)              /* not in the jar: only our own extensions ask for it */
+    {
+        *value = (long)&looker;
+        return 1;                       /* also with GEM's look: it may change at any time */
+    }
+#endif
     return getcookie(id, value);
 }
 
@@ -738,6 +846,19 @@ static WORD message(WORD *msg, OBJECT *tree)
         return 0;
     }
 
+#if LOOKS
+    if (msg[0] == MS_THEME)             /* the user has chosen another look */
+    {
+        if ((win >= 0) && look_read(planes))
+        {
+            look_glass(win, themed);
+            if (tree)
+                draw_tree(tree, 0, 8, &work);
+        }
+        return 0;
+    }
+#endif
+
     if ((win < 0) || (msg[3] != win))
         return 0;
 
@@ -798,11 +919,344 @@ static WORD next_field(OBJECT *tree, WORD obj, WORD step)
 }
 
 
+#if LOOKS
+/*
+ * The same for our own pages in a look: the AES's form_button() would draw GEM's
+ * buttons.  Tab and the arrows go to everything that can be used, not only to fields:
+ * look_focus.
+ */
+static void again(OBJECT *tree, WORD o)     /* an object, and the ground behind it */
+{
+    GRECT r;
+
+    if (o <= 0)
+        return;
+    obj_rect(tree, o, &r);
+    r.g_x -= 4;
+    r.g_y -= 4;
+    r.g_w += 8;
+    r.g_h += 8;
+    draw_tree(tree, 0, 8, &r);
+}
+
+
+static WORD usable(OBJECT *tree, WORD o)
+{
+    UWORD f = tree[o].ob_flags, type = tree[o].ob_type & 0xff;
+
+    if ((f & HIDETREE) || (tree[o].ob_state & DISABLED) || !(f & (SELECTABLE | EXIT | TOUCHEXIT | EDITABLE)))
+        return 0;
+    /* of a slider the knob only, and of several that exclude each other the chosen one */
+    if ((type == G_BOXCHAR) || (type == G_BOX))
+        return 0;
+    return !(f & RBUTTON) || (tree[o].ob_state & SELECTED);
+}
+
+
+static WORD next_use(OBJECT *tree, WORD o, WORD step)
+{
+    WORD last, i, n;
+
+    for (last = 0; !(tree[last].ob_flags & LASTOB); last++)
+        ;
+    for (i = max(o, 0), n = 0; n <= last; n++)
+    {
+        i += step;
+        if (i > last)
+            i = 1;
+        if (i < 1)
+            i = last;
+        if (usable(tree, i))
+            return i;
+    }
+    return o;
+}
+
+
+static void focus(OBJECT *tree, WORD o)
+{
+    WORD was = look_focus;
+
+    look_focus = o;
+    if (was != o)
+    {
+        again(tree, was);
+        again(tree, o);
+    }
+}
+
+
+static WORD is_knob(OBJECT *tree, WORD o)
+{
+    return (o > 1) && (tree[o - 1].ob_head == o);
+}
+
+
+static void choose(OBJECT *tree, WORD o)    /* one of several */
+{
+    WORD i;
+
+    for (i = 1; ; i++)
+    {
+        if ((tree[i].ob_flags & RBUTTON) && (i != o) && (tree[i].ob_state & SELECTED))
+        {
+            tree[i].ob_state &= ~SELECTED;
+            again(tree, i);
+        }
+        if (tree[i].ob_flags & LASTOB)
+            break;
+    }
+    tree[o].ob_state |= SELECTED;
+    again(tree, o);
+}
+
+
+/* it is used, by a click or a key: what x_form_do() returns then, or 0 to go on */
+static WORD use(OBJECT *tree, WORD o, WORD clicks)
+{
+    UWORD f = tree[o].ob_flags;
+    WORD x, y, in, now;
+    GRECT r;
+    MRETS m;
+
+    if (tree[o].ob_state & DISABLED)
+        return 0;
+    if (f & RBUTTON)
+        choose(tree, o);
+    else if ((f & EXIT) && !(f & TOUCHEXIT) && clicks)
+    {
+        obj_rect(tree, o, &r);
+        tree[o].ob_state |= SELECTED;
+        again(tree, o);
+        graf_mkstate(&m);
+        for (in = 1; m.buttons & 1; )
+        {
+            x = m.x;
+            y = m.y;
+            evnt_mouse(0, x, y, 0L, &m);
+            now = (m.x >= r.g_x) && (m.x < r.g_x + r.g_w) && (m.y >= r.g_y) && (m.y < r.g_y + r.g_h);
+            if (now != in)
+            {
+                in = now;
+                tree[o].ob_state ^= SELECTED;
+                again(tree, o);
+            }
+        }
+        if (!in)
+            return 0;
+    }
+    else if (f & SELECTABLE)
+    {
+        tree[o].ob_state ^= SELECTED;
+        again(tree, o);
+    }
+    if (f & (EXIT | TOUCHEXIT))
+        return o | ((clicks == 2) ? 0x8000 : 0);
+    if (clicks)                             /* until the button is up */
+    {
+        graf_mkstate(&m);
+        while (m.buttons & 1)
+            evnt_mouse(0, m.x, m.y, 0L, &m);
+    }
+    return 0;
+}
+
+
+/* the object with this letter at its start: Alternate */
+static WORD letter(OBJECT *tree, WORD key)
+{
+    const char *const *tables = (const char *const *)xbios(16, -1L, -1L, -1L);
+    WORD c = (UBYTE)tables[0][(key >> 8) & 127] | 0x20, i;
+
+    if ((c < 'a') || (c > 'z'))
+        return 0;
+    for (i = 1; ; i++)
+    {
+        if (((tree[i].ob_type & 0xff) == G_BUTTON) && !(tree[i].ob_flags & HIDETREE)
+            && ((*tree[i].ob_spec.string | 0x20) == c))
+            return i;
+        if (tree[i].ob_flags & LASTOB)
+            return 0;
+    }
+}
+
+
+static WORD form_themed(OBJECT *tree, WORD field, WORD *msg)
+{
+    WORD ev, key, clicks, idx = 0, obj = 0, end, to, i, scan;
+    WORD hx = -1, hy = -1, shown_hint = 0;
+    GRECT h;
+    MOBLK moved;
+    MRETS m;
+
+    tree[0].ob_x = work.g_x;
+    tree[0].ob_y = work.g_y;
+    if (field <= 0)
+        field = look_focus;
+    if ((field <= 0) || !usable(tree, field))
+        field = next_field(tree, 0, 1);
+    if (field && (field != look_focus))
+        focus(tree, field);
+    to = field;
+    field = 0;
+
+    for (;;)
+    {
+        /* the cursor goes where the focus is */
+        if (to >= 0)
+        {
+            if (field)
+                objc_edit(tree, field, 0, &idx, 3);
+            focus(tree, to);
+            field = (to && (tree[to].ob_flags & EDITABLE)) ? to : 0;
+            idx = 0;
+            if (field)
+                objc_edit(tree, field, 0, &idx, 1);
+            to = -1;
+        }
+        if (obj)
+            break;
+
+        graf_mkstate(&m);
+        moved.m_out = 1;
+        moved.m_x = m.x;
+        moved.m_y = m.y;
+        moved.m_w = moved.m_h = 1;
+        ev = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD | (hints ? MU_M1 : 0)
+                        | ((hints && (hx != m.x || hy != m.y)) ? MU_TIMER : 0),
+                        2, &moved, NULL, msg, 900L, &m, &key, &clicks);
+        if (shown_hint)
+        {
+            shown_hint = 0;
+            draw_tree(tree, 0, 8, &h);
+            if (field)
+                objc_edit(tree, field, 0, &idx, 1);     /* it may have been below */
+        }
+        if (ev == MU_TIMER)
+        {
+            hx = m.x;
+            hy = m.y;
+            i = on_top() ? objc_find(tree, 0, 8, hx, hy) : -1;
+            if ((i > 0) && !hints[i] && is_knob(tree, i))
+                i--;
+            if ((i > 0) && hints[i])
+            {
+                if (field)
+                    objc_edit(tree, field, 0, &idx, 3);
+                h.g_w = strlen(hints[i]) * 8 + 10;
+                h.g_x = max(min(hx, work.g_x + work.g_w - h.g_w - 2), work.g_x + 2);
+                h.g_y = (hy + 40 > work.g_y + work.g_h) ? hy - 26 : hy + 18;
+                look_hint(h.g_x, h.g_y, hints[i], &h);
+                shown_hint = 1;
+            }
+            continue;
+        }
+        if (ev & MU_MESAG)
+        {
+            if (field && ((msg[0] == WM_REDRAW) || (msg[0] == WM_MOVED)))
+                objc_edit(tree, field, 0, &idx, 3);
+            end = message(msg, tree);
+            if (end)
+            {
+                msg[0] = end;
+                return -1;
+            }
+            if ((msg[0] == WM_REDRAW) || (msg[0] == MS_THEME))
+                return -1;                  /* the extension may have something to add */
+            if (field && (msg[0] == WM_MOVED))
+                objc_edit(tree, field, 0, &idx, 1);
+        }
+        if (ev & MU_KEYBD)
+        {
+            WORD c = key & 0xff, f = look_focus;
+
+            scan = (key >> 8) & 0xff;
+            if (!c && ((scan >= 0x3b && scan <= 0x44) || key == 0x6200 || key == 0x6100))
+            {
+                msg[0] = CT_KEY;
+                msg[3] = key;
+                if (field)
+                    objc_edit(tree, field, 0, &idx, 3);
+                return -1;
+            }
+            if (c == 9)
+                to = next_use(tree, f, (m.kstate & 3) ? -1 : 1);
+            else if ((c == 13) || (scan == 0x72))
+            {
+                for (i = 1; ; i++)
+                {
+                    if (tree[i].ob_flags & DEFAULT)
+                    {
+                        obj = use(tree, i, 0);
+                        to = look_focus;
+                        break;
+                    }
+                    if (tree[i].ob_flags & LASTOB)
+                        break;
+                }
+            }
+            else if ((m.kstate & 8) && ((i = letter(tree, key)) != 0))
+            {
+                obj = use(tree, i, 0);
+                to = i;
+            }
+            else if (field && (c || (scan == 0x4b) || (scan == 0x4d) || (scan == 0x53)))
+                objc_edit(tree, field, key, &idx, 2);
+            else if ((scan == 0x48) || (scan == 0x50))
+                to = next_use(tree, f, (scan == 0x48) ? -1 : 1);
+            else if (((scan == 0x4b) || (scan == 0x4d)) && (f > 0))
+            {
+                if (is_knob(tree, f))       /* the arrows of a slider: kit.h */
+                    obj = to = f + ((scan == 0x4b) ? K_LESS - K_KNOB : K_MORE - K_KNOB);
+                else if (tree[f].ob_flags & RBUTTON)
+                {
+                    i = f + ((scan == 0x4b) ? -1 : 1);
+                    if (tree[i].ob_flags & RBUTTON)
+                    {
+                        choose(tree, i);
+                        to = i;
+                    }
+                }
+                if (obj)
+                    to = f;
+            }
+            else if ((c == ' ') && (f > 0) && !is_knob(tree, f))
+            {
+                obj = use(tree, f, 0);
+                to = f;
+            }
+        }
+        if (!obj && (ev & MU_BUTTON) && on_top())
+        {
+            i = objc_find(tree, 0, 8, m.x, m.y);
+            if (i > 0)
+            {
+                if (tree[i].ob_flags & (SELECTABLE | EXIT | TOUCHEXIT))
+                    obj = use(tree, i, clicks);
+                if (usable(tree, i))
+                    to = i;
+                if (obj && (to < 0))
+                    to = look_focus;
+            }
+        }
+    }
+    if (field)
+        objc_edit(tree, field, 0, &idx, 3);
+
+    return obj;
+}
+#endif
+
+
 static int x_form_do(OBJECT *tree, int field, WORD *msg)
 {
     WORD ev, key, clicks, idx = 0, obj, go = 1, newkey, nxt, end;
     MRETS m;
 
+#if LOOKS
+    if (themed && look_theme)
+        return form_themed(tree, field, msg);
+#endif
     if (!field || !(tree[field].ob_flags & EDITABLE))
         field = next_field(tree, field, 1);
     tree[0].ob_x = work.g_x;
@@ -827,9 +1281,9 @@ static int x_form_do(OBJECT *tree, int field, WORD *msg)
             }
             if (field && ((msg[0] == WM_REDRAW) || (msg[0] == WM_MOVED)))
                 objc_edit(tree, field, 0, &idx, 1);
-            if (msg[0] == WM_REDRAW)
+            if ((msg[0] == WM_REDRAW) || (themed && (msg[0] == MS_THEME)))
             {
-                if (field)
+                if (field && (msg[0] == WM_REDRAW))
                     objc_edit(tree, field, 0, &idx, 3);
                 return -1;      /* the extension may have something to add */
             }
@@ -1556,6 +2010,10 @@ static void look_around(void)
     if (n)
         v_close(n);
     planes = v_planes(xcpb.handle);
+#if LOOKS
+    look_end();
+    look_read(planes);
+#endif
 }
 
 
@@ -1584,6 +2042,10 @@ static WORD open_window(void)
         title[26] = '0' + here;
     }
     wind_name(win, title);
+#if LOOKS
+    look_read(planes);
+    look_glass(win, 1);
+#endif
     wind_open(win, &r);
     wind_get(win, WF_WORKXYWH, &work);
 
@@ -1652,6 +2114,20 @@ static void event_loop(CPX *c)
 }
 
 
+#if LOOKS
+static WORD known(CPX *c)
+{
+    static const char ids[] = "SGENSSNDSSERSWINSSPRSSCRSTHM";
+    WORD i;
+
+    for (i = 0; ids[i]; i += 4)
+        if (c->head.id == *(const long *)(ids + i))
+            return 1;
+    return 0;
+}
+#endif
+
+
 static void run(CPX *c)
 {
     graf_mouse(2, NULL);        /* the bee */
@@ -1665,6 +2141,13 @@ static void run(CPX *c)
     graf_mouse(0, NULL);
     if (c->info && c->info->call)
     {
+#if LOOKS
+        ours = 0;
+        hints = NULL;
+        look_focus = -1;
+        themed = known(c);              /* others count on GEM's look; ours will say who they are */
+        look_glass(win, themed);
+#endif
         /* it may be smaller than the window */
         obj(menu, ROOT, -1, G_BOX, 0, 0x00001100L, work.g_x, work.g_y, WORKW, WORKH);
         draw_tree(menu, ROOT, 0, &work);
@@ -1675,6 +2158,14 @@ static void run(CPX *c)
     }
     unload(c);
     cur = NULL;
+#if LOOKS
+    ours = 0;
+    hints = NULL;
+    look_focus = -1;
+    themed = 1;
+    if (win >= 0)
+        look_glass(win, 1);
+#endif
     give_colours();
 }
 
@@ -1863,6 +2354,24 @@ static void typed(WORD key)
         select((sel > 0) ? sel - 1 : 0);
     else if ((key == 0x5000) && nshown)
         select(min(sel + 1, nshown - 1));
+    else if ((key == 0x4700) && nshown)     /* Home */
+        select(0);
+    else if ((key == 0x4f00) && nshown)     /* End, on keyboards that have it */
+        select(nshown - 1);
+    else if ((((key | 0x20) & 0xff) >= 'a') && (((key | 0x20) & 0xff) <= 'z'))
+    {
+        WORD i, n;
+
+        for (i = 1; i <= nshown; i++)       /* the next one with that letter */
+        {
+            n = (sel + i) % nshown;
+            if ((shown[n]->head.title[0] | 0x20) == ((key | 0x20) & 0xff))
+            {
+                select(n);
+                break;
+            }
+        }
+    }
     else if (((key & 0xff) == 13) && (sel >= 0))
     {
         run(shown[sel]);
@@ -1972,6 +2481,9 @@ void gem_main(void)
         }
     }
     forget_all();
+#if LOOKS
+    look_end();
+#endif
     v_close(xcpb.handle);
     appl_exit();
 }

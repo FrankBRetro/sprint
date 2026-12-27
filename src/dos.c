@@ -19,7 +19,7 @@
 
 /*
  * dos.c - GEMDOS (trap #1) dispatcher: TOS functions 0x00-0x57 and the
- * MiNT extensions 0xff-0x13c and 0x160-0x16e.
+ * MiNT extensions 0xff-0x13c and 0x151.
  *
  * Each table entry gives the handler, the argument layout ('w' signed
  * word, 'u' unsigned word, 'l' long) and whether the call needs the big
@@ -376,25 +376,6 @@ static const struct sysent dos4[0x152 - 0x150] = {
     /* 0x151 */ E(s_hutdown, "l", S),
 };
 
-/* sockets: net.c */
-static const struct sysent dos3[0x16f - 0x160] = {
-    /* 0x160 */ E(f_socket, "lll", S),
-    /* 0x161 */ E(f_socketpair, "llll", S),
-    /* 0x162 */ E(f_accept, "wll", S),
-    /* 0x163 */ E(f_connect, "wll", S),
-    /* 0x164 */ E(f_bind, "wll", S),
-    /* 0x165 */ E(f_listen, "wl", S),
-    /* 0x166 */ E(f_recvmsg, "wll", S),
-    /* 0x167 */ E(f_sendmsg, "wll", S),
-    /* 0x168 */ E(f_recvfrom, "wlllll", S),
-    /* 0x169 */ E(f_sendto, "wlllll", S),
-    /* 0x16a */ E(f_setsockopt, "wllll", S),
-    /* 0x16b */ E(f_getsockopt, "wllll", S),
-    /* 0x16c */ E(f_getpeername, "wll", S),
-    /* 0x16d */ E(f_getsockname, "wll", S),
-    /* 0x16e */ E(f_shutdown, "wl", S),
-};
-
 static const struct sysent dos_spr[15] = {
     /* 0x1f0 */ E(spr_sleep, "llwu", S),
     /* 0x1f1 */ E(spr_wake, "l", S),
@@ -504,8 +485,6 @@ long dos_dispatch(struct tframe *tf, ushort *args)
         e = &dos2[fn - 0xff];
     else if (fn >= 0x150 && fn < 0x152)
         e = &dos4[fn - 0x150];
-    else if (fn >= 0x160 && fn < 0x16f)
-        e = &dos3[fn - 0x160];
     else if (fn >= SPR_SLEEP && fn < SPR_SLEEP + (short)(sizeof(dos_spr) / sizeof(dos_spr[0])))
         e = &dos_spr[fn - SPR_SLEEP];
 

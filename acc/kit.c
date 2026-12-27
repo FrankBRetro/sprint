@@ -7,6 +7,9 @@
 #include "kit.h"
 
 XCPB *x;
+const char *const *k_hints;
+WORD k_look;
+static const LOOKER *looker;
 
 void k_obj(OBJECT *tree, WORD i, WORD parent, WORD type, WORD flags, void *spec, WORD ox, WORD oy,
            WORD w, WORD h)
@@ -147,7 +150,12 @@ void k_redraw(OBJECT *tree, WORD i)
     r.g_h = tree[i].ob_height;
     wind_update(BEG_UPDATE);
     for (p = x->first_rect(&r); p; p = x->next_rect())
-        objc_draw(tree, 0, 8, p);
+    {
+        if (looker)
+            looker->draw(tree, 0, 8, p);
+        else
+            objc_draw(tree, 0, 8, p);
+    }
     wind_update(END_UPDATE);
 }
 
@@ -160,11 +168,28 @@ void k_buttons(OBJECT *tree, WORD i)
 }
 
 
+/* our own panel may have a look; any other one knows nothing of this cookie */
+void k_who(void)
+{
+    long v = 0;
+
+    looker = NULL;
+    k_look = 0;
+    if (x->getcookie(LOOK_COOKIE, &v) && v && (((const LOOKER *)v)->version >= 1))
+    {
+        looker = (const LOOKER *)v;
+        looker->mine(k_hints);
+        k_look = 1;
+    }
+}
+
+
 int k_run(OBJECT *tree, GRECT *work, WORD save, void (*other)(WORD o), WORD (*ok)(void),
           void (*cancel)(void), void *saved, const void *now, WORD size)
 {
     WORD msg[8], o, done = 0;
 
+    k_who();
     k_state(tree, save, 0);
     k_state(tree, save + 1, 0);
     k_state(tree, save + 2, 0);

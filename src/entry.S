@@ -31,6 +31,7 @@
 	.globl	SYM(own_ikbd_entry)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
+	.globl	SYM(other_entry)
 	.globl	SYM(priv_entry), SYM(linef_entry), SYM(nmi_entry)
 	.globl	SYM(sig_tramp), SYM(sig_tramp_end)
 
@@ -44,10 +45,12 @@
 | The TOS leaves IPL 3 behind in what it interrupts, so supervisor code at 1 to 3
 | need not be an interrupt; it is left alone all the same, except in a program that
 | has the machine (tos_traps): we must know what it tells the keyboard.
+| The third exception: a program that has called Super() and waits for a key or the
+| next picture.  In the ROM it would wait for all the others, too (OWN_TEST).
 | A user mode caller is never ROM code or an interrupt handler, so its
 | calls always come to the kernel.
 | ---------------------------------------------------------------------
-#define PASS_TEST(lbl)		\
+#define PASS_TEST(lbl, own)	\
 	tst.w	SYM(kernel_ready);	\
 	beq	lbl;			\
 	btst	#5,(sp);		\
@@ -59,10 +62,32 @@
 	tst.w	SYM(tos_traps);		\
 	bne.s	9f;			\
 	btst	#0,(sp);		\
-	bne	lbl;			\
+	bne	own;			\
 	btst	#1,(sp);		\
-	bne	lbl;			\
+	bne	own;			\
 9:
+
+| Supervisor mode at IPL 1 to 3, sp -> the exception frame: is it a function from
+| 'first' to 'last', called by the program's own code?  Then to 'lbl'.
+	.macro	OWN_TEST first, last, lbl
+	movem.l	d0-d2/a0-a2,-(sp)
+	lea	24+6(sp),a1
+	tst.w	SYM(cpu_level)
+	beq.s	8f
+	addq.l	#2,a1
+8:	move.w	(a1),d1
+	sub.w	#\first,d1
+	cmp.w	#\last-\first,d1
+	bhi.s	7f
+	move.l	24+2(sp),-(sp)
+	jsr	SYM(own_code)
+	addq.l	#4,sp
+	bra.s	9f
+7:	moveq	#0,d0
+9:	tst.l	d0
+	movem.l	(sp)+,d0-d2/a0-a2
+	bne	\lbl
+	.endm
 
 | GEMDOS variant: never called from interrupt code, and a program in
 | supervisor mode may well have raised the IPL itself (mintlib does
@@ -237,7 +262,8 @@ t1super:
 	bra	do_super
 
 SYM(trap13_entry):
-	PASS_TEST(t13pass)
+	PASS_TEST(t13pass, t13own)
+t13go:
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t13a, t13b)
 	ENTER
@@ -248,16 +274,19 @@ SYM(trap13_entry):
 	move.l	4(sp),a1		| tframe
 	move.l	d0,TF_D0(a1)
 	bra	kexit
+t13own:
+	OWN_TEST 0, 2, t13go		| Getmpb, Bconstat, Bconin
 t13pass:
 	move.l	SYM(old_trap13),-(sp)
 	rts
 
 SYM(trap14_entry):
-	PASS_TEST(t14pass)
+	PASS_TEST(t14pass, t14own)
+t14go:
 	movem.l	d0-d7/a0-a6,-(sp)
 	ARGPTR(t14a, t14b)
 	cmp.w	#38,(a0)		| Supexec() is done right here
-	beq.s	t14super
+	beq	t14super
 	ENTER
 	move.l	a0,-(sp)
 	move.l	a1,-(sp)
@@ -266,6 +295,8 @@ SYM(trap14_entry):
 	move.l	4(sp),a1		| tframe
 	move.l	d0,TF_D0(a1)
 	bra	kexit
+t14own:
+	OWN_TEST 37, 37, t14go		| Vsync
 t14pass:
 	move.l	SYM(old_trap14),-(sp)
 	rts
@@ -390,20 +421,6 @@ tc_back:
 	LEAVE
 	movem.l	(sp)+,d0-d7/a0-a6
 tc_out:
-	rte
-
-| ---------------------------------------------------------------------
-| Another processor has given a program back (smp.c).
-| ---------------------------------------------------------------------
-	.globl	SYM(smp_entry)
-SYM(smp_entry):
-	movem.l	d0-d7/a0-a6,-(sp)
-	ENTER
-	move.l	a1,-(sp)
-	jsr	SYM(smp_done)
-	addq.l	#4,sp
-	LEAVE
-	movem.l	(sp)+,d0-d7/a0-a6
 	rte
 
 | ---------------------------------------------------------------------
@@ -560,6 +577,11 @@ SYM(nmi_entry):
 	beq	user_exc
 	bra	normal_go
 1:	rte
+| the traps and exceptions that nobody has a use for: the ROM's answer is that the
+| whole machine stands still, or starts again
+SYM(other_entry):
+	move.w	#9,SYM(exc_vec)
+	bra	group12
 SYM(linef_entry):
 	move.w	#11,SYM(exc_vec)
 	bra	group12

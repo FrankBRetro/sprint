@@ -1,0 +1,2 @@
+# make.sh: C:\MOVETEST.PRG
+cd "$(dirname "$0")/../../acc" && m68k-atari-mint-gcc -mshort -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall -nostdlib -nostartfiles -DSTACKSIZE=4096 -I. -o "${1:-movetest.prg}" start.S traps.S gem.c ../tests/movetest/movetest.c -lgcc && m68k-atari-mint-strip "${1:-movetest.prg}"

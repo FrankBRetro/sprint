@@ -157,6 +157,23 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         kdebug(4, "%d: XBIOS %d (%x %x %x %x) ...", p->pid, fn,
                args[1], args[2], args[3], args[4]);
     switch (fn) {
+    case 37:                                /* Vsync */
+        if (p->tosvs || (tf->sr & SR_IPLMASK) > 0x0300) {
+            r = rom_pass(14, args);
+        } else {
+            /* In the ROM nobody else would run until then, and if the program has a
+             * VBL routine of its own the ROM would wait for ever */
+            volatile ulong *frames = (volatile ulong *)0x466;
+            ulong f = *frames, t = ticks;
+            short n = 0;
+
+            p->kpreempt = 1;
+            while (*frames == f && ticks - t < HZ / 10 && (ticks != t || ++n < 20))
+                __asm__ volatile ("stop #0x2300" ::: "memory");       /* the clock may be off, too */
+            p->kpreempt = 0;
+            r = 0;
+        }
+        break;
     case 38: {                              /* Supexec */
         long (*f)(void) = (long (*)(void))(((ulong)args[1] << 16) | args[2]);
         extern long super_call(long (*f)(void), struct tframe *tf);
@@ -212,8 +229,7 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
         }
         /* fall through */
     default:
-        if (!au_xbios(fn, args, &r))
-            r = rom_pass(14, args);
+        r = rom_pass(14, args);
         break;
     }
     p->tf = otf;

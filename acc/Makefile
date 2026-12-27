@@ -7,16 +7,26 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx themes.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx themes.cpx
 
-all: alert.acc sprpanel.acc procbar.acc pulse.app $(CPX)
+all: alert.acc launch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX)
 
 alert.acc: start.S traps.S gem.c gem.h alert.c
 	$(LINK) -DSTACKSIZE=2048 -o $@ start.S traps.S gem.c alert.c -lgcc
 	$(STRIP) $@
 
-sprpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h
+# the installed applications in groups; as LAUNCH.PRG it takes the place of the desktop
+launch.acc: start.S traps.S gem.c gem.h launch.c
+	$(LINK) -Os -DSTACKSIZE=3072 -o $@ start.S traps.S gem.c launch.c -lgcc
+	$(STRIP) $@
+
+sprpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h kit.h look.h
 	$(LINK) -DSTACKSIZE=8192 -o $@ start.S traps.S gem.c panel.c -lgcc
+	$(STRIP) $@
+
+# the same with SpIDE's looks, for SpriNTtoMac (sprpanel.acc there): look.h
+macpanel.acc: start.S traps.S gem.c gem.h panel.c cpx.h kit.h look.c look.h looks/looks.c looks/formlow.h
+	$(LINK) -DLOOKS=1 -Ilooks -DSTACKSIZE=8192 -o $@ start.S traps.S gem.c panel.c look.c looks/looks.c -lgcc
 	$(STRIP) $@
 
 # the meters, for SpriNTtoMac
@@ -31,7 +41,7 @@ pulse.app: $(DRAW) gem.h draw.h pulse.c
 
 # the extensions.  SAVESIZE: room for the settings that Save writes into the file
 CPXSRC   = cpxstart.S traps.S gem.c kit.c
-CPXDEP   = $(CPXSRC) gem.h cpx.h kit.h mkcpx.py
+CPXDEP   = $(CPXSRC) gem.h cpx.h kit.h look.h mkcpx.py
 
 general.cpx: SAVESIZE = 14
 general.cpx: CPXHEAD = SGEN General "General Setup"
@@ -45,6 +55,8 @@ sprint.cpx: SAVESIZE = 10
 sprint.cpx: CPXHEAD = SSPR SpriNT "SpriNT Setup"
 screens.cpx: SAVESIZE = 18
 screens.cpx: CPXHEAD = SSCR Screens "Screens"
+motion.cpx: SAVESIZE = 14
+motion.cpx: CPXHEAD = SMOT Motion "Moving Windows"
 themes.cpx: SAVESIZE = 8
 themes.cpx: CPXHEAD = STHM Themes "Themes"
 
@@ -55,6 +67,6 @@ themes.cpx: CPXHEAD = STHM Themes "Themes"
 	rm -f $*.prg
 
 clean:
-	rm -f alert.acc sprpanel.acc procbar.acc pulse.app $(CPX) *.prg
+	rm -f alert.acc launch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX) *.prg
 
 .PHONY: all clean

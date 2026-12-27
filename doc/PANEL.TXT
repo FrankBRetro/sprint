@@ -28,6 +28,20 @@ into effect.
                 windows that are opened afterwards (AES 3.3 or later)
   FCOLOUR.CPX   colours and themes, from EdWord (extra/cpx there)
 
+  SCREENS.CPX   ours: workspaces, gadgets, dialogs; see-through windows on
+                SpriNTtoMac
+  SPRINT.CPX    ours: time slice, kernel, log file
+  THEMES.CPX    ours, SpriNTtoMac only: title bars and looks
+
+Keys: the arrows, Home, End or a first letter select in the list, Return opens.
+
+On SpriNTtoMac the panel is built with -DLOOKS=1 ("macpanel.acc") and is drawn in
+the theme that is set, our own extensions too (acc/look.c; the looks themselves are
+acc/looks/looks.c, from SpIDE, MIT licence).  There, Tab and the arrows go from
+one thing to the next, Space ticks, Alternate with an underlined letter presses
+that button, and a hint appears where the mouse rests.  Extensions by others look as
+they always did, and so does everything on the ST, STE, TT and Falcon.
+
 Not supported: Atari's CONFIG.CPX (Configure CPXs), which works with XControl
 only; it does not open.
 

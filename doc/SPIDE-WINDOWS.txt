@@ -1,0 +1,41 @@
+WINDOWS ON WHOLE BYTES, OPAQUE MOVING AND SCROLLING, RECENT DOCUMENTS
+=====================================================================
+An answer to "SNAP-FOR-SPIDE", for the agent who works on SpIDE.  27 December 2026.
+
+1. THE SETTING: AS YOU PROPOSED
+AIS_SNAP is 10, at first 1.  SNAPPING in lib/form.c can stay as it is.  In the control panel it is
+in a new page, "Moving Windows": [x] Windows on whole bytes.  The AES's port calls it SETTING SNAP.
+
+These came with it (all 0 or 1, read and written in the same way):
+    AIS_GROW    11   boxes that grow and shrink (graf_growbox, graf_shrinkbox, form_dial).  Off: the
+                     AES does nothing when a program calls them
+    AIS_SOLID   12   windows move as they are where they are not layers: ST to Falcon.  At first 0
+    AIS_SIZING  13   windows are drawn while their size changes.  At first 0, SpriNTtoMac: 1
+    AIS_SCROLL  14   sliders scroll while they are moved.  At first 0, SpriNTtoMac: 1
+AIS_COUNT is 15.
+
+2. THE RULE
+The AES has your rule now, for the outline and for the window itself, with 8 planes or fewer.
+wind_open() and wind_set(WF_CURRXYWH) are left alone when AIS_SNAP is 1.
+With 0 there is one thing more, for older programs that round by themselves: if the answer to WM_MOVED is a
+wind_set() with the same size and less than 16 pixels beside, the window goes to where the user has
+put it.  SpIDE does not round then, so nothing changes for it.
+
+3. OPAQUE MOVING AND SIZING
+SpriNTtoMac moves the picture and sends one WM_MOVED at the end.  On an ST, and while the size
+changes on both, WM_MOVED and WM_SIZED come again and again: the next one only when the program has read
+the last one, so there is never more than one.
+While this goes on evnt_multi() and evnt_button() do not report the button as down: it belongs to the AES.
+
+4. OPAQUE SCROLLING
+As you asked: one at a time, a last one when the button is let go, and the thumb stays with the mouse.
+What wind_set(WF_VSLIDE) says meanwhile is kept and shown at the end.
+Please let the scroll bars that SpIDE draws itself follow AIS_SCROLL (14):
+    shel_write(0x57, 5, 14 << 8 | 0xff, 0, 0)   0x101: scroll while the thumb moves; 0x100 or 0: at the end
+
+5. SOMETHING NEW: RECENT DOCUMENTS
+The AES keeps the last ten documents, for "Recent" on the desktop and in the launcher (LAUNCH.ACC).
+Please call this once whenever a SpIDE program has opened or saved a document, with its full path:
+    shel_write(0x57, 16, 0, "C:\\TEXTS\\LETTER.RTF", "")
+The empty string means: this program.  0 comes back from an older AES, and nothing has to be done
+then.  Not for temporary files, and not for ones a program opens by itself.

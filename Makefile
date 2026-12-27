@@ -31,11 +31,11 @@ UCFLAGS := -m68000 -O2 -fomit-frame-pointer -Wall
 # start.o must come first: it is the program's entry point
 KASM    := start entry switch romtrap xcall
 KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
-           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm smp net audio
+           dos bios cnf cookie mmu rom util kprintf procfs kernfs xfs shm shutdown
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/audtest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -74,14 +74,6 @@ fullscr/fullscr.prg: fullscr/fullscr.c fullscr/sprfull.h
 tests/vectest.tos: tests/vectest.c
 	$(CC) $(UCFLAGS) -o $@ tests/vectest.c
 
-# for a 68030 with FPU: several processors on SpriNTtoMac
-tests/smptest.tos: tests/smptest.c
-	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
-	$(STRIP) $@
-
-tests/audtest.tos: tests/audtest.c include/spraudio.h
-	$(CC) -m68000 -O2 -Wall -s -o $@ tests/audtest.c
-
 THREADS = include/sprthrd.c include/sprthrd.S
 
 tests/thrtest.tos: tests/thrtest.c $(THREADS) include/sprthrd.h
@@ -89,10 +81,6 @@ tests/thrtest.tos: tests/thrtest.c $(THREADS) include/sprthrd.h
 
 tests/thraes.prg: tests/thraes.c $(THREADS) include/sprthrd.h
 	$(CC) -m68000 -O2 -Wall -s -o $@ tests/thraes.c $(THREADS)
-
-tests/nettest.tos: tests/nettest.c
-	$(CC) -m68030 -m68881 -O2 -Wall -o $@ $<
-	$(STRIP) $@
 
 tests/sprtest.ttp: tests/sprtest.c
 	$(CC) $(UCFLAGS) -o $@ tests/sprtest.c
@@ -119,24 +107,26 @@ dist: all
 	cp tests/sprtest.ttp dist/SPRINT/SPRTEST.TTP
 	cp xfs/ramfs.xfs dist/SPRINT/RAMFS.XFS
 	cp ext2/e2tool.ttp dist/SPRINT/E2TOOL.TTP
-	cp dist/SPRINT/KILLALL.TTP
 	cp ext2/ext2.xfs dist/SPRINT/EXT2.XFS
 	mkdir -p dist/CPX
 	mkdir -p dist/DEMOS
 	cp demos/lines.prg dist/DEMOS/LINES.PRG
 	cp acc/alert.acc dist/ALERT.ACC
 	cp acc/sprpanel.acc dist/SPRPANEL.ACC
+	cp acc/launch.acc dist/LAUNCH.ACC
+	cp acc/launch.icn dist/LAUNCH.ICN
 	cp acc/general.cpx dist/CPX/GENERAL.CPX
 	cp acc/sound.cpx dist/CPX/SOUND.CPX
 	cp acc/serial.cpx dist/CPX/SERIAL.CPX
 	cp acc/window.cpx dist/CPX/WINDOW.CPX
 	cp acc/sprint.cpx dist/CPX/SPRINT.CPX
 	cp acc/screens.cpx dist/CPX/SCREENS.CPX
+	cp acc/motion.cpx dist/CPX/MOTION.CPX
 	cp acc/themes.cpx dist/CPX/THEMES.CPX
 
 clean:
 	$(MAKE) -C acc clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/smptest.tos tests/vectest.tos tests/nettest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist clean

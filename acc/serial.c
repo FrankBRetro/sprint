@@ -249,8 +249,18 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [B_PORT] = "The settings are for this one", [B_BAUD] = "Bits in a second",
+    [B_FLOW] = "How the other side says: wait",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
     read_system(&now);
     before = now;
     to_form();

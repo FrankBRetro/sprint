@@ -130,8 +130,19 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [B_THEME] = "Like which other system",
+    [B_OPAQUE] = "Not only their outline",
+    [B_FLY] = "They sink and rise",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
     if (!read_system(&now))
     {
         form_alert(1, "[1][Themes are for SpriNTtoMac, in a|workspace with 16 million colours.][ OK ]");

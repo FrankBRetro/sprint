@@ -50,7 +50,7 @@ static const char *pidfiles[] = { "cmdline", "stat", "status" };
 
 static char state_letter(struct proc *p)
 {
-    if (p == curproc || p->away)
+    if (p == curproc)
         return 'R';
     switch (p->state) {
     case S_RUN:
@@ -151,7 +151,7 @@ static long gen_topfile(const char *file, char *buf)
             if (p->state == S_FREE || p->state == S_ZOMBIE)
                 continue;
             total++;
-            if (p->state == S_RUN || p->state == S_READY || p->away)
+            if (p->state == S_RUN || p->state == S_READY)
                 running++;
         }
         extern ulong loadavg_fp[3];
@@ -164,12 +164,7 @@ static long gen_topfile(const char *file, char *buf)
         return add(buf, n, "%d/%d %d\n", running, total, last_pid_used());
     }
     if (!kstricmp(file, "cpus")) {      /* as in Linux' /proc/stat: user, system, idle */
-        ulong u, sy, id;
-        short i;
-        long n = 0;
-        for (i = 0; smp_info(i, &u, &sy, &id); i++)
-            n = add(buf, n, "cpu%d %lu %lu %lu\n", i, u, sy, id);
-        return n;
+        return add(buf, 0, "cpu0 %lu %lu %lu\n", cpu0_user, cpu0_sys, idle_ticks);
     }
     if (!kstricmp(file, "uptime"))
         return add(buf, 0, "%lu.%02lu %lu.%02lu\n",
@@ -387,7 +382,7 @@ static void plist_fill(struct plist *l, struct proc *t, struct proc *p)
     l->tgid = p->pid;
     l->ppid = p->ppid;
     l->state = state_letter(t);
-    l->cpu = t->away ? t->away : t == curproc ? 0 : -1;
+    l->cpu = t == curproc ? 0 : -1;
     l->user = t->usrtime;
     l->sys = t->systime;
     l->nice = t->nice;
@@ -406,17 +401,16 @@ long spr_list(short what, void *buf, short max)
 {
     struct proc *p, *t;
     struct plist *l = buf;
-    ulong v[3], *o = buf;
-    short n = 0, i;
+    ulong *o = buf;
+    short n = 0;
 
     if (what == 0) {
-        while (smp_info(n, &v[0], &v[1], &v[2])) {
-            if (n < max)
-                for (i = 0; i < 3; i++)
-                    *o++ = v[i];
-            n++;
+        if (max > 0) {
+            o[0] = cpu0_user;
+            o[1] = cpu0_sys;
+            o[2] = idle_ticks;
         }
-        return n;
+        return 1;
     }
     if (what != 1)
         return EINVFN;

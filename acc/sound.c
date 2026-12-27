@@ -163,7 +163,7 @@ static void build(void)
     if (falcon)
     {
         k_obj(tree, T_B1, ROOT, G_STRING, 0, "Input", 8, 114, 40, 16);
-        k_popbutton(tree, B1, ted + 4, 56, 114, 96);
+        k_popbutton(tree, B1, ted + 4, 52, 114, 104);
         k_obj(tree, B2, ROOT, G_BUTTON, SELECTABLE, "Speaker", 164, 114, 84, 16);
         k_obj(tree, TEST, ROOT, G_BUTTON, HIDETREE, "", 0, 0, 1, 1);
     }
@@ -310,8 +310,18 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [S1 + K_BASE] = "The loudspeakers",
+    [B1] = "What is recorded", [B2] = "The one that is built in",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
     read_sound(&now);
     before = now;
     to_form();

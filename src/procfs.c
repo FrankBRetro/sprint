@@ -49,8 +49,6 @@ static short proc_attr(struct proc *p)
 {
     if (p == curproc)
         return 0x00;
-    if (p->away)                        /* on another processor */
-        return 0;
     switch (p->state) {
     case S_RUN:    return 0x00;
     case S_READY:  return 0x01;
@@ -225,8 +223,6 @@ static short mint_wait_q(struct proc *p)
 {
     if (p == curproc)
         return 0;                /* CURPROC_Q */
-    if (p->away)                        /* on another processor */
-        return 0;
     switch (p->state) {
     case S_RUN:    return 0;
     case S_READY:  return 1;     /* READY_Q   */

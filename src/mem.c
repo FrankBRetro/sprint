@@ -48,53 +48,23 @@ static struct mregion *regfree;
 static struct mregion *st_arena, *tt_arena;
 ulong mem_quantum = 16;      /* 8192 when MMU protection is enabled  */
 
-static long nregfree;
-
 static struct mregion *newreg(void)
 {
     struct mregion *r = regfree;
     if (r) {
-        nregfree--;
         regfree = r->next;
         kmemset(r, 0, sizeof(*r));
     }
     return r;
 }
 
-/* Memory beyond 2 GB (SpriNTtoMac) is only used when there is no other: seen as a
- * number with a sign such an address is negative, and old programs, which only know
- * that Malloc() returns 0 or an address, take it for an error. */
-#define HIGH 0x80000000UL
-static struct mregion *hi_arena;
-#define ARENA_OF(r) ((r)->base >= HIGH ? hi_arena : ((r)->flags & M_TT) ? tt_arena : st_arena)
+#define ARENA_OF(r) (((r)->flags & M_TT) ? tt_arena : st_arena)
 
 static void dropreg(struct mregion *r)
 {
     r->flags = 0;
     r->next = regfree;
     regfree = r;
-    nregfree++;
-}
-
-static void moreregs(long n)
-{
-    struct mregion *r = kmalloc((ulong)n * sizeof(*r));
-    ushort sr;
-
-    if (!r)
-        return;
-    for (; n > 0; n--, r++) {
-        sr = spl7();
-        dropreg(r);
-        spl(sr);
-    }
-}
-
-/* more of them, where there can be more processes: called for each new one */
-void mem_spareregs(void)
-{
-    if (nregfree < 256)
-        moreregs(1024);
 }
 
 static void arena_add(struct mregion **arena, ulong base, ulong len, short tt)
@@ -189,7 +159,7 @@ void mem_init(void)
     regfree = NULL;
     for (i = MAXREGIONS - 1; i >= 0; i--)
         dropreg(&regpool[i]);
-    st_arena = tt_arena = hi_arena = NULL;
+    st_arena = tt_arena = NULL;
     /* leave the ROM a little working room for its own bookkeeping */
     {
         long keep = rom_st(16384L);
@@ -205,10 +175,6 @@ long m_addalt(ulong start, long len)
 {
     if ((ulong)len < 1024)
         return ERANGE;
-    if (start >= HIGH) {
-        arena_add(&hi_arena, start, (ulong)len, 1);
-        return E_OK;
-    }
     arena_add(&tt_arena, start, (ulong)len, 1);
     return E_OK;
 }
@@ -304,8 +270,6 @@ struct mregion *mem_alloc(ulong len, short mode, short flags)
     if (flags & M_KERNEL) {
         /* kernel blocks (heap, Pfork copies) from the top of memory */
         r = (mode & 3) == 0 ? NULL : arena_alloc_top(tt_arena, len);
-        if (!r && (mode & 3) && hi_arena)
-            r = arena_alloc_top(hi_arena, len);
         if (!r && (mode & 3) != 1)
             r = arena_alloc_top(st_arena, len);
         goto done;
@@ -317,12 +281,9 @@ struct mregion *mem_alloc(ulong len, short mode, short flags)
             if (!r) r = arena_alloc(tt_arena, len);
             break;
     case 3: r = arena_alloc(tt_arena, len);
-            if (!r && hi_arena) r = arena_alloc(hi_arena, len);
             if (!r) r = arena_alloc(st_arena, len);
             break;
     }
-    if (!r && (mode & 3) && hi_arena)
-        r = arena_alloc(hi_arena, len);
 done:
     if (r) {
         r->flags |= flags;
@@ -339,11 +300,8 @@ static struct mregion *mem_alloc_small(ulong len, short mode)
     struct mregion *r = NULL;
     ushort sr = spl7();
 
-    if (mode == 3 || mode == 1) {
+    if (mode == 3 || mode == 1)
         r = arena_alloc_small(tt_arena, len);
-        if (!r && hi_arena)
-            r = arena_alloc_small(hi_arena, len);
-    }
     if (!r && mode != 1)
         r = arena_alloc_small(st_arena, len);
     if (!r && mode == 2)
@@ -408,8 +366,8 @@ static void save_free(void *p)
 
     if (!p)
         return;
-    for (a = 0; a < 3; a++)
-        for (r = a == 2 ? hi_arena : a ? tt_arena : st_arena; r; r = r->next)
+    for (a = 0; a < 2; a++)
+        for (r = a ? tt_arena : st_arena; r; r = r->next)
             if ((r->flags & M_INUSE) && r->base == (ulong)p) {
                 mem_free_region(r);
                 return;
@@ -447,12 +405,6 @@ long mem_largest(short mode)
     ushort sr = spl7();
     a = arena_largest(st_arena);
     b = arena_largest(tt_arena);
-    if (hi_arena) {
-        long c = arena_largest(hi_arena);
-
-        if (c > b)
-            b = c;
-    }
     spl(sr);
     switch (mode & 3) {
     case 0: return a;
@@ -461,7 +413,6 @@ long mem_largest(short mode)
     }
 }
 
-/* in bytes; with 2 GB or more unsigned */
 long mem_total(void)
 {
     ulong t = 0;
@@ -470,8 +421,6 @@ long mem_total(void)
     for (r = st_arena; r; r = r->next)
         t += r->len;
     for (r = tt_arena; r; r = r->next)
-        t += r->len;
-    for (r = hi_arena; r; r = r->next)
         t += r->len;
     spl(sr);
     return t;
@@ -485,8 +434,8 @@ long mem_map(char *buf, long max)
     long n = 0;
     short a;
 
-    for (a = 0; a < 3; a++) {
-        for (r = a == 2 ? hi_arena : a ? tt_arena : st_arena; r; r = r->next) {
+    for (a = 0; a < 2; a++) {
+        for (r = a ? tt_arena : st_arena; r; r = r->next) {
             char line[64];
             short owner = -1;
             struct proc *p;
@@ -532,8 +481,6 @@ long mem_total_free(void)
         if (!(r->flags & M_INUSE)) t += r->len;
     for (r = tt_arena; r; r = r->next)
         if (!(r->flags & M_INUSE)) t += r->len;
-    for (r = hi_arena; r; r = r->next)
-        if (!(r->flags & M_INUSE)) t += r->len;
     spl(sr);
     return t;
 }
@@ -564,8 +511,7 @@ long mem_attach(struct proc *p, struct mregion *r)
     p->tk->mem[p->tk->nmem].reg = r;
     p->tk->mem[p->tk->nmem].save = NULL;
     p->tk->nmem++;
-    if (r->links++ && smp_others)
-        smp_shared(r);
+    r->links++;
     p->tk->memused += r->len;
     spl(sr);
     return E_OK;
@@ -607,10 +553,11 @@ void mem_release_all(struct proc *p)
 
 struct mregion *mem_find(struct proc *p, ulong addr, short *idx)
 {
-    short i;
-    for (i = 0; i < p->tk->nmem; i++) {
-        struct mregion *r = p->tk->mem[i].reg;
-        if (addr >= r->base && addr < r->base + r->len) {
+    const struct pregion *m = p->tk->mem;
+    short i, n = p->tk->nmem;
+    for (i = 0; i < n; i++, m++) {
+        struct mregion *r = m->reg;
+        if (addr - r->base < r->len) {
             if (idx)
                 *idx = i;
             return r;
@@ -626,8 +573,8 @@ short mem_inuse(ulong addr)             /* a block that somebody has */
     short a, used = 0;
     ushort sr = spl7();
 
-    for (a = 0; a < 3; a++)
-        for (r = a == 2 ? hi_arena : a ? tt_arena : st_arena; r; r = r->next)
+    for (a = 0; a < 2; a++)
+        for (r = a ? tt_arena : st_arena; r; r = r->next)
             if (addr >= r->base && addr < r->base + r->len)
                 used = (r->flags & M_INUSE) != 0;
     spl(sr);
@@ -640,8 +587,8 @@ short mem_used(ulong addr)
     short a, used = 1;
     ushort sr = spl7();
 
-    for (a = 0; a < 3; a++)
-        for (r = a == 2 ? hi_arena : a ? tt_arena : st_arena; r; r = r->next)
+    for (a = 0; a < 2; a++)
+        for (r = a ? tt_arena : st_arena; r; r = r->next)
             if (addr >= r->base && addr < r->base + r->len)
                 used = (r->flags & M_INUSE) != 0;
     spl(sr);

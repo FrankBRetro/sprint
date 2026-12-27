@@ -37,7 +37,7 @@ extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
 extern void timerc_entry(void);
 extern void buserr_entry(void), addrerr_entry(void), illegal_entry(void);
 extern void zerodiv_entry(void), chk_entry(void), trapv_entry(void);
-extern void priv_entry(void), linef_entry(void), nmi_entry(void);
+extern void priv_entry(void), linef_entry(void), nmi_entry(void), other_entry(void);
 extern struct proc *initproc;
 extern char *init_args, *gem_args;
 extern struct proc *spawn_file(const char *path, const char *args);
@@ -111,6 +111,23 @@ static void install_vectors(void)
         long (*was)(void);
         hook((void *)0x7c, &was, nmi_entry);    /* nobody else has a use for that */
     }
+    {
+        static const uchar others[] = {     /* traps, trace, 68882, MMU, those that do not exist */
+            32, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 47,
+            9, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23,
+            48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63
+        };
+        ulong rom = (ulong)sysbase->os_beg & 0xffffff;
+        short i;
+
+        old_exc[9] = *(long (**)(void))0x80;
+        for (i = 0; i < (short)sizeof(others); i++) {
+            volatile ulong *v = (volatile ulong *)((long)others[i] * 4);
+
+            if ((*v & 0xffffff) - rom < 0x100000)       /* it is still the ROM's */
+                *v = (ulong)other_entry;
+        }
+    }
     spl(sr);
 }
 
@@ -128,8 +145,6 @@ static void banner(void)
             sysbase->os_version, c >= 0 && c <= 4 ? cpus[c] : "680x0",
             fpu_present ? " + FPU" : "", (ulong)mem_total_free() / 1024,
             mint_version >> 8, mint_version & 0xff);
-    if (smp_others)
-        kprintf("%d processors\r\n\r\n", smp_others + 1);
 }
 
 static char idle_chan;
@@ -173,7 +188,6 @@ void kmain(struct basepage *bp)
     mmu_init();
     sched_init();
 
-    smp_init();
     install_vectors();
     kernel_ready = 1;
     banner();
@@ -222,8 +236,7 @@ void kmain(struct basepage *bp)
         }
         kunlock();
         if (vectors_lost & ~reported) {
-            kprintf("SpriNT: trap vector(s) replaced behind our back:%s%s%s "
-                    "(trap #1 now %lx)\r\n",
+            kdebug(1, "SpriNT: trap vector(s) replaced behind our back:%s%s%s (trap #1 now %lx)",
                     (vectors_lost & 1) ? " #1" : "", (vectors_lost & 2) ? " #13" : "",
                     (vectors_lost & 4) ? " #14" : "", *(ulong *)0x84);
             reported |= vectors_lost;

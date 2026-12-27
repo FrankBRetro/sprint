@@ -281,10 +281,28 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [S_NAME] = "Click on the part to change",
+    [B_WHICH] = "In front, or behind", [B_MODE] = "How its text is written",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
-    WORD planes = v_planes(x->handle);
+    WORD planes = v_planes(x->handle), o;
 
+    k_hints = hints;
+    k_who();
+    if (k_look)
+    {
+        for (o = S_CLOSER - 1; o <= S_RIGHT; o++)   /* a window as GEM has it: the AES draws it */
+            tree[o].ob_type |= OB_GEM;
+        tree[B_MODE].ob_x = tree[B_WHICH].ob_x = 136;
+        tree[B_MODE].ob_width = tree[B_WHICH].ob_width = 112;
+    }
     most = (planes >= 4) ? 15 : (1 << planes) - 1;
     if (!read_system(&now))
     {

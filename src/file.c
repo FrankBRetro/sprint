@@ -626,13 +626,16 @@ static short is_file(struct fdesc *f, const char *abs)
 static long file_in_use(const char *abs)
 {
     struct proc *p;
-    struct fdesc *f;
+    struct fdesc *f, **fd;
     short i;
 
-    for (p = proclist; p; p = p->gnext)
-        for (i = 0; p != curproc && i < NHANDLES; i++)
-            if (is_file(p->tk->fd[i], abs))
+    for (p = proclist; p; p = p->gnext) {
+        if (p == curproc || p->leader)          /* threads have the same files */
+            continue;
+        for (fd = p->tk->fd, i = NHANDLES; --i >= 0; fd++)
+            if (*fd && is_file(*fd, abs))
                 return EACCDN;
+    }
     if (xfs_drive(abs[0] - 'A'))
         return E_OK;
     for (i = 0; i < NHANDLES; i++) {
@@ -653,15 +656,17 @@ static long file_in_use(const char *abs)
 static long share_file(const char *abs, short writes, struct tosfile **tp)
 {
     struct proc *p;
-    struct fdesc *f, *first = NULL;
+    struct fdesc *f, *first = NULL, **fd;
     struct tosfile *t = NULL;
     short i, wr = writes, rdonly = 0;
     long r;
 
-    for (p = proclist; p; p = p->gnext)
-        for (i = 0; i < NHANDLES; i++) {
-            f = p->tk->fd[i];
-            if (!is_file(f, abs) || f->ops != &tos_ops)
+    for (p = proclist; p; p = p->gnext) {
+        if (p->leader)
+            continue;
+        for (fd = p->tk->fd, i = NHANDLES; --i >= 0; ) {
+            f = *fd++;
+            if (!f || !is_file(f, abs) || f->ops != &tos_ops)
                 continue;
             if (!first)
                 first = f;
@@ -672,6 +677,7 @@ static long share_file(const char *abs, short writes, struct tosfile **tp)
             else if (!f->data)
                 rdonly = 1;
         }
+    }
     if (!first || (!wr && !t))
         return -1;
     if (t) {
@@ -734,13 +740,9 @@ static long open_common(const char *name, short mode, short create, short attr)
     if (u_is(abs, "DEV")) {
         f = abs[6] ? dev_by_name(abs + 7) : NULL;
         if (!f && abs[6]) {
-            r = !kstricmp(abs + 7, "AUDIO") ? au_dev_open(&f)
-              : kstricmp(abs + 7, "SOCKET") ? xfs_dev_open(abs + 7, mode, &f)   /* from an .XDD */
-                                              : net_dev_open(&f);
+            r = xfs_dev_open(abs + 7, mode, &f);    /* from an .XDD */
             if (r < 0)
                 return r;
-            if (!kstricmp(abs + 7, "AUDIO"))
-                f->flags = mode;
             return install(f);
         }
         if (!f)
@@ -1710,10 +1712,6 @@ static short synth_entry(short kind, short *ip, char *name, uchar *attr,
         return shm_name_at(i, name, size);
     case 1:
         if (i < 6) { kstrcpy(name, devs[i]); return 1; }
-        if (au_there()) {
-            if (i == 6) { kstrcpy(name, "AUDIO"); return 1; }
-            i--;
-        }
         return xfs_dev_name_at(i - 6, name);
     case 3:
         return procfs_entry(ip, name, attr, size);

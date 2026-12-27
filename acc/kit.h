@@ -9,6 +9,7 @@
 #define ACC_KIT_H
 
 #include "cpx.h"
+#include "look.h"
 
 extern XCPB *x;                 /* set by each cpx_init() */
 
@@ -34,6 +35,12 @@ void k_popbutton(OBJECT *tree, WORD i, TEDINFO *t, WORD ox, WORD oy, WORD w);
 WORD k_popup(OBJECT *tree, WORD i, char **items, WORD n, WORD now);
 
 void k_label(char *to, const char *item); /* its text without the blanks around it */
+
+/* one for each object, or NULL: what it is for.  Shown where the panel has a look */
+extern const char *const *k_hints;
+extern WORD k_look;             /* the panel draws our page in its look */
+
+void k_who(void);              /* k_run() asks this itself: sets k_look */
 
 void k_redraw(OBJECT *tree, WORD i);
 

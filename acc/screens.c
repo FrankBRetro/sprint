@@ -218,8 +218,26 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [B0] = "All workspaces are equal", [B1] = "The one in front is quicker", [B2] = "It comes before all others",
+    [A0] = "Iconify, and to the back", [A1] = "Dialogs do not block others",
+    [A2] = "Keys go to that workspace", [A3] = "Windows can be seen through",
+    [MENUS + K_BASE] = "How solid menus are", [BOXES + K_BASE] = "How solid dialogs are",
+    [WINS + K_BASE] = "How solid windows are",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
+    k_who();
+    if (k_look)                 /* with a tick there is less room */
+    {
+        tree[A2].ob_spec.string = "Ctrl-Alt-n";
+    }
     if (!read_system(&now))
     {
         form_alert(1, "[1][This AES has no workspaces.][ OK ]");

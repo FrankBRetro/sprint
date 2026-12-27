@@ -280,7 +280,6 @@ void kernel_exit(struct tframe *tf)
      * the client's stack, replies with Pmsg, and is still on that stack when
      * it releases the _UMI semaphore the client is waiting for.  Otherwise
      * need_resched stays set for the next exit or tick in user mode. */
-again:
     if (need_resched && (!(tf->sr & SR_SUPER) || hog(tf)))
         schedule();
     if (p->tosvs && tos_own(tf))
@@ -303,8 +302,6 @@ again:
         p->sigmask = p->pause_oldmask;
         p->pause_restore = 0;
     }
-    if (smp_use && smp_away(tf))
-        goto again;
     super_commit();
 }
 
@@ -539,6 +536,8 @@ void exception_signal(short vec, struct tframe *tf)
     }
     if (vec == 31)                      /* nmi_stop() */
         sig = SIGKILL;
+    if (vec == 9)                       /* other_entry */
+        sig = SIGILL;
     if (vec == 11)                      /* Line-F: there is no such ROM any more */
         sig = SIGILL;
     p->tf = tf;

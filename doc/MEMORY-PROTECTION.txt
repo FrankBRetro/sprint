@@ -1,0 +1,57 @@
+MEMORY PROTECTION FOR THE FALCON AND TT
+=======================================
+A plan, 27 December 2026.  Not for 1.0 "Tyndrum": for the version after it.
+
+WHAT IT SHALL DO
+A program in user mode can only touch its own memory, and what others have declared to be
+for all.  Otherwise it gets a bus error (SIGBUS) and ends; the others go on.  Supervisor
+mode is not limited, as with MultiTOS: the AES, the VDI, drivers and Supexec() work as today.
+So this stops the usual wild pointer, not a program that wants to do harm.
+
+WHAT IS THERE ALREADY
+- each piece of memory (struct mregion) has its owner, and the protection that MultiTOS would
+  give it: from the program's flags (bits 4 to 7) or from Mxalloc()
+- mem_quantum: 16 bytes now, a page then
+- mmu.c finds the 68030's MMU
+- exceptions become signals, also from supervisor mode in a program's own code
+
+HOW THE 68030 IS SET UP
+- Two root pointers (SRE in TC).  Supervisor: the table that the TOS has made, unchanged, so the
+  caches stay off for the hardware's addresses.  User: one table for each process.
+- Pages of 8 KB; 4 + 4 + 4 + 7 bits of the address in four levels, short descriptors (4 bytes).
+  The first two levels are 64 bytes each, one of the third 64 bytes for 16 MB, and 512 bytes
+  for each MB that the program has something in.  Usually 1 to 3 KB for a process.
+- A page of its own: can be written.  "Readable" memory: read only.  Everything else: invalid.
+  In every table: the ROM (read only), the screen of its workspace, "global" memory, and what
+  was there before SpriNT or came from the AUTO folder.
+- "super" memory needs nothing: it is invalid for user mode, and supervisor mode has its own table.
+- Switching to another process: PMOVE to CRP, with the flush of the address cache in it.  Threads
+  of one program share the table (it belongs to struct task).
+- Fault: a frame of type A or B.  In user mode SIGBUS with the address, also in the log.
+
+AND THE FPU
+There is no conflict: 68030 and 68882 have separate state.  A fault in the middle of an FPU
+instruction is ended with the program (we never repeat it, there is no paging), but FSAVE
+and FRESTORE must be done before the next process runs.  switch.S does that today.
+
+WHERE THE KERNEL MUST LOOK ITSELF
+It is in supervisor mode, so "Fread() into somebody else's memory" would go through.  Buffers and
+names in system calls: a check against the caller's regions (mem_find), once per call.
+
+WHAT WILL NOT RUN WITH IT, AND WHAT TO DO
+- programs that hand pointers of their own to others (old AV protocol, GEMSCRAP, XBRA in user
+  mode): the flag "global" in their header, as for MultiTOS; a list MEMPROT.LST, and a switch
+  in Install application so that nobody has to patch a file
+- programs from before 1990 that write to low memory: a TOS workspace has no protection
+- each Malloc() takes whole pages of 8 KB.  A 4 MB machine should leave it off: the default is on
+  only with a 68030 and 8 MB or more.  MEMPROT=NO in SPRINT.CNF or MINT.CNF, as before
+
+STEPS
+1. mem_quantum 8192 with nothing else: what do the user's programs lose?  (Falcon, 14 MB)
+2. tables for one test program; tests/protest.c: 12 kinds of access, each must fault or not
+3. all programs, faults only written to the log.  With this the list of what breaks is made
+4. faults end the program; the check of buffers in system calls
+5. the switch in Install application and on the control panel's page
+Hatari has the 68030's MMU with a 68882 beside it, so all of this can be tested without a Falcon;
+the timing of the switch needs the real one.  mmu.c is not in the Mac's kernel later: that
+has the same rules with another machine below, see SpriNTtoMac/doc/FPU-AND-PROTECTION.txt.

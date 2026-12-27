@@ -8,23 +8,30 @@ to be. It boots from the AUTO folder like MINT.PRG did and starts your AES
 Also included: **SprWin**, a TosWin-style GEM program that runs TOS programs
 in windows and can capture all console output into a window.
 
-Copyright (C) 2026 Frank C. Bullen. Free software under the GNU General
+Copyright (C) 2026 Francis C Bullen. Free software under the GNU General
 Public License, version 2 or (at your option) any later version — see
 `COPYING`. Every source file carries the GPL notice.
 
-## Status: version 1.0 "Tyndrum"; phase 2 of 3 under way
+## Status: version 1.0 "Tyndrum"
 
-| Phase | Contents | State |
-|---|---|---|
-| 1 | Boot, preemptive scheduler, processes (Pexec all modes, Pfork, Pvfork, Pwait3/Pwaitpid), signals, memory (Malloc/Mxalloc/Maddalt, TT RAM), GEMDOS/BIOS/XBIOS traps, TOS file systems via the ROM, pipes and named pipes, Fselect, Fcntl, Flock, Psemaphore, Pmsg, Talarm, Dopendir/Dreaddir, Fxattr, Dcntl, Dlock, cookie jar, MINT.CNF, FPU context switching, SprWin | **done**: boots and runs XGEM, MSH, MSTerm, Task Manager; passes all 39 self tests in Hatari |
-| 2 | Loadable `.XFS`/`.XDD` with the MiNT 1.08 `kerinfo` interface (with RAMFS.XFS as a test), Fsymlink/Freadlink/Flink on loaded file systems; `U:\SHM` shared memory, `sln`/`alias` and Fsymlink links in U:, fuller terminals in `\PIPE` (^S/^Q, ^W/^R/^V/^Y, SIGTTIN/SIGTTOU, SIGHUP); still to come: kernel preemption tested and on, SprWin on pseudo terminals | **all of this passes the self test in Hatari** (48 tests; the interactive ^C test is skipped); kernel preemption and SprWin still to do |
-| 3 | 68030 PMMU memory protection (`MEMPROT=`, prgflags protection modes) | planned; regions already record their protection mode |
+* Processes, signals, memory with TT RAM, pipes, shared memory, messages, locks,
+  job control, U: with `PROC`, `KERN`, `SHM` and `PIPE`, loadable `.XFS`/`.XDD`:
+  what MiNT 1.08 has.
+* The kernel can be interrupted (`PREEMPT_KERNEL=YES`).  Drives with a driver of
+  their own (`EXT2.XFS`, `RAMFS.XFS`) do not make each other wait.
+* Threads, waiting for several things at once, and priorities (`src/sprint.h`).
+* **Still to come:** memory protection for the 68030 (`MEMPROT=`); the plan is in
+  `doc/MEMORY-PROTECTION.txt`.
 
-Tested on 23 December 2026 in Hatari with the MultiTOS AES and desktop,
-MShell and the self test: ST (68000, TOS 2.06, 4 MB) and Falcon (68030 with
-the MMU on, TOS 4.04).  XGEM, the STE, the TT and real hardware have not
-been tested again since that day's changes.  Phase 3 can be tested in Hatari's TT or Falcon
-emulation with the 68030 MMU switched on.
+Tested on 27 December 2026 in Hatari as an ST and STE (68000, 4 MB), TT and
+Falcon (68030), with the AES and desktop from
+[fAES](https://github.com/FrankBRetro/fAES): `SPRTEST` passes on all four, and so
+do the AES's own tests on the STE and Falcon.  Not yet tested on real hardware.
+
+This is the kernel for Atari's machines.  SpriNTtoMac has one of its own, for
+several processors, in its folder `kernel/`.
+
+The manual is `doc/manual/SpriNT-ST.pdf`.
 
 ## Self test
 
@@ -165,7 +172,8 @@ GEMDOS) still reads the real keyboard rather than the window.
 src/        kernel (C + 68k assembler)
 sprwin/     SprWin
 cnf/        sample SPRINT.CNF
-doc/        DESIGN.md: architecture and the re-entrancy model
+doc/        DESIGN.md: architecture and the re-entrancy model; manual/: the manual
+acc/        ALERT.ACC, the control panel and its extensions
 tests/      SPRTEST, the self test
 tools/      scripts for testing in Hatari
 xfs/        RAMFS.XFS, the example file system

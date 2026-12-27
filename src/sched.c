@@ -39,7 +39,7 @@
 struct proc *curproc;
 volatile ulong ticks;
 ulong idle_ticks;
-short need_resched;
+short sched_words[3] = { 0, WORDS_MAGIC, 0 };
 /* Preempting kernel code: only inside the system calls marked P in
  * dos.c (Fread, Fwrite, Fselect, Pexec), and never in ROM code, driver
  * code or spl7 sections.  PREEMPT_KERNEL=NO turns it off. */
@@ -49,6 +49,7 @@ void *select_chan = &select_chan;
 
 static struct proc *rq_head, *rq_tail;
 short idling;
+ulong cpu0_user, cpu0_sys;               /* ticks */
 static short ntimeouts;
 static short keytick;
 static short vectick;
@@ -71,7 +72,7 @@ static void calc_load(void)
     short i;
 
     for (p = proclist; p; p = p->gnext)
-        if (p->pid != 0 && (p->state == S_RUN || p->state == S_READY || p->away) &&
+        if (p->pid != 0 && (p->state == S_RUN || p->state == S_READY) &&
             !(p == curproc && idling))
             active++;
     active <<= FSHIFT;
@@ -130,18 +131,18 @@ static struct proc *rq_pop(void)
     struct proc *p = rq_head, *q;
 
     if (p) {
-        for (q = p->qnext; q; q = q->qnext)
-            if (rank(q) > rank(p))
-                p = q;
+        if (p->qnext) {
+            short best = rank(p), r;
+
+            for (q = p->qnext; q; q = q->qnext)
+                if ((r = rank(q)) > best) {
+                    best = r;
+                    p = q;
+                }
+        }
         rq_remove(p);
     }
     return p;
-}
-
-/* does anybody wait for the processor? */
-short sched_waiting(void)
-{
-    return rq_head != NULL;
 }
 
 static void rq_remove(struct proc *p)
@@ -230,7 +231,7 @@ static short slice_for(struct proc *p)
  */
 #define TICK_PARTS 192
 
-short tick_gone(void)
+static short tick_gone(void)
 {
     short due = *(volatile uchar *)0xfffffa0dL & 0x20;  /* IPRB, Timer C */
     short left = *(volatile uchar *)0xfffffa23L;        /* TCDR */
@@ -242,6 +243,7 @@ short tick_gone(void)
 void make_ready(struct proc *p)
 {
     ushort sr = spl7();
+    short first;
     if (p->state != S_READY && p->state != S_RUN) {
         p->state = S_READY;
         /* It has waited for something, so it does not only compute.  A timeout alone
@@ -249,8 +251,8 @@ void make_ready(struct proc *p)
          * nice value below 0 (an animation, sound) come in time then */
         if (!p->timed_out || p->nice < 0)
             p->hog = 0;
-        if (!idling && rank(p) != rank(curproc)) {
-            if (rank(p) > rank(curproc) && (!p->timed_out || p->nice < 0)) {
+        if (!idling && (first = rank(p) - rank(curproc)) != 0) {
+            if (first > 0 && (!p->timed_out || p->nice < 0)) {
                 rq_push(p);
                 need_resched = 1;
             } else {
@@ -322,13 +324,8 @@ void schedule(void)
     }
     if (new != old) {
         nswitches++;
-        if (smp_use) {                  /* waiting is not computing: smp.c, in_the_way() */
-            ulong now = ticks * TICK_PARTS + tick_gone();
-
-            old->left = now;
-            new->out += now - new->left;
-        }
         curproc = new;
+        sched_words[2] = new->pid;
         tos_traps = new->tosvs != NULL;
         if (p_run && new->tk->base)
             *p_run = new->tk->base;
@@ -615,7 +612,7 @@ void vs_vbl_out(struct vscreen *v)
  * what it is afterwards.  For the control panel. */
 long spr_setting(short which, short value)
 {
-    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3, SMP_MOST + 1, 0, 0 };
+    static const short highest[SET_COUNT] = { 0x7fff, 20, 2, 1, 3, 0, 0, 0 };
     short *v;
 
     switch (which) {
@@ -634,20 +631,10 @@ long spr_setting(short which, short value)
         v = &debug_level;
         break;
     case SET_CPUS:
-        if (value > 0) {                /* the first ones */
-            short i;
-            for (i = 0; i < smp_others; i++)
-                smp_set(i, i + 1 < value);
-        }
-        return smp_count();
-    case SET_CPU:
-        if (value < 0)
-            return smp_set(-1, 0);
-        if ((value & ~CPU_OFF) < 2 || (value & ~CPU_OFF) > smp_others + 1)
-            return ERANGE;
-        return smp_set((value & ~CPU_OFF) - 2, !(value & CPU_OFF));
     case SET_MAXCPUS:
-        return smp_others + 1;
+        return 1;
+    case SET_CPU:
+        return value < 0 ? 1 : ERANGE;
     default:
         return EINVFN;
     }
@@ -913,10 +900,10 @@ static void machine_put(const struct machine *m)
  */
 #define VEC_NO(a) (((a) - 8) / 4)
 #define NVEC   78                       /* 0x08 to 0x13c */
-#define NSYS   8
+#define NSYS   13
 #define NVECS  (NVEC + NSYS + 10 + NVBLQ)       /* and then the MFP's registers */
 static const ushort sys_vecs[NSYS] = {
-    0x400, 0x404, 0x408, 0x46a, 0x46e, 0x502, 0x506, 0x50a };
+    0x400, 0x404, 0x408, 0x456, 0x46a, 0x46e, 0x472, 0x476, 0x47a, 0x47e, 0x502, 0x506, 0x50a };
 static ulong *first_vecs;
 
 static volatile ulong *vec_at(short i)
@@ -928,7 +915,7 @@ static volatile ulong *vec_at(short i)
     if ((i -= NSYS) < 10)
         return kbdvec + i;
     i -= 10;
-    return i < *(short *)0x454 ? *(volatile ulong **)0x456 + i : NULL;
+    return i < *(short *)0x454 && !(*(ulong *)0x456 & 1) ? *(volatile ulong **)0x456 + i : NULL;
 }
 
 /*
@@ -1260,6 +1247,12 @@ short tos_own(struct tframe *tf)
            mem_find(curproc, tf->pc, NULL) != NULL;
 }
 
+/* for entry.S: is that the program's own code? */
+long own_code(ulong pc)
+{
+    return curproc && !curproc->in_rom && mem_find(curproc, pc, NULL) != NULL;
+}
+
 /* A program that has been in supervisor mode for a tenth of a second
  * is one from before multitasking: it may be there for ever, and nobody else
  * would get the processor again.  So it is interrupted like any other, but only
@@ -1356,7 +1349,7 @@ long spr_joystick(void)
  * if it is not 0. */
 long spr_resched(void)
 {
-    return (long)&need_resched;
+    return (long)sched_words;
 }
 
 /* A process has become a zombie. */
@@ -1463,10 +1456,6 @@ void timer_tick(struct tframe *tf)
             post_sig(curproc, SIGXCPU);
     }
 
-    if (smp_others)
-        smp_clock();
-    net_tick();
-    au_tick();
 
     /* timeouts and alarms: cheap scan, MAXPROC is small */
     for (p = proclist; p; p = p->gnext) {
@@ -1513,17 +1502,13 @@ void timer_tick(struct tframe *tf)
     preempt_check(tf);
 
     /* a signal may be waiting for a CPU bound user process */
-    if ((!(tf->sr & SR_SUPER) || hog(tf)) && curproc->sigpending &&
-        sig_deliverable(curproc)) {
+    if (curproc->sigpending && sig_deliverable(curproc) &&
+        (!(tf->sr & SR_SUPER) || hog(tf))) {
         /* We interrupted user code and the ROM handler has already
          * acknowledged the MFP, so it is safe to drop to IPL 0 here:
          * the default action may terminate the process, which closes
          * files through the ROM and needs interrupts (and _hz_200). */
         spl(SR_SUPER);
         check_sigs(tf);
-    }
-    if (smp_use && !idling && !(tf->sr & SR_SUPER) && smp_tick(tf)) {
-        spl(SR_SUPER);                  /* as above */
-        kernel_exit(tf);
     }
 }

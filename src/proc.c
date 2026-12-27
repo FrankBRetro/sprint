@@ -32,7 +32,6 @@ struct proc *proclist;
 struct proc *rootproc;
 struct proc *initproc;
 static short lastpid;
-long sysconf_maxproc = MAXPROC;  /* smp_init() */
 static short nprocs;
 
 static ulong get_usp(void)
@@ -98,10 +97,8 @@ static struct proc *make_proc(struct task *tk)
     ushort sr;
     short i;
 
-    if (nprocs >= sysconf_maxproc)
+    if (nprocs >= MAXPROC)
         return NULL;
-    if (sysconf_maxproc > MAXPROC)
-        mem_spareregs();
     p = kcalloc(sizeof(struct proc));
     if (!p)
         return NULL;
@@ -614,7 +611,6 @@ void do_exit(struct proc *p, long code)
     else
         vecs_repair(p);
     close_all_fds(p, 0);
-    au_exit(p);
     xfs_proc_gone(p);
     msg_cancel(p);
     sem_release_all(p);
@@ -969,7 +965,7 @@ long s_ysconf(short n)
     case 1:  return 126;           /* Pexec command line length    */
     case 2:  return MAX_OPEN;      /* open files per process       */
     case 3:  return 0;             /* supplementary groups         */
-    case 4:  return sysconf_maxproc;       /* processes per user           */
+    case 4:  return MAXPROC;               /* processes per user           */
     default: return EINVFN;
     }
 }

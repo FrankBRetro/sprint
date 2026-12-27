@@ -71,6 +71,7 @@ typedef struct { WORD m_out, m_x, m_y, m_w, m_h; } MOBLK;
 #define DEFAULT     0x0002
 #define EXIT        0x0004
 #define EDITABLE    0x0008
+#define RBUTTON     0x0010
 #define LASTOB      0x0020
 #define TOUCHEXIT   0x0040
 #define HIDETREE    0x0080
@@ -172,6 +173,7 @@ WORD graf_handle(WORD *cw, WORD *ch, WORD *bw, WORD *bh);
 WORD graf_mouse(WORD form, void *mf);
 void graf_mkstate(MRETS *m);
 WORD evnt_mouse(WORD down, WORD x, WORD y, long ms, MRETS *m);
+extern WORD mouse_key;          /* 0: evnt_mouse() also waits for a key, and puts it here */
 WORD wind_create(WORD kind, const GRECT *r);
 WORD wind_open(WORD w, const GRECT *r);
 WORD wind_close(WORD w);

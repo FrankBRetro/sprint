@@ -38,8 +38,7 @@
 #define MAX_OPEN    32          /* user handles 0..31                   */
 #define MIN_HANDLE  (-5)        /* -1 CON -2 AUX -3 PRN -4 MIDIIN -5 MIDIOUT */
 #define NHANDLES    (MAX_OPEN - MIN_HANDLE)
-#define MAXPROC     64             /* on SpriNTtoMac more: maxproc */
-#define MACPROC     28000          /* as good as unlimited: the memory ends first */
+#define MAXPROC     64
 /* Per-process stacks, one block: the system stack the kernel runs on, and
  * above it the initial supervisor stack (trap frames, ROM VDI, the trap #2
  * handler of an AES).  They must be separate: see ENTER in entry.S. */
@@ -421,14 +420,7 @@ struct proc {
     ushort wsr, wfmt, wfn;
     short rommem;                /* what it allocates is the system's (VS_ROMMEM) */
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
-    short away;                  /* on another processor, 1..., or 0 (smp.c) */
-    short recall;                /* and shall come back                 */
     short hogs;                  /* ticks in supervisor mode: hog()      */
-    short burns;                 /* ticks without a system call          */
-    short span;                  /* between two of them, 1/192 ticks     */
-    ulong out;                   /* when it left the kernel, the same    */
-    ulong left;                  /* when it was switched out, the same   */
-    ulong home;                  /* stays here until then, ticks         */
 };
 
 extern struct proc *curproc;
@@ -451,7 +443,11 @@ extern short cpu_level;          /* 0, 10, 20, 30, 40, 60               */
 extern short fpu_present;
 extern short mmu_present;
 extern volatile ulong ticks;
-extern short need_resched;
+/* where 0x1f3 points to, for the AES: shall somebody else have the processor; WORDS_MAGIC;
+ * the number of the thread that runs, as 0x1fb gives it */
+extern short sched_words[3];
+#define need_resched sched_words[0]
+#define WORDS_MAGIC  0x5354
 extern short kernel_preempt;     /* MINT.CNF PREEMPT_KERNEL             */
 extern short slices_base;
 extern short shown_boost;
@@ -483,22 +479,7 @@ typedef char proc_systop_at_348[(offsetof(struct proc, systop) == 348) ? 1 : -1]
 typedef char proc_sysbusy_at_352[(offsetof(struct proc, sysbusy) == 352) ? 1 : -1];
 typedef char sysstack_size_is_4096[(SYSSTACK_SIZE == 4096) ? 1 : -1];
 
-/* ---------- several processors: smp.c ---------- */
-
-#define SMP_MOST 16
-extern short smp_others, smp_use;
-extern ulong cpu0_user, cpu0_sys;
-void  smp_init(void);
-short tick_gone(void);           /* sched.c */
-short sched_waiting(void);
-short smp_away(struct tframe *tf);
-short smp_tick(struct tframe *tf);
-void  smp_clock(void);
-void  smp_recall(struct proc *p);
-long  smp_set(short n, short on);
-short smp_count(void);
-void  smp_shared(struct mregion *r);
-short smp_info(short i, ulong *user, ulong *sys, ulong *idle);
+extern ulong cpu0_user, cpu0_sys;     /* sched.c: ticks in programs, in supervisor mode */
 
 /* ---------- instruction cache ---------- */
 
@@ -585,8 +566,6 @@ long  m_xalloc(long n, short mode);
 long  m_free(ulong addr);
 long  m_shrink(ulong addr, long newlen);
 long  m_addalt(ulong start, long len);
-void mem_spareregs(void);
-extern long sysconf_maxproc;
 long  mem_fork_copy(struct proc *parent, struct proc *child);
 void  mem_swap_in(struct proc *p);
 long  mem_total_free(void);
@@ -758,33 +737,6 @@ short pipe_is_tty(struct fdesc *f);
 short pipe_readers(struct fdesc *f);
 long  pipe_write_nb(struct fdesc *f, const char *buf, long n);
 
-/* net.c: sockets */
-void  net_tick(void);
-
-/* audio.c: U:\DEV\AUDIO and the XBIOS sound calls */
-short au_there(void);
-void  au_tick(void);
-long  au_dev_open(struct fdesc **out);
-short au_xbios(short fn, ushort *args, long *r);
-void  au_exit(struct proc *p);
-long  net_dev_open(struct fdesc **out);
-struct msg;
-long  f_socket(long domain, long type, long proto);
-long  f_socketpair(long domain, long type, long proto, long *fds);
-long  f_accept(short h, void *addr, long *len);
-long  f_connect(short h, void *addr, long len);
-long  f_bind(short h, void *addr, long len);
-long  f_listen(short h, long backlog);
-long  f_recvmsg(short h, struct msg *m, long flags);
-long  f_sendmsg(short h, struct msg *m, long flags);
-long  f_recvfrom(short h, void *buf, long n, long flags, void *from, long *fromlen);
-long  f_sendto(short h, const void *buf, long n, long flags, void *to, long tolen);
-long  f_setsockopt(short h, long level, long name, long *val, long len);
-long  f_getsockopt(short h, long level, long name, long *val, long *len);
-long  f_getpeername(short h, void *addr, long *len);
-long  f_getsockname(short h, void *addr, long *len);
-long  f_shutdown(short h, long how);
-
 /* xfs.c: loadable file systems and device drivers */
 struct dev_descr;
 void  xfs_load_all(const char *dir);
@@ -895,6 +847,7 @@ void  vecs_repair(struct proc *p);
 void  tos_freeze(void);
 short tos_own(struct tframe *tf);
 short hog(struct tframe *tf);
+long  own_code(ulong pc);
 void  tos_hotkey(void);
 void  tos_ikbd(uchar c);
 long  spr_joystick(void);
@@ -962,7 +915,6 @@ void  mmu_init(void);
 void  mmu_note_region(struct mregion *r);
 
 /* main.c */
-extern long sysconf_maxproc;
 
 /* useful */
 #define CHECK_USER_PTR(p) ((p) != NULL)

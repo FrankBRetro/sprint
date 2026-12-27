@@ -183,8 +183,20 @@ static void cancel(void)
 }
 
 
+/* where the panel has a look (kit.h): what the things are for, at most 29 letters */
+static const char *const hints[NOBJ] =
+{
+    [S_BASE] = "Then another program's turn",
+    [PREEMPT] = "No program holds up others",
+    [LOG] = "What goes into the log file",
+    [C_BASE] = "How many programs run at once",
+    [SAVE] = "Also for the next start",
+};
+
+
 static int call(GRECT *work)
 {
+    k_hints = hints;
     if (!there())
     {
         form_alert(1, "[1][This is for SpriNT:|another system is running.][ OK ]");
