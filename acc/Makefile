@@ -7,7 +7,7 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx themes.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx programs.cpx themes.cpx
 
 all: alert.acc launch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX)
 
@@ -57,6 +57,8 @@ screens.cpx: SAVESIZE = 18
 screens.cpx: CPXHEAD = SSCR Screens "Screens"
 motion.cpx: SAVESIZE = 14
 motion.cpx: CPXHEAD = SMOT Motion "Moving Windows"
+programs.cpx: SAVESIZE = 4
+programs.cpx: CPXHEAD = SPRO Programs "Programs"
 themes.cpx: SAVESIZE = 8
 themes.cpx: CPXHEAD = STHM Themes "Themes"
 

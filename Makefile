@@ -122,6 +122,7 @@ dist: all
 	cp acc/sprint.cpx dist/CPX/SPRINT.CPX
 	cp acc/screens.cpx dist/CPX/SCREENS.CPX
 	cp acc/motion.cpx dist/CPX/MOTION.CPX
+	cp acc/programs.cpx dist/CPX/PROGRAMS.CPX
 	cp acc/themes.cpx dist/CPX/THEMES.CPX
 
 clean:

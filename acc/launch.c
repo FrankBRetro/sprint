@@ -40,6 +40,12 @@
 #define WSO_SMALL   13
 #define WSO_LAUNCHER 15
 #define WSO_DOCUMENT 16
+#define WSO_BEST    17
+#define WSO_SETTING 5           /* (which << 8) | value, or | 0xff to read it: 0x100 | value */
+#define  AIS_LAYERS 3
+#define  AIS_DESK   16          /* how solid our windows are, as the desktop's */
+#define WSO_PICTURE 8
+#define WSO_PLANES  0x0100
 #define WSO_MODE    0x4000
 #define WSO_TOS     0x2000
 #define WSO_OTHER   0x8000
@@ -49,6 +55,7 @@
 #define MS_SHORTCUT 0x575e      /* to a desktop: put this there */
 #define MS_WORKSPACE 0x5753
 #define MS_INSTALLED 0x5758
+#define MS_THEME    0x5448      /* one of the AES's settings has changed */
 #define MN_SELECTED 10
 #define SHUT_COMPLETED 60
 #define RESCH_COMPLETED 61
@@ -60,6 +67,7 @@
 #define SP_COARSE   0x08
 #define SP_WINDOW   0x10
 #define SP_HIGH     0x20
+#define SP_PLAIN    0x40        /* not its SpIDE version */
 
 /* where it runs */
 enum { HERE, LOW, MEDIUM, HIGH, HATARI, SPACE };
@@ -81,7 +89,7 @@ static WORD nprogs, ngroups;
 static WORD here;                       /* there are workspaces, */
 static WORD me;                         /* and this is ours */
 static WORD has_desk = 1;               /* ... here */
-static WORD me_menu, over;
+static WORD me_menu, over;              /* our menu bar is there */
 static WORD cw, ch, bw, bh, planes;
 static GRECT desk;
 
@@ -451,7 +459,7 @@ static void tell_desktops(const PROGRAM *g, WORD removed)
                 | ((g->how & SP_COARSE) ? 0x1000 : 0) | ((g->how & SP_WINDOW) ? 0x2000 : 0);
     a->i_funkey = g->funkey;
     a->i_mode = g->mode;
-    a->i_how = g->how & 7;
+    a->i_how = g->how & (7 | SP_PLAIN);
     copy(a->i_appl, g->path, 242);
     copy(a->i_olddata, g->data, 7);
     copy(a->i_data, g->data, 7);
@@ -560,14 +568,20 @@ static void make_line(char *to, const PROGRAM *g)
 
 /* ---- dialogs ---- */
 
-static OBJECT dia[40];
+static WORD npick;
+static WORD picked(WORD o, const GRECT *clip);
+static OBJECT dia[52];
 static TEDINFO ted[5];
-static WORD ndia, nted, dia_y;
+static WORD ndia, nted, dia_y, dia_step, dia_h;
 
 static void dia_begin(const char *title, WORD w, WORD lines)
 {
     ndia = nted = 0;
-    obj(dia, ndia++, -1, G_BOX, FL3DBAK, 0x00021100L, 0, 0, w * cw, lines * (ch + ch / 2) + ch);
+    npick = 0;
+    /* a button with an edge is larger than its object: with small letters it needs the room */
+    dia_h = (ch > 8) ? ch + 2 : ch + 1;
+    dia_step = (ch > 8) ? ch + 12 : ch + 8;
+    obj(dia, ndia++, -1, G_BOX, FL3DBAK, 0x00021100L, 0, 0, w * cw, lines * dia_step + ch);
     dia[0].ob_state = 0x0010;
     dia_y = ch - ch / 4;
     obj(dia, ndia++, 0, G_STRING, 0, (long)title, 2 * cw, dia_y, strlen(title) * cw, ch);
@@ -576,7 +590,7 @@ static void dia_begin(const char *title, WORD w, WORD lines)
 /* the next line, with what it is about */
 static void dia_line(const char *label)
 {
-    dia_y += ch + ch / 2;
+    dia_y += dia_step;
     if (label)
         obj(dia, ndia++, 0, G_STRING, 0, (long)label, 2 * cw, dia_y, strlen(label) * cw, ch);
 }
@@ -610,15 +624,15 @@ static WORD dia_choice(const char *const *label, WORD n, WORD x, WORD on)
 {
     WORD box = ndia++, i, at = 0, w;
 
-    obj(dia, box, 0, G_IBOX, 0, 0L, x * cw, dia_y - 1, 10 * cw, ch + 2);
+    obj(dia, box, 0, G_IBOX, 0, 0L, x * cw, dia_y - (dia_h - ch) / 2, 10 * cw, dia_h);
     for (i = 0; i < n; i++)
     {
         w = (strlen(label[i]) + 1) * cw;
-        obj(dia, ndia, box, G_BUTTON, SELECTABLE | RBUTTON | FL3DBAK | 0x200, (long)label[i], at, 0, w, ch + 2);
+        obj(dia, ndia, box, G_BUTTON, SELECTABLE | RBUTTON | FL3DBAK | 0x200, (long)label[i], at, 0, w, dia_h);
         if (i == on)
             dia[ndia].ob_state = SELECTED;
         ndia++;
-        at += w + cw / 2;
+        at += w + 2 * cw;               /* the raised edge takes some of it */
     }
     dia[box].ob_width = at;
 
@@ -638,7 +652,7 @@ static WORD chosen(WORD box, WORD n)
 
 static WORD dia_button(const char *label, WORD x, WORD w, WORD flags)
 {
-    obj(dia, ndia, 0, G_BUTTON, SELECTABLE | EXIT | FL3DBAK | 0x200 | flags, (long)label, x * cw, dia_y, w * cw, ch + 2);
+    obj(dia, ndia, 0, G_BUTTON, SELECTABLE | EXIT | FL3DBAK | 0x200 | flags, (long)label, x * cw, dia_y - 2, w * cw, ch + 4);
 
     return ndia++;
 }
@@ -670,9 +684,13 @@ static WORD dia_do(WORD field)
             break;
         graf_mouse(0, NULL);
         objc_draw(dia, 0, 8, &r);
-        aes_in[0] = field;              /* form_do */
-        aes_ain[0] = dia;
-        o = aes(50, 1, 1, 1) & 0x7fff;
+        do
+        {
+            aes_in[0] = field;          /* form_do */
+            aes_ain[0] = dia;
+            o = aes(50, 1, 1, 1) & 0x7fff;
+        }
+        while (picked(o, &r));
     }
     wind_update(END_UPDATE);
 
@@ -722,20 +740,328 @@ static WORD save(char *line, PROGRAM *g)
 
 static WORD st_mode(WORD which);
 
+/* ---- the screen of a workspace ---- */
+
+typedef struct
+{
+    const char *text;
+    WORD mode;                          /* for WSO_OPEN, without the colours */
+    WORD depths;                        /* a bit for each number of colours; 0: not with this monitor */
+} SCREEN;
+
+#define D_2         0x01
+#define D_4         0x02
+#define D_16        0x04
+#define D_256       0x08
+#define D_65536     0x10
+#define D_16M       0x20
+#define DEPTHS      6
+#define SCREENS     15
+#define COMPAT      0x80                /* one of the ST's, on a Falcon */
+
+static SCREEN screen[SCREENS];
+static WORD nscreens, on_mac;
+static WORD the_size, the_depth;        /* what the dialog has, from 0; -1: as here */
+static WORD size_obj, depth_obj, layer_obj;
+static const char *const depth_name[DEPTHS] =
+    { "2 colours", "4 colours", "16 colours", "256 colours", "65,536 colours", "16 million" };
+
+static void screen_add(const char *text, WORD mode, WORD depths)
+{
+    SCREEN *p = &screen[nscreens++];
+
+    p->text = text;
+    p->mode = mode;
+    p->depths = depths;
+}
+
+/* what this machine and its monitor can do: the first three are the ST's */
+static void screens_find(void)
+{
+    static const char *const mac[] = { "As at start", "640 x 480", "800 x 600", "1024 x 768", "1280 x 800",
+        "1440 x 900", "1680 x 1050", "1920 x 1080" };
+    long vdo = 0;
+    WORD now = (WORD)xbios(4), mono, vga, i;
+
+    nscreens = on_mac = 0;
+    getcookie(0x5f56444fL /* _VDO */, &vdo);
+    vdo >>= 16;
+    if (vdo == 3)
+    {
+        now = (WORD)xbios(88, -1);
+        i = (WORD)xbios(89);
+        on_mac = (now & 0x0800) != 0;
+        mono = !on_mac && (i == 0);
+        vga = (i == 2);
+    }
+    else
+    {
+        mono = (now == 2) || (now == 6);
+        vga = 0;
+    }
+    if (vdo < 2)
+    {
+        screen_add("320 x 200, low", LOW - LOW, mono ? 0 : D_2 | D_4 | D_16);
+        screen_add("640 x 200, medium", MEDIUM - LOW, mono ? 0 : D_2 | D_4);
+    }
+    else
+    {
+        screen_add("320 x 200, low", st_mode(LOW), mono ? 0 : D_16);
+        screen_add("640 x 200, medium", st_mode(MEDIUM), mono ? 0 : D_4);
+    }
+    screen_add("640 x 400, high", (vdo == 3) ? st_mode(HIGH) : 2, (vdo == 3) || ((vdo == 2) ? !mono : mono) ? D_2 : 0);
+    if (vdo == 2)
+    {
+        screen_add("320 x 480", 7, mono ? 0 : D_256);
+        screen_add("640 x 480", 4, mono ? 0 : D_16);
+        screen_add("1280 x 960", 6, mono ? D_2 : 0);
+    }
+    else if (vdo == 3)
+    {
+        i = mono ? 0 : D_4 | D_16 | D_256 | D_65536;
+        now &= on_mac ? 0 : 0x20;       /* 50 or 60 Hz stays */
+        if (vga)
+        {
+            screen_add("320 x 240", now | 0x110, i);
+            screen_add("320 x 480", now | 0x010, i);
+            i = mono ? 0 : D_2 | D_4 | D_16 | D_256;
+            screen_add("640 x 240", now | 0x118, i);
+            screen_add("640 x 480", now | 0x018, on_mac ? i | D_65536 | D_16M : i);
+        }
+        else
+        {
+            screen_add("320 x 200", now, i);
+            screen_add("320 x 400", now | 0x100, i);
+            if (i)
+                i |= D_2;
+            screen_add("640 x 200", now | 0x008, i);
+            screen_add("640 x 400", now | 0x108, i);
+            if (on_mac)
+                screen_add("640 x 480", 0x0810, D_65536 | D_16M);
+        }
+        if (on_mac)
+        {
+            for (i = 2; i < 8; i++)
+                screen_add(mac[i], 0x0800 + i * 0x10, D_65536 | D_16M);
+            screen_add(mac[0], 0x0800, D_65536 | D_16M);
+        }
+    }
+}
+
+/* the number for WSO_OPEN */
+static WORD screen_mode(WORD size, WORD depth)
+{
+    WORD mode = screen[size].mode, all;
+    long vdo = 0;
+
+    getcookie(0x5f56444fL /* _VDO */, &vdo);
+    if ((vdo >> 16) < 2)
+    {
+        all = (mode == 0) ? 2 : (mode == 1) ? 1 : 0;    /* its most colours: 4, 2, 1 planes */
+        return (depth < all) ? mode + (depth + 1) * WSO_PLANES : mode;
+    }
+    if (((vdo >> 16) == 2) || (mode & COMPAT))
+        return mode;
+    if ((depth >= 4) && (size > 2) && on_mac && !(mode & 0x0800) && (screen[size].depths & D_16M))
+        mode = 0x0810;                  /* 640 x 480 as the Mac's own */
+
+    return mode | depth;                /* 0: one plane, ... 4: 16 bits; the Mac's 5: 32 */
+}
+
+/* the other way round; the_size -1: there is none like it */
+static void screen_find(WORD mode)
+{
+    for (the_size = 0; the_size < nscreens; the_size++)
+        for (the_depth = 0; the_depth < DEPTHS; the_depth++)
+            if ((screen[the_size].depths & (1 << the_depth)) && (screen_mode(the_size, the_depth) == mode))
+                return;
+    the_size = the_depth = -1;
+}
+
+/* a box with a text and an arrow, that opens a list; its objects are the box and the two */
+static WORD pick_box(WORD x, WORD w)
+{
+    WORD b = ndia;
+
+    ndia += 3;
+    npick = 1;
+    obj(dia, b, 0, G_BOX, TOUCHEXIT, 0x00ff1100L, x * cw, dia_y - 1, w * cw, ch + 2);
+    dia[b].ob_state = SHADOWED;
+    obj(dia, b + 1, b, G_STRING, TOUCHEXIT, 0L, cw / 2, 1, (w - 2) * cw, ch);
+    obj(dia, b + 2, b, G_STRING, TOUCHEXIT, (long)"\002", (w - 1) * cw - cw / 2, 1, cw, ch);
+
+    return b;
+}
+
+static void pick_show(void)
+{
+    static char short_name[8];
+    const char *d;
+    WORD i;
+
+    dia[size_obj + 1].ob_spec.string = (char *)((the_size < 0) ? "As here" : screen[the_size].text);
+    for (i = 0; (i < DEPTHS - 1) && ((1 << i) < planes); i++)
+        ;                               /* what there is here */
+    d = depth_name[(the_size < 0) ? i : the_depth];
+    if (desk.g_w < 50 * cw)             /* there is only room for the number */
+    {
+        for (i = 0; d[i] && (d[i] != ' ') && (i < 7); i++)
+            short_name[i] = d[i];
+        short_name[i] = '\0';
+        d = short_name;
+    }
+    dia[depth_obj + 1].ob_spec.string = (char *)d;
+    dia[depth_obj + 1].ob_state = dia[depth_obj + 2].ob_state = (the_size < 0) ? DISABLED : 0;
+}
+
+static WORD dia_wide(void)
+{
+    return (desk.g_w < 50 * cw) ? 39 : 49;
+}
+
+/* the line "Screen:" */
+static void dia_screen(void)
+{
+    dia_line("Screen:");
+    size_obj = pick_box(10, 19);
+    depth_obj = pick_box(30, (desk.g_w < 50 * cw) ? 8 : 17);
+    pick_show();
+    layer_obj = -1;
+}
+
+/* the list below object o; returns what has been chosen, or -1 */
+static WORD pick_list(WORD o, const char *const *text, const WORD *off, WORD n, WORD now)
+{
+    static OBJECT list[SCREENS + 2];
+    struct { OBJECT *tree; WORD menu, item, scroll, keys; } in, out;
+    MRETS m;
+    WORD i, x, y, w = dia[o].ob_width + cw;
+
+    obj(list, 0, -1, G_BOX, 0, 0x00ff1100L, 0, 0, w, n * ch);
+    for (i = 0; i < n; i++)
+    {
+        obj(list, i + 1, 0, G_STRING, SELECTABLE, (long)text[i], 0, i * ch, w, ch);
+        list[i + 1].ob_state = off[i] ? DISABLED : (i == now) ? CHECKED : 0;
+    }
+    list[n].ob_flags |= LASTOB;
+    objc_offset(dia, o, &x, &y);
+    in.tree = list;
+    in.menu = 0;
+    in.item = now + 1;
+    in.scroll = in.keys = 0;
+    /* a click opens it: the button's coming up is not the choice yet */
+    for (graf_mkstate(&m); m.buttons & 1; graf_mkstate(&m))
+        evnt_timer(20L);
+    aes_in[0] = x;
+    aes_in[1] = y;                      /* the one that is on now gets there */
+    aes_ain[0] = &in;
+    aes_ain[1] = &out;
+    if (!aes(36, 2, 1, 2) || (out.item < 1) || (out.item > n) || off[out.item - 1])
+        return -1;
+
+    return out.item - 1;
+}
+
+/* a click on one of the two boxes: the dialog goes on */
+static WORD picked(WORD o, const GRECT *clip)
+{
+    static char line[SCREENS + 1][22];
+    static const char *text[SCREENS + 1];
+    WORD off[SCREENS + 1], number[SCREENS + 1], i, n = 0, now = 0, which;
+
+    if (!npick || (o < size_obj) || (o > depth_obj + 2))
+        return 0;
+    which = (o >= depth_obj);
+    if (!which)
+    {
+        for (i = -1; i < nscreens; i++, n++)
+        {
+            number[n] = i;
+            off[n] = (i >= 0) && !screen[i].depths;
+            strcpy(line[n], "  ");
+            strcat(line[n], (i < 0) ? "As here" : screen[i].text);
+            if (i == the_size)
+                now = n;
+        }
+    }
+    else if (the_size >= 0)
+        for (i = 0; i < DEPTHS; i++)
+            if (screen[the_size].depths & (1 << i))
+            {
+                number[n] = i;
+                off[n] = 0;
+                strcpy(line[n], "  ");
+                strcat(line[n], depth_name[i]);
+                if (i == the_depth)
+                    now = n;
+                n++;
+            }
+    if (!n)
+        return 1;
+    for (i = 0; i < n; i++)
+        text[i] = line[i];
+    i = pick_list(which ? depth_obj : size_obj, text, off, n, now);
+    if (i >= 0)
+    {
+        if (which)
+            the_depth = number[i];
+        else
+        {
+            the_size = number[i];
+            /* the same number of colours if it has that, else its most */
+            if ((the_size >= 0) && ((the_depth < 0) || !(screen[the_size].depths & (1 << the_depth))))
+                for (the_depth = DEPTHS - 1; !(screen[the_size].depths & (1 << the_depth)); the_depth--)
+                    ;
+        }
+        pick_show();
+    }
+    objc_draw(dia, size_obj, 8, clip);
+    objc_draw(dia, depth_obj, 8, clip);
+
+    return 1;
+}
+
+/* "Windows as layers", where it can be chosen; other: not as the setting for all says */
+static void dia_layers(WORD other)
+{
+    static const char *const text[] = { "Windows as layers" };
+    WORD on = space_call(WSO_SETTING, (AIS_LAYERS << 8) | 0xff, NULL, NULL);
+
+    if (!on_mac || !on)
+        return;
+    dia_line(NULL);
+    layer_obj = dia_choice(text, 1, 10, ((on & 1) != other) ? 0 : -1);
+    dia[layer_obj + 1].ob_flags &= ~RBUTTON;
+}
+
+static WORD layers_other(void)
+{
+    WORD on = space_call(WSO_SETTING, (AIS_LAYERS << 8) | 0xff, NULL, NULL);
+
+    return (layer_obj >= 0) && (((dia[layer_obj + 1].ob_state & SELECTED) != 0) != (on & 1));
+}
+
 /* 1: OK, 0: cancelled, 2: take it out of the list */
 static WORD properties(PROGRAM *g, WORD new)
 {
     static const char *const place[] = { "Here", "New", "Named:" };
-    static const char *const screen[] = { "As here", "Low", "Medium", "High" };
     static const char *const prio[] = { "Low", "Normal", "High" };
+    static const char *const version[] = { "SpIDE", "Standard" };
     static const char *const tosmode[] = { "Has the machine to itself" };
     static char args[16], space[16];
-    WORD f, f2, ok, remove = -1, wbox, sbox, pbox, tbox, b, where, mode, i;
+    WORD f, f2, ok, remove = -1, wbox, pbox, tbox, vbox, b, where, i, odd = 0;
 
     copy(args, g->args, 15);
     space[0] = '\0';
     where = (g->where == HERE) || (g->where == HATARI) ? 0 : 1;
-    mode = (g->where == HERE) || (g->where == HATARI) ? 0 : g->where;
+    screens_find();
+    the_size = the_depth = -1;
+    if ((g->where >= LOW) && (g->where <= HIGH))
+    {
+        the_size = g->where - LOW;
+        for (the_depth = DEPTHS - 1; (the_depth > 0) && !(screen[the_size].depths & (1 << the_depth)); the_depth--)
+            ;
+    }
     if (g->where == SPACE)
     {
         copy(space, g->space, 15);
@@ -745,17 +1071,14 @@ static WORD properties(PROGRAM *g, WORD new)
             where = 1;
             space[0] = '\0';
         }
-        mode = 0;
         if (g->how & SP_MODE)
         {
-            mode = -1;                  /* one that is not among these, from the desktop */
-            for (i = HIGH; i >= LOW; i--)
-                if (g->mode == st_mode(i))
-                    mode = i;
+            screen_find(g->mode);
+            odd = the_size < 0;         /* one of another machine */
         }
     }
 
-    dia_begin(new ? "New program" : "Properties", 39, new ? 10 : 10);
+    dia_begin(new ? "New program" : "Properties", dia_wide(), on_mac && here ? 12 : 11);
     dia_line("Name:");
     f = dia_field(g->name, 12, LEN);
     dia_line("Group:");
@@ -767,18 +1090,20 @@ static WORD properties(PROGRAM *g, WORD new)
     dia_line(NULL);
     f2 = dia_field(space, 13, 15);
     (void)f2;
-    dia_line("Screen:");
-    sbox = dia_choice(screen, 4, 10, mode);
+    dia_screen();
+    dia_layers((g->how & SP_OTHER) != 0);
     dia_line(NULL);
     tbox = dia_choice(tosmode, 1, 10, (g->where >= LOW) && (g->where <= HIGH) ? 0 : -1);
     dia[tbox + 1].ob_flags &= ~RBUTTON;
     dia_line("Priority:");
     pbox = dia_choice(prio, 3, 13, (g->nice > 0) ? 0 : (g->nice < 0) ? 2 : 1);
+    dia_line("Version:");
+    vbox = dia_choice(version, 2, 13, (g->how & SP_PLAIN) != 0);
     dia_line(NULL);
     if (!new)
         remove = dia_button("Remove...", 2, 10, 0);
-    ok = dia_button("OK", 17, 9, DEFAULT);
-    dia_button("Cancel", 28, 9, 0);
+    ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
+    dia_button("Cancel", dia_wide() - 11, 9, 0);
     b = dia_do(f);
     if (b == remove)
         return 2;
@@ -794,40 +1119,48 @@ static WORD properties(PROGRAM *g, WORD new)
     if (!g->name[0])
         strcpy(g->name, "?");
     where = chosen(wbox, 3);
-    i = chosen(sbox, 4);
+    i = the_size;
     if (chosen(tbox, 1) == 0)
     {
-        g->where = (i > 0) ? i : MEDIUM;
+        i = ((i < 0) || (i > 2)) ? MEDIUM : LOW + i;      /* only the ST's own */
+        g->where = i;
         g->how &= ~(SP_MODE | SP_OTHER | SP_DESKTOP | SP_HIGH);
         if (i == HIGH)
             g->how |= SP_HIGH;
         g->mode = 0;
         space[0] = '\0';
     }
-    else if ((where > 0) || (i > 0))    /* another screen is another workspace */
+    else if ((where > 0) || (i >= 0) || layers_other())    /* another screen is another workspace */
     {
         if ((where == 1) || !space[0])
             strcpy(space, "*");
         g->where = SPACE;
         g->how &= ~SP_HIGH;
-        if (i > 0)
+        g->how &= ~SP_OTHER;
+        if (layers_other())
+            g->how |= SP_OTHER;
+        if (i >= 0)
         {
-            g->mode = st_mode(i);
+            g->mode = screen_mode(i, the_depth);
             g->how |= SP_MODE;
         }
-        else if (i == 0)
+        else if (!odd)
         {
             g->mode = 0;
-            g->how &= ~(SP_MODE | SP_OTHER);
+            g->how &= ~SP_MODE;
         }
     }
     else if (g->where != HATARI)
     {
         g->where = HERE;
         g->mode = 0;
-        g->how &= SP_COARSE;
+        g->how &= SP_COARSE | SP_PLAIN;
         space[0] = '\0';
     }
+    if (chosen(vbox, 2) == 1)
+        g->how |= SP_PLAIN;
+    else
+        g->how &= ~SP_PLAIN;
     i = chosen(pbox, 3);
     if ((i == 1) || ((i == 0) && (g->nice <= 0)) || ((i == 2) && (g->nice >= 0)))
         g->nice = (i == 0) ? 5 : (i == 2) ? -5 : 0;
@@ -991,6 +1324,8 @@ static WORD start(PROGRAM *g, const char *doc)
     WORD n, mode;
 
     copy(cmd, g->path, 249);
+    if (here && !(g->how & SP_PLAIN))
+        space_call(WSO_BEST, 0, cmd, NULL);
     p = copy(tail + 1, g->args, 15);
     if (doc)
     {
@@ -1424,10 +1759,50 @@ static WORD count_of(const WINDOW *w)
 
 /* ---- the desktop ---- */
 
+static WORD spot_x[PLACES], spot_y[PLACES];     /* where they are on this screen */
+
+static WORD spot_free(WORD n, WORD x, WORD y)
+{
+    WORD i;
+
+    for (i = 0; i < n; i++)
+        if (place[i].kind && (spot_x[i] > x - 70) && (spot_x[i] < x + 70) && (spot_y[i] > y - CELL_H + 4) && (spot_y[i] < y + CELL_H - 4))
+            return 0;
+
+    return 1;
+}
+
+/* on a smaller screen than where they were put, some have to move over: up from the lower edge */
+static void spots(void)
+{
+    WORD i, x, y, step = max(desk.g_w / max(desk.g_w / CELL_W, 1), CELL_W);
+
+    for (i = 0; i < PLACES; i++)
+    {
+        if (!place[i].kind)
+            continue;
+        spot_x[i] = max(min((WORD)((long)place[i].x * desk.g_w / 1000), desk.g_w - CELL_W), 0);
+        spot_y[i] = max(min((WORD)((long)place[i].y * desk.g_h / 1000), desk.g_h - CELL_H), 0);
+        if (spot_free(i, spot_x[i], spot_y[i]))
+            continue;
+        for (y = spot_y[i]; y >= 0; y -= CELL_H)
+        {
+            for (x = 0; (x <= desk.g_w - CELL_W) && !spot_free(i, x, y); x += step)
+                ;
+            if (x <= desk.g_w - CELL_W)
+            {
+                spot_x[i] = x;
+                spot_y[i] = y;
+                break;
+            }
+        }
+    }
+}
+
 static void place_at(const PLACE *p, WORD *x, WORD *y)
 {
-    *x = max(min((WORD)((long)p->x * desk.g_w / 1000), desk.g_w - CELL_W), 0);
-    *y = max(min((WORD)((long)p->y * desk.g_h / 1000), desk.g_h - CELL_H), 0);
+    *x = spot_x[p - place];
+    *y = spot_y[p - place];
 }
 
 /* the parts of the background that are to be seen are ours */
@@ -1459,12 +1834,86 @@ static void back_draw(const PLACE *p)
     wind_update(END_UPDATE);
 }
 
+/*
+ * SpriNTtoMac: the desktop's wallpaper, as host/wall.c gives it to us (see deskwall.c of
+ * the desktop).  What the user has chosen is the line #J of EMUDESK.INF
+ */
+static MFDB wall;                       /* addr NULL: there is none */
+
+long nf_id(const char *name);
+long nf_call(long what, ...);
+__asm__(
+    ".text\n"
+    "_nf_id:\n"
+    "       .word   0x7300\n"
+    "       rts\n"
+    "_nf_call:\n"
+    "       .word   0x7301\n"
+    "       rts\n"
+);
+
+static void wall_free(void)
+{
+    if (wall.addr)
+        Mfree(wall.addr);
+    wall.addr = NULL;
+}
+
+static void wall_get(void)
+{
+    static char name[64], other[64];
+    const char *p;
+    long nf, n = -1, i, count;
+    WORD kind = 2, how = 3;
+
+    if (!here || (planes < 16))
+        return;
+    if (wall.addr && (wall.w == desk.g_w) && (wall.h == desk.g_h) && (wall.planes == planes))
+        return;
+    wall_free();
+    if (!getcookie(0x5f5f4e46L /* __NF */, &nf) || !(nf = nf_id("SPRINTTOMAC")) || !space_call(WSO_PICTURE, 0, NULL, NULL))
+        return;
+    strcpy(name, "Tyndrum");       /* as the desktop, until the user has chosen */
+    for (p = inf; p && *p; p++)
+        if ((p[0] == '#') && (p[1] == 'J'))
+        {
+            p += 2;
+            kind = hex(&p);
+            how = hex(&p);
+            hex(&p);
+            while (*p == ' ')
+                p++;
+            copy(name, p, 63);
+            break;
+        }
+    if (!kind)
+        return;
+    if (kind == 2)                      /* this one */
+        for (count = nf_call(nf + 40), i = 0; (i < count) && (n < 0); i++)
+            if (nf_call(nf + 41, i, other, 64L) && !compare(other, name))
+                n = i;
+    wall.w = desk.g_w;
+    wall.h = desk.g_h;
+    wall.wdwidth = (wall.w + 15) / 16;
+    wall.planes = planes;
+    wall.addr = Malloc((long)wall.wdwidth * 2 * planes * wall.h);
+    if (wall.addr && !nf_call(nf + 42, n, wall.addr, (long)wall.wdwidth * 16, (long)wall.h, (long)planes, (long)how))
+        wall_free();
+}
+
 static void back_build(void)
 {
     WORD i, x, y, n = 0;
 
+    spots();
     icons_open();
     obj(back_root, 0, -1, G_BOX, 0, 0x00001100L | pattern[(planes == 1) ? 0 : (planes == 2) ? 1 : 2], desk.g_x, desk.g_y, desk.g_w, desk.g_h);
+    wall_get();
+    if (wall.addr)
+    {
+        back_root[0].ob_type = 60;      /* G_PICTURE */
+        back_root[0].ob_spec.ptr = &wall;
+    }
     for (i = 0; i < PLACES; i++)
     {
         if (!place[i].kind)
@@ -1483,6 +1932,8 @@ static void back_set(WORD on)
     if (on)
         back_build();
     wind_set(0, 14 /* WF_NEWDESK */, on ? (WORD)((long)back_root >> 16) : 0, on ? (WORD)(long)back_root : 0, 0, 0);
+    if (!on)
+        wall_free();
 }
 
 static void back_select(WORD n)
@@ -1659,6 +2110,17 @@ static WINDOW *window_of(const char *name)
     return unused;
 }
 
+/* as solid as the desktop's */
+static void glass(WINDOW *w)
+{
+    WORD solid = here ? space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL) : 0;
+
+    if (solid & 0x100)
+        wind_set(w->win, 0x5753 /* WF_GLASS */, solid & 0xff, 5 /* blurred; what there is most of */, 0, 0);
+}
+
+static void show_menu(WORD on);
+
 static void open_group(WINDOW *w)
 {
     GRECT r, all;
@@ -1696,7 +2158,9 @@ static void open_group(WINDOW *w)
         form_alert(1, "[1][There are no more windows.][ OK ]");
         return;
     }
+    show_menu(1);
     wind_name(w->win, w->name);
+    glass(w);
     w->sel = -1;
     w->top = 0;
     icons_open();
@@ -1739,6 +2203,8 @@ static void make_bar(void)
     bar[M_L1].ob_state = bar[M_L2].ob_state = DISABLED;
     if (!here)
         bar[M_NEW].ob_state = DISABLED;
+    if (has_desk)
+        bar[M_DELETE].ob_state = bar[M_DESKTOP].ob_state = DISABLED;
     obj(bar, M_WBOX, 6, G_BOX, 0, 0x00ff1100L, 14 * cw, 0, 14 * cw, 3 * ch);
     for (i = 0; i < 3; i++)
         obj(bar, M_CASCADE + i, M_WBOX, G_STRING, 0, (long)window[i], 0, i * ch, 14 * cw, ch);
@@ -1795,7 +2261,7 @@ static void hide_all(void)
 
     for (i = GROUPS; i >= 0; i--)
         close_one(&wins[i]);
-    if (me_menu)
+    if (!has_desk)
         back_set(0);
     show_menu(0);
 }
@@ -1819,7 +2285,10 @@ static void home(void)
         if (wins[i].win >= 0)
             return;
     if (has_desk)
+    {
+        show_menu(0);
         go_to(1);
+    }
 }
 
 /* the list of programs or documents is another one */
@@ -1858,37 +2327,38 @@ static void changed(void)
 
 static void new_workspace(void)
 {
-    static const char *const screen[] = { "As here", "Low", "Medium", "High" };
     static const char *const with[] = { "Apps", "Desktop" };
     static char name[16];
-    WORD f, sbox, wbox, ok, mode, n, desktop_too;
+    WORD f, wbox, ok, n, desktop_too;
 
     if (!here)
         return;
     look_around();
-    dia_begin("New workspace", 39, 6);
+    screens_find();
+    the_size = the_depth = -1;
+    dia_begin("New workspace", dia_wide(), on_mac ? 7 : 6);
     dia_line("Name:");
     f = dia_field(name, 10, 15);
-    dia_line("Screen:");
-    sbox = dia_choice(screen, 4, 10, 0);
+    dia_screen();
+    dia_layers(0);
     dia_line("With:");
     wbox = dia_choice(with, 2, 10, 0);
     dia_line(NULL);
     dia_line(NULL);
-    ok = dia_button("OK", 17, 9, DEFAULT);
-    dia_button("Cancel", 28, 9, 0);
+    ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
+    dia_button("Cancel", dia_wide() - 11, 9, 0);
     if (dia_do(f) != ok)
         return;
-    mode = chosen(sbox, 4);
     desktop_too = chosen(wbox, 2);
     clean(name, 0);
-    n = space_call(WSO_OPEN, (mode <= 0) ? 0 : WSO_MODE | st_mode(mode), desktop_too ? NULL : "", "");
+    n = space_call(WSO_OPEN, ((the_size < 0) ? 0 : WSO_MODE | screen_mode(the_size, the_depth)) | (layers_other() ? WSO_OTHER : 0),
+                   desktop_too ? NULL : "", "");
     if (n <= 0)
     {
         no_room();
         return;
     }
-    if (name[0])
+    if (name[0])                        /* else the AES calls it "Workspace n" */
         space_call(WSO_NAME, n, name, NULL);
     name[0] = '\0';
     if (!desktop_too)
@@ -2309,6 +2779,7 @@ static void menu(WORD title, WORD entry)
             close_one(&wins[i]);
             wins[i].open &= ~(1 << me);
         }
+        home();
         break;
     }
     if (me_menu)
@@ -2373,6 +2844,11 @@ static void message(WORD *msg)
             changed();
         else
             state_file(1);
+        break;
+    case MS_THEME:
+        for (seen = 0; seen < GROUPS + 2; seen++)
+            if (wins[seen].win >= 0)
+                glass(&wins[seen]);
         break;
     case MS_WORKSPACE:
         if (here && (msg[5] != me))
@@ -2587,12 +3063,12 @@ void gem_main(void)
         {
             if (w)
                 typed(w, key);
-            else if (me_menu)
+            else if (!has_desk)
                 back_typed(key);
         }
         if (ev & MU_BUTTON)
         {
-            if (me_menu && (wind_find(m.x, m.y) == 0))
+            if (!has_desk && (wind_find(m.x, m.y) == 0))
                 back_clicked(m.x, m.y, clicks);
             else if (w && (w->win >= 0) && (wind_find(m.x, m.y) == w->win))
                 clicked(w, m.x, m.y, clicks);
