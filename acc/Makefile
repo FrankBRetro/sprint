@@ -9,7 +9,7 @@ LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
 CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx programs.cpx themes.cpx
 
-all: alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX)
+all: alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app gpupulse.app $(CPX)
 
 alert.acc: start.S traps.S gem.c gem.h alert.c
 	$(LINK) -DSTACKSIZE=2048 -o $@ start.S traps.S gem.c alert.c -lgcc
@@ -45,6 +45,10 @@ pulse.app: $(DRAW) gem.h draw.h pulse.c
 	$(LINK) -DSTACKSIZE=8192 -o $@ $(DRAW) pulse.c -lgcc
 	$(STRIP) $@
 
+gpupulse.app: $(DRAW) gem.h draw.h pulse.c
+	$(LINK) -DGPU -DSTACKSIZE=8192 -o $@ $(DRAW) pulse.c -lgcc
+	$(STRIP) $@
+
 # the extensions.  SAVESIZE: room for the settings that Save writes into the file
 CPXSRC   = cpxstart.S traps.S gem.c kit.c
 CPXDEP   = $(CPXSRC) gem.h cpx.h kit.h look.h mkcpx.py
@@ -75,6 +79,6 @@ themes.cpx: CPXHEAD = STHM Themes "Themes"
 	rm -f $*.prg
 
 clean:
-	rm -f alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app $(CPX) *.prg
+	rm -f alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app gpupulse.app $(CPX) *.prg
 
 .PHONY: all clean

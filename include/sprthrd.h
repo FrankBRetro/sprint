@@ -19,6 +19,11 @@
 #define SPRTHRD_H
 
 #define THREAD_DETACHED 1
+/* The program is made for threads that run at the same time, on several processors
+ * (SpriNTtoMac; elsewhere it means nothing).  The mutex, conditions and semaphores below are
+ * right there; "x++" of two threads on one variable is not, also if it is one instruction:
+ * take a mutex, or CAS.  What is written before thr_unlock() is seen after thr_lock(). */
+#define THREAD_PARALLEL 2
 #define THR_FOREVER     (-1L)
 #define THR_EINVFN      (-32L)
 #define THR_ERANGE      (-64L)

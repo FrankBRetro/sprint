@@ -3167,6 +3167,9 @@ static void message(WORD *msg)
         {
             go_to(1);
             has_desk = 1;               /* until we know more */
+#ifdef MAC
+            show_all();                 /* the dock is everywhere */
+#endif
         }
         break;
     case MS_RECENT:
@@ -3175,6 +3178,21 @@ static void message(WORD *msg)
             changed();
         else
             state_file(1);
+        break;
+    case 63:                            /* AP_DRAGDROP: no, thank you; else the other one waits */
+        {
+            char pipe[] = "U:\\PIPE\\DRAGDROP.AA", no = 1;
+            long p;
+
+            pipe[17] = msg[7] >> 8;
+            pipe[18] = msg[7] & 0xff;
+            p = Fopen(pipe, 2);
+            if (p >= 0)
+            {
+                Fwrite((WORD)p, 1L, &no);
+                Fclose((WORD)p);
+            }
+        }
         break;
     case MS_THEME:
         for (seen = 0; seen < GROUPS + 2; seen++)
