@@ -26,14 +26,11 @@
 #define SMALL       22                  /* in the menu bar */
 
 /* the glass */
-#define G_R         0xf2
-#define G_G         0xf5
-#define G_B         0xfa
-#define GLASS_RGB   (((long)G_R << 16) | ((long)G_G << 8) | G_B)
+#define CLEAR       45                  /* up to here one sees more of what is below than of the glass: */
+#define IS_CLEAR    (solid <= CLEAR)    /* then it is dark, with white names */
+#define GLASS_RGB   (IS_CLEAR ? 0x242c33L : 0xf2f5faL)
 #define P_NAME      16
-#define P_LIGHT     17                  /* the names if one sees more of what is below than of the glass ... */
-#define P_SHADE      18                  /* ... with a shadow below them */
-#define CLEAR       45
+#define P_LIGHT     17                  /* the names on dark glass */
 
 static struct
 {
@@ -259,7 +256,7 @@ static void draw(const GRECT *area)
     /* an edge of light, and one of shade around it */
     shp_stroke(&s, SHP(1), SHP_ROUND);
     shp_rgb(&s, 0xffffffL);
-    shp_alpha(&s, 200);
+    shp_alpha(&s, IS_CLEAR ? 80 : 200);
     shp_round(&s, SHP(1), SHP(1), SHP(w - 2), SHP(h - 2), SHP(ROUND - 1));
     shp_stroke(&s, SHP(0.5), SHP_ROUND);
     shp_rgb(&s, 0x203040L);
@@ -267,10 +264,10 @@ static void draw(const GRECT *area)
     shp_round(&s, SHP(0.25), SHP(0.25), SHP(w) - 8, SHP(h) - 8, SHP(ROUND));
     shp_fill(&s);
     /* the strip: something to hold on to, and the button */
-    shp_rgb(&s, 0x4a586cL);
-    shp_alpha(&s, 120);
+    shp_rgb(&s, IS_CLEAR ? 0xffffffL : 0x4a586cL);
+    shp_alpha(&s, IS_CLEAR ? 80 : 120);
     shp_round(&s, SHP(w / 2 - 10), SHP(6), SHP(20), SHP(3), SHP(1.5));
-    shp_alpha(&s, (down == FOLD) ? 256 : 170);
+    shp_alpha(&s, (down == FOLD) ? 256 : IS_CLEAR ? 110 : 170);
     shp_ellipse(&s, SHP(w - 19), SHP(3), SHP(10), SHP(10));
     shp_alpha(&s, 256);
     shp_rgb(&s, 0xffffffL);
@@ -302,9 +299,7 @@ static void draw(const GRECT *area)
         w = vd_width(vh, name);
         x += r.g_x + (icon - w) / 2;
         y += r.g_y + icon + 2;
-        if (solid <= CLEAR)
-            vd_text(vh, x, y + 1, P_SHADE, name);
-        vd_text(vh, x, y, (solid <= CLEAR) ? P_LIGHT : P_NAME, name);
+        vd_text(vh, x, y, IS_CLEAR ? P_LIGHT : P_NAME, name);
     }
     vd_clip(vh, NULL);
     graf_mouse(M_ON, NULL);
@@ -318,10 +313,14 @@ void dock_redraw(const GRECT *area)
 
 void dock_glass(WORD glass)
 {
+    WORD was = IS_CLEAR;
+
     solid = glass;
     if (win >= 0)
     {
-        wind_set(win, WF_GLASS, glass, BLUR, G_R, (WORD)((G_G << 8) | G_B));
+        if (was != IS_CLEAR)
+            draw(&r);
+        wind_set(win, WF_GLASS, glass, BLUR, (WORD)(GLASS_RGB >> 16), (WORD)GLASS_RGB);
         rings(-1);
     }
 }
@@ -442,7 +441,6 @@ WORD dock_show(const DOCKED *list, WORD n, WORD glass)
         }
         vd_colour(vh, P_NAME, 0x101820);
         vd_colour(vh, P_LIGHT, 0xffffffL);
-        vd_colour(vh, P_SHADE, 0x20282cL);
         there = 1;
         place_show();
     }
