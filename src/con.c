@@ -53,6 +53,7 @@ struct iorec {
     short ibuflow, ibufhi;
 };
 static struct iorec *kbd_iorec;
+static void kbd_hook(void);
 static short last_tail = -1;
 
 void con_init(void)
@@ -61,6 +62,7 @@ void con_init(void)
     short mx, my;
 
     kbd_iorec = (struct iorec *)rom_xbios("ww", 14, 1);
+    kbd_hook();
     /* text size from the Line-A variables */
     __asm__ volatile (".short 0xa000\n\tmove.l %%a0,%0" : "=d"(a) : : "d0", "d1", "d2", "a0", "a1", "a2");
     mx = *(short *)(a - 44);
@@ -425,6 +427,101 @@ void con_nokeys(void (*raw)(void))
     io->ibufhd = io->ibuftl;
 }
 
+/* ---------- bytes from the keyboard that got lost ----------
+ *
+ * The ACIA holds one byte, and the next one comes 1.3 ms later.  When interrupts are
+ * off for longer, one is lost.  If that is the code of a key that goes up, the BIOS
+ * repeats that key for ever.  If it is one of the three that say how the mouse has moved,
+ * the BIOS takes the rest for something else: a movement becomes a key that is pressed
+ * and never let go, or a key that goes up becomes a movement.
+ *
+ * So we stand in front of the BIOS (ikbdsys in Kbdvbase()).  After a loss we throw
+ * away what comes until there is a gap, so that the next byte is the first one of
+ * something, and no key is repeated until another one is pressed.
+ */
+#define KBD_GAP     123                 /* 3.2 ms, in 1/38400 s */
+#define KBD_MOST    24                  /* no gap: the mouse moves all the time */
+
+short kbd_lost;                         /* entry.S looks at it */
+void (*old_ikbdsys)(void);
+static uchar *kbdvbase;                 /* 0x20: ikbdsys, 0x24: in the middle of something */
+static short norepeat, norepeat_tail;
+
+/* the time in 1/38400 s: _hz_200 and how far Timer C is */
+static ulong kbd_time(void)
+{
+    ulong hz = *(volatile ulong *)0x4baL;
+    uchar left = *(volatile uchar *)0xfffffa23L;
+
+    if (*(volatile uchar *)0xfffffa0dL & 0x20) {    /* a tick that nobody has counted yet */
+        hz++;
+        left = *(volatile uchar *)0xfffffa23L;
+    }
+    return hz * 192 + (192 - left);
+}
+
+/* From the ACIA interrupt, when a byte is lost or was a moment ago.  Returns whether the
+ * BIOS may have this one. */
+short kbd_resync(void)
+{
+    static ulong last;
+    static short thrown, in_step;
+    volatile uchar *acia = (volatile uchar *)0xfffffc00L;
+    uchar st = acia[0], c;
+    ulong now;
+
+    if (!(st & 0x80))
+        return 1;                       /* it was the MIDI port */
+    now = kbd_time();
+    if (st & 0x20) {
+        c = acia[2];                    /* the same as before: we know that one */
+        last = now;
+        thrown = in_step = 0;
+        if (!kbd_lost) {
+            kbd_lost = 1;
+            if (kbd_iorec && (*(uchar *)0x484 & 2)) {
+                *(uchar *)0x484 &= ~2;
+                norepeat_tail = kbd_iorec->ibuftl;
+                norepeat = 1;
+            }
+        }
+        return 0;
+    }
+    if (now - last >= KBD_GAP || in_step == 6) {
+        kbd_lost = 0;
+        kbdvbase[0x24] = 0;
+        return 1;
+    }
+    c = acia[2];
+    last = now;
+    /* no gap for a long time: two times three bytes that look like the mouse */
+    if (++thrown >= KBD_MOST) {
+        if (in_step % 3)
+            in_step++;
+        else
+            in_step = (c & 0xfc) == 0xf8 ? in_step + 1 : 0;
+    }
+    return 0;
+}
+
+/* another key: the BIOS may repeat that one */
+static void kbd_repeat(void)
+{
+    if (norepeat && kbd_iorec->ibuftl != norepeat_tail) {
+        norepeat = 0;
+        *(uchar *)0x484 |= 2;
+    }
+}
+
+static void kbd_hook(void)
+{
+    extern void ikbdsys_entry(void);
+
+    kbdvbase = (uchar *)rom_xbios("w", 34);
+    old_ikbdsys = *(void (**)(void))(kbdvbase + 0x20);
+    *(void (**)(void))(kbdvbase + 0x20) = ikbdsys_entry;
+}
+
 /* From the keyboard interrupt, while a TOS workspace is shown: Control-Alternate
  * with a digit or Tab is for the AES, which does not get to see any keys there. */
 void tos_hotkey(void)
@@ -458,6 +555,8 @@ void con_checkkeys(void)
     uchar c;
     short sig = 0;
 
+    if (norepeat)
+        kbd_repeat();
     if (!io || !con_pgrp || (con_sg.sg_flags & T_RAW))
         return;
     tl = io->ibuftl;

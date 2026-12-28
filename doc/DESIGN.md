@@ -165,6 +165,29 @@ is that of the process; `Pgetpid`, U:\PROC, `Pwait` and process groups only know
 
 tests/thrtest.tos and tests/thraes.prg test all that.
 
+### The AES's semaphore
+
+Our AES locks itself for each call, and `Psemaphore` twice for each was a good part of
+what a call costs on 8 MHz. GEMDOS 0x1ff, `spr_semwords(id)` (proc.c), says where the
+words of a semaphore are: owner, held, waiting. While nobody waits the AES takes and
+gives the semaphore itself, with `bset`; as soon as somebody does, it calls the kernel as
+before. What a program holds when it ends is given back in both cases. On MiNT the call
+does not exist, and the AES uses `Psemaphore`.
+
+### Lost keys
+
+The keyboard chip holds one byte, and the next comes 1.28 ms later. Where interrupts are
+off for longer, one is lost, and the ROM then takes the rest of a mouse packet for keys,
+or never sees a key go up and repeats it for ever. `kbd_window()` (entry.S) lets a waiting
+byte in at the places in the scheduler where that happened. If one is lost all the same,
+`kbd_hook()` (con.c) sees it (the overrun bit), throws away what is left of that packet, up
+to the next gap, and switches the repeat off until another key comes.
+
+### Crashes
+
+With DEBUG_LEVEL 1 the log has for each crash the address in the program's text, and up
+to six return addresses from its stack, to look up in the program's symbols.
+
 ### The clock
 
 ST and STE keep the time in the keyboard, with two digits for the year, and the ROM

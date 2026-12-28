@@ -416,6 +416,7 @@ tc_back:
 	movem.l	d0-d7/a0-a6,-(sp)
 	ENTER
 	move.l	a1,-(sp)
+	bsr	SYM(kbd_window)
 	jsr	SYM(timer_tick)
 	addq.l	#4,sp
 	LEAVE
@@ -497,6 +498,43 @@ ikbd_back:
 	jsr	SYM(tos_hotkey)
 	movem.l	(sp)+,d0-d2/a0-a2
 4:	rte
+
+| ikbdsys: the BIOS calls it when the keyboard's ACIA may have a byte.  Has one got lost?
+	.globl	SYM(ikbdsys_entry)
+SYM(ikbdsys_entry):
+	tst.w	SYM(kbd_lost)
+	bne.s	1f
+	btst	#5,0xfffffc00.w
+	bne.s	1f
+	move.l	SYM(old_ikbdsys),-(sp)
+	rts
+1:	movem.l	d0-d2/a0-a2,-(sp)
+	jsr	SYM(kbd_resync)
+	tst.w	d0
+	movem.l	(sp)+,d0-d2/a0-a2
+	beq.s	2f
+	move.l	SYM(old_ikbdsys),-(sp)
+2:	rts
+
+| kbd_window(): a byte from the keyboard or MIDI waits, and we are at IPL 6 or 7: let it in, but no
+| timer tick.  Only where nothing is half done that an interrupt from there looks at.
+	.globl	SYM(kbd_window)
+SYM(kbd_window):
+	btst	#4,0xfffffa01.w
+	bne.s	2f
+	move.w	sr,-(sp)
+	or.w	#0x0700,sr
+	move.b	0xfffffa15.w,d0
+	bclr	#5,0xfffffa15.w			| Timer C keeps for later
+	move.w	#0x2500,sr
+	nop
+	nop
+	or.w	#0x0700,sr
+	btst	#5,d0
+	beq.s	1f
+	bset	#5,0xfffffa15.w
+1:	move.w	(sp)+,sr
+2:	rts
 
 | the same for a program in a TOS workspace that has its own handler
 SYM(own_ikbd_entry):

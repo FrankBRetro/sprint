@@ -980,11 +980,21 @@ long s_alert(const char *msg)
 /* ---------- Psemaphore ---------- */
 
 #define NSEM 32
+/*
+ * w: 0x1ff tells an AES where that is, which locks itself twice for each call.  As long
+ * as nobody waits it does that without us: it sets the top bit of 'held' (bset, which
+ * nothing can interrupt) and then the owner, and the other way round.
+ */
 static struct sem {
     long id;
-    struct proc *owner;
+    struct semwords {
+        short owner;            /* its pid, or -1 */
+        uchar held, spare;      /* 0x80 */
+        short waiting;          /* how many */
+    } w;
     short used;
 } sems[NSEM];
+#define MINE(s)     ((s)->w.held && (s)->w.owner == curproc->pid)
 
 static struct sem *sem_find(long id)
 {
@@ -1007,9 +1017,14 @@ static void sem_pass_on(struct sem *s)
         if (p->wchan == s && p->state == S_WAIT &&
             (!next || (long)(p->semturn - next->semturn) < 0))
             next = p;
-    s->owner = next;
-    if (next)
+    if (next) {
+        s->w.owner = next->pid;
+        s->w.held = 0x80;
         wakeup_proc(next);
+    } else {
+        s->w.owner = -1;
+        s->w.held = 0;
+    }
 }
 
 long p_semaphore(short mode, long id, long timeout)
@@ -1028,14 +1043,17 @@ long p_semaphore(short mode, long id, long timeout)
         if (i == NSEM) { r = ENSMEM; break; }
         sems[i].used = 1;
         sems[i].id = id;
-        sems[i].owner = curproc;
+        sems[i].w.owner = curproc->pid;
+        sems[i].w.held = 0x80;
+        sems[i].w.waiting = 0;
         break;
     case 1:                                         /* destroy */
         s = sem_find(id);
         if (!s) { r = ERANGE; break; }
-        if (s->owner && s->owner != curproc) { r = EACCDN; break; }
+        if (s->w.held && !MINE(s)) { r = EACCDN; break; }
         s->used = 0;
-        s->owner = NULL;
+        s->w.held = 0;
+        s->w.owner = -1;
         wakeup(s);
         break;
     case 2:                                         /* get */
@@ -1044,17 +1062,21 @@ long p_semaphore(short mode, long id, long timeout)
             if (!s) { r = ERANGE; break; }
             /* already ours: ERROR, not EACCDN (Compendium 2.113).  The
              * EmuTOS AES counts its nested locks by it */
-            if (s->owner == curproc) { r = ERROR; break; }
-            if (!s->owner) {
-                s->owner = curproc;
+            if (MINE(s)) { r = ERROR; break; }
+            if (!s->w.held) {
+                s->w.held = 0x80;
+                s->w.owner = curproc->pid;
                 r = E_OK;
                 break;
             }
             if (timeout == 0) { r = EACCDN; break; }
             curproc->semturn = ++turn;
+            s->w.waiting++;
             if (timeout < 0) {
                 long e = sleep(s, S_WAIT);
-                if (s->used && s->id == id && s->owner == curproc) {
+
+                s->w.waiting--;
+                if (s->used && s->id == id && MINE(s)) {
                     r = E_OK;                   /* sem_pass_on() */
                     break;
                 }
@@ -1066,7 +1088,9 @@ long p_semaphore(short mode, long id, long timeout)
                 }
             } else {
                 long e = sleep_timeout(s, MS2TICKS(timeout));
-                if (s->used && s->id == id && s->owner == curproc) {
+
+                s->w.waiting--;
+                if (s->used && s->id == id && MINE(s)) {
                     r = E_OK;
                     break;
                 }
@@ -1080,7 +1104,12 @@ long p_semaphore(short mode, long id, long timeout)
     case 3:                                         /* release */
         s = sem_find(id);
         if (!s) { r = ERANGE; break; }
-        if (s->owner != curproc) { r = EACCDN; break; }
+        if (!MINE(s)) {
+            r = EACCDN;
+            if (!s->w.held && s->w.waiting)     /* given back without us, just as somebody came */
+                sem_pass_on(s);
+            break;
+        }
         sem_pass_on(s);
         break;
     default:
@@ -1090,12 +1119,20 @@ long p_semaphore(short mode, long id, long timeout)
     return r;
 }
 
+/* 0x1ff: where the words of a semaphore are */
+long spr_semwords(long id)
+{
+    struct sem *s = sem_find(id);
+
+    return s ? (long)&s->w : ERANGE;
+}
+
 void sem_release_all(struct proc *p)
 {
     short i;
     ushort sr = spl7();
     for (i = 0; i < NSEM; i++) {
-        if (sems[i].used && sems[i].owner == p) {
+        if (sems[i].used && sems[i].w.held && sems[i].w.owner == p->pid) {
             sem_pass_on(&sems[i]);
         }
     }

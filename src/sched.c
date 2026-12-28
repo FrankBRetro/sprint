@@ -51,6 +51,16 @@ static struct proc *rq_head, *rq_tail;
 short idling;
 ulong cpu0_user, cpu0_sys;               /* ticks */
 static short ntimeouts;
+/* when the clock has to look at the timeouts and alarms again: not at each tick */
+static short due_any;
+static ulong due_at;
+
+void timeout_due(ulong when)
+{
+    if (!due_any || (long)(when - due_at) < 0)
+        due_at = when;
+    due_any = 1;
+}
 static short keytick;
 static short vectick;
 extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
@@ -167,24 +177,36 @@ static void rq_remove(struct proc *p)
  * that keep waking each other, by handing on the lock of the AES for example,
  * would leave out all behind them for as long as they go on.  So every 20 ms
  * the one that has waited longest has its turn, if that is 60 ms or more.
+ * Those with nice 20 only want to run when nobody else does.  With 30 of them
+ * one has always waited longest, and nobody got to do anything else: all of them
+ * together get one turn in a second.
  * At spl7.
  */
 #define RQ_LOOK  4      /* ticks */
 #define RQ_LONG  12
+#define RQ_IDLE  200
 
 static struct proc *rq_longest(void)
 {
-    static ulong looked;
-    struct proc *p, *q;
+    static ulong looked, idle_ran;
+    struct proc *p, *q, *lazy = NULL;
 
     if (!rq_head || ticks - looked < RQ_LOOK)
         return NULL;
     looked = ticks;
-    for (p = q = rq_head; p; p = p->qnext)
-        if ((long)(p->ready_at - q->ready_at) < 0)
+    for (q = NULL, p = rq_head; p; p = p->qnext)
+        if (rank(p) == RANK_IDLE) {
+            if (!lazy || (long)(p->ready_at - lazy->ready_at) < 0)
+                lazy = p;
+        } else if (!q || (long)(p->ready_at - q->ready_at) < 0) {
             q = p;
-    if (ticks - q->ready_at < RQ_LONG)
+        }
+    if (lazy && ticks - idle_ran >= RQ_IDLE && ticks - lazy->ready_at >= RQ_LONG)
+        q = lazy;
+    if (!q || ticks - q->ready_at < RQ_LONG)
         return NULL;
+    if (q == lazy)
+        idle_ran = ticks;
     rq_remove(q);
     return q;
 }
@@ -294,6 +316,7 @@ void schedule(void)
     ushort sr = spl7();
     struct proc *old = curproc, *new;
 
+    kbd_window();
     need_resched = 0;
     if (old->state == S_RUN) {
         if (old->slice <= 0)
@@ -336,6 +359,7 @@ void schedule(void)
             if (new->logbase)
                 V_BAS_AD = new->logbase;
         }
+        kbd_window();
         switch_to(old, new);
         /* we are 'old' again, resumed by someone else's schedule() */
         if (curproc->tk->nmem) {
@@ -377,6 +401,7 @@ long sleep_timeout(void *chan, long tmo)
     ushort sr = spl7();
 
     curproc->tmo_when = ticks + (tmo > 0 ? tmo : 1);
+    timeout_due(curproc->tmo_when);
     curproc->timed_out = 0;
     ntimeouts++;
     r = sleep(chan, S_WAIT);
@@ -395,6 +420,7 @@ void pause_tick(void)
     ushort sr = spl7();
 
     curproc->tmo_when = ticks + 1;
+    timeout_due(curproc->tmo_when);
     curproc->timed_out = 0;
     ntimeouts++;
     sleep(&proclist, S_IOWAIT);
@@ -1457,9 +1483,10 @@ void timer_tick(struct tframe *tf)
     }
 
 
-    /* timeouts and alarms: cheap scan, MAXPROC is small */
-    for (p = proclist; p; p = p->gnext) {
-        if (ntimeouts && p->tmo_when && (long)(ticks - p->tmo_when) >= 0) {
+    /* timeouts and alarms */
+    if (due_any && (long)(ticks - due_at) >= 0)
+      for (due_any = 0, p = proclist; p; p = p->gnext) {
+        if (p->tmo_when && (long)(ticks - p->tmo_when) >= 0) {
             p->tmo_when = 0;
             p->timed_out = 1;
             ntimeouts--;
@@ -1469,6 +1496,10 @@ void timer_tick(struct tframe *tf)
             p->alarm = 0;
             post_sig(p, SIGALRM);
         }
+        if (p->tmo_when)
+            timeout_due(p->tmo_when);
+        if (p->alarm)
+            timeout_due(p->alarm);
     }
 
     if (vs_tosfront) {
@@ -1499,6 +1530,7 @@ void timer_tick(struct tframe *tf)
     if (!idling && curproc->state == S_RUN && --curproc->slice <= 0)
         need_resched = 1;
 
+    kbd_window();
     preempt_check(tf);
 
     /* a signal may be waiting for a CPU bound user process */

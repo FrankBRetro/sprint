@@ -461,6 +461,8 @@ long t_alarm(long secs)
         curproc->alarm = secs ? (long)(ticks + secs * HZ) : 0;
     if (curproc->alarm == 0 && secs > 0)
         curproc->alarm = 1;
+    if (curproc->alarm)
+        timeout_due(curproc->alarm);
     spl(sr);
     return left;
 }
@@ -517,6 +519,34 @@ long nmi_stop(ushort sr, ulong pc)
     return 0;
 }
 
+/*
+ * For the log, so that a crash can be found in the program's source: where it is in
+ * the program's text, and what looks like return addresses on its stack.
+ */
+static void crash_note(struct proc *p, struct tframe *tf)
+{
+    ulong t = (ulong)p->tk->base->p_tbase, e = t + p->tk->base->p_tlen;
+    ulong sp, v, r[6];
+    short n = 0, i;
+
+    if (tf->sr & SR_SUPER)
+        return;
+    sp = get_usp();
+    sp &= ~1UL;
+    for (i = 0; i < 6; i++)
+        r[i] = 0;
+    for (i = 0; i < 200 && n < 6 && mem_find(p, sp, NULL) && mem_find(p, sp + 3, NULL); i++, sp += 2) {
+        v = *(ulong *)sp;
+        if (v > t && v < e && !(v & 1)
+            && ((*(ushort *)(v - 2) & 0xff00) == 0x6100 || (*(ushort *)(v - 2) & 0xffc0) == 0x4e80
+                || *(ushort *)(v - 4) == 0x6100 || (*(ushort *)(v - 4) & 0xffc0) == 0x4e80
+                || *(ushort *)(v - 6) == 0x4eb9 || *(ushort *)(v - 6) == 0x61ff))
+            r[n++] = v - t;
+    }
+    kdebug(1, "  text %lx, crash at text+%lx, called from +%lx +%lx +%lx +%lx +%lx +%lx",
+           t, tf->pc - t, r[0], r[1], r[2], r[3], r[4], r[5]);
+}
+
 /* A CPU exception in user mode, or what super_fault() says. */
 void exception_signal(short vec, struct tframe *tf)
 {
@@ -547,6 +577,7 @@ void exception_signal(short vec, struct tframe *tf)
                p->pid, p->name, vec <= 8 ? names[vec] : "exception",
                tf->pc, tf->sr, super_count);
     }
+    crash_note(p, tf);
     /* a blocked or ignored fault would just fault again */
     if (vec == 31 || (tf->sr & SR_SUPER) || p->tk->sa[sig].handler == SIG_IGN || (p->sigmask & (1UL << sig)) ||
         p->tk->sa[sig].handler == SIG_DFL)

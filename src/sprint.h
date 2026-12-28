@@ -500,6 +500,8 @@ INLINE void icache_flush(void)
 
 /* ---------- spl / atomic ---------- */
 
+void kbd_window(void);          /* entry.S: a byte from the keyboard, now */
+
 INLINE ushort spl7(void)
 {
     ushort sr;
@@ -598,6 +600,7 @@ void  timer_tick(struct tframe *tf);
 long  s_yield(void);
 void  preempt_check(struct tframe *tf);
 void  add_timeout(struct proc *p, long when);
+void  timeout_due(ulong when);
 extern void *select_chan;
 void  select_wake(void *key);     /* NULL: every Fselect sleeper */
 short pipe_selkeys(struct fdesc *f, void **keys);
@@ -638,6 +641,7 @@ long  p_termres(long keep, short code);
 long  p_semaphore(short mode, long id, long timeout);
 long  p_msg(short mode, long mbox, long *msg);
 void  sem_release_all(struct proc *p);
+long  spr_semwords(long id);
 long  s_ysconf(short n);
 long  s_hutdown(long how);
 short xfs_any(void);
