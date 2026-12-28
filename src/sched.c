@@ -970,7 +970,9 @@ static void video_repair(struct proc *p, const long *was)
      * resolution of that, and here we would be in the middle of it */
     if (!was[0] || p->intos)
         return;
-    if (screens) {
+    /* It began while there were several, and the last of the others has gone before it was all
+     * cleared up: 'was' is about that one, and the first one is shown, as the AES has it */
+    if ((screens || p->several) && vs_front) {
         if (vs_front->tos)
             return;                     /* its program may do that */
         phys = log = vs_front->base;

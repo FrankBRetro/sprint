@@ -405,6 +405,7 @@ struct proc {
     long logbase;                /* its _v_bas_ad, and                   */
     struct vscreen *vs;          /* ... its workspace, see spr_vscreen() */
     short intos;                 /* it began in a TOS workspace: see video_repair() */
+    short several;               /* it began while there were several workspaces: same place */
     struct vscreen *tosvs;       /* a program of a TOS workspace */
     ulong starting;              /* tick it was loaded, 0 once it has    */
                                  /* given back what it does not need     */

@@ -339,6 +339,19 @@ static void place_show(void)
 
 /* ---- the window ---- */
 
+/* a program has this workspace for itself (WF_TAB + 32): the dock waits in the menu bar */
+static WORD covered(void)
+{
+    WORD top[4], tab[4];
+
+    tab[0] = 0;
+    if (wind_get(0, WF_TOP, (GRECT *)top) && (top[0] > 0))
+        wind_get(top[0], WF_TAB, (GRECT *)tab);
+
+    return tab[0] & 32;
+}
+
+
 static void open_it(WORD genie)
 {
     GRECT desk, from;
@@ -426,7 +439,7 @@ WORD dock_show(const DOCKED *list, WORD n, WORD glass)
     }
     if (win >= 0)
         close_it(0);
-    if (!state.folded)
+    if (!state.folded && !covered())
         open_it(0);
 
     return 1;

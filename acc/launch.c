@@ -2468,10 +2468,10 @@ static void look_around(void)
 }
 
 #ifdef MAC
-/* below the groups: all workspaces in a panel, and the two meters */
-#define EXTRAS  3
-static const char *const extra_name[EXTRAS] = { "Workspaces", "Pulse", "GPU Pulse" };
-static const char *const extra_file[EXTRAS] = { "GROUPS\\WORKSPAC", "PULSE", "GPUPULSE" };
+/* below the groups: all workspaces in a panel, and the two meters, and Dasher */
+#define EXTRAS  4
+static const char *const extra_name[EXTRAS] = { "Workspaces", "Pulse", "GPU Pulse", "Dasher" };
+static const char *const extra_file[EXTRAS] = { "GROUPS\\WORKSPAC", "PULSE", "GPUPULSE", "DASHER" };
 static WORD groups_there;               /* in the dock, before these */
 
 static const char *extra_svg(WORD n)
@@ -2503,10 +2503,10 @@ static const char *extra_svg(WORD n)
 /* a meter is started, or ended if it is there */
 static void extra(WORD n, WORD i)
 {
-    static const char *const app[EXTRAS] = { "", "PULSE   ", "GPUPULSE" };
+    static const char *const app[EXTRAS] = { "", "PULSE   ", "GPUPULSE", "" };
     GRECT r;
     WORD id, msg[8];
-    char path[20];
+    char path[40];
 
     if (n == 0)
     {
@@ -2515,7 +2515,7 @@ static void extra(WORD n, WORD i)
         return;
     }
     aes_ain[0] = (void *)app[n];
-    id = aes(13, 0, 1, 1);              /* appl_find() */
+    id = (n == 3) ? -1 : aes(13, 0, 1, 1);      /* appl_find(); Dasher itself goes to where it is already */
     if (id >= 0)
     {
         memset(msg, 0, sizeof(msg));
@@ -2530,6 +2530,8 @@ static void extra(WORD n, WORD i)
     }
     strcpy(path, "C:\\");
     path[0] = inf_name[0];
+    if (n == 3)
+        strcat(path, "APPS\\DASHER\\");
     strcat(path, extra_file[n]);
     strcat(path, ".APP");
     shel_write(1, 1, 1, path, "");

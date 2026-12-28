@@ -118,6 +118,7 @@ static struct proc *make_proc(struct task *tk)
     p->midiin = p->midiout = 3;
     p->start_tick = ticks;
     p->vecs = tk ? NULL : vecs_get();     /* or NULL */
+    p->several = screens;
     sr = spl7();
     p->tgid = p->pid = new_pid();
     p->gnext = proclist;
