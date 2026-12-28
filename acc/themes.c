@@ -4,7 +4,7 @@
  *
  * themes.c - THEMES.CPX: how the title bars of windows look, on SpriNTtoMac, where
  * windows are layers (AIS_THEME of our AES), and whether windows are dragged as they
- * are (AIS_OPAQUE).  How much one sees through menus and dialogs is in SCREENS.CPX.
+ * are (AIS_OPAQUE).  A workspace can have a theme of its own (WSO_THEME).  How much one sees through menus and dialogs is in SCREENS.CPX.
  */
 #include "kit.h"
 
@@ -13,6 +13,7 @@
 #define AIS_FLY     9
 #define AIS_THEME   7
 #define AIS_LETTERS 17
+#define WSO_THEME   19          /* 0: as the others, n: theme n - 1; 0xfe reads the one of the others */
 #define N_THEMES    10
 #define N_FONTS     3
 
@@ -28,11 +29,12 @@ K_FITS(SETTINGS);
 
 extern SETTINGS saved;          /* the start of DATA: see cpxstart.S */
 static SETTINGS now, before;
+static WORD here, here_before;  /* WSO_THEME: this workspace's own; not saved, as it goes with that */
 
 enum
 {
     ROOT,
-    T_THEME, B_THEME, T_FONT, B_FONT, B_OPAQUE, B_FLY, T_1, T_2, T_3, SAVE, OK, CANCEL,
+    T_THEME, B_THEME, B_HERE, T_FONT, B_FONT, B_OPAQUE, B_FLY, T_1, T_2, SAVE, OK, CANCEL,
     NOBJ
 };
 
@@ -60,22 +62,24 @@ static void build(void)
     k_obj(tree, T_THEME, ROOT, G_STRING, 0, "Title bars:", 8, 14, 88, 16);
     k_text(&ted, name);
     k_popbutton(tree, B_THEME, &ted, 104, 12, 128);
-    k_obj(tree, T_FONT, ROOT, G_STRING, 0, "Letters:", 8, 38, 88, 16);
+    k_obj(tree, B_HERE, ROOT, G_BUTTON, SELECTABLE, "Only in this workspace", 8, 34, 240, 16);
+    k_obj(tree, T_FONT, ROOT, G_STRING, 0, "Letters:", 8, 58, 88, 16);
     k_text(&ted2, fname);
-    k_popbutton(tree, B_FONT, &ted2, 104, 36, 128);
-    k_obj(tree, B_OPAQUE, ROOT, G_BUTTON, SELECTABLE, "Drag windows as they are", 8, 62, 240, 16);
-    k_obj(tree, B_FLY, ROOT, G_BUTTON, SELECTABLE, "Hide and show them in motion", 8, 82, 240, 16);
-    k_obj(tree, T_1, ROOT, G_STRING, 0, "A program can have a theme", 8, 102, 208, 14);
-    k_obj(tree, T_2, ROOT, G_STRING, 0, "of its own.  How solid menus", 8, 115, 224, 14);
-    k_obj(tree, T_3, ROOT, G_STRING, 0, "and dialogs are: Screens.", 8, 128, 200, 14);
+    k_popbutton(tree, B_FONT, &ted2, 104, 56, 128);
+    k_obj(tree, B_OPAQUE, ROOT, G_BUTTON, SELECTABLE, "Drag windows as they are", 8, 80, 240, 16);
+    k_obj(tree, B_FLY, ROOT, G_BUTTON, SELECTABLE, "Hide and show them in motion", 8, 98, 240, 16);
+    k_obj(tree, T_1, ROOT, G_STRING, 0, "How solid menus and dialogs", 8, 118, 224, 14);
+    k_obj(tree, T_2, ROOT, G_STRING, 0, "are: Screens.", 8, 131, 200, 14);
     k_buttons(tree, SAVE);
 }
 
 
 static WORD read_system(SETTINGS *s)
 {
-    WORD v = setting(AIS_THEME, 0xff);
+    WORD v = ws_call(WSO_THEME, 0xfe);
 
+    if ((v & 0xff00) != 0x100)          /* an older AES */
+        v = setting(AIS_THEME, 0xff);
     if (((v & 0xff00) != 0x100) || !ws_call(7, 0xff))
         return 0;
     s->magic = MAGIC;
@@ -114,12 +118,19 @@ static void other(WORD o)
 
     if (o == B_THEME)
     {
-        i = k_popup(tree, B_THEME, themes, N_THEMES, now.theme);
-        if ((i < 0) || (i == now.theme))
+        i = k_popup(tree, B_THEME, themes, N_THEMES, here ? here - 1 : now.theme);
+        if (i < 0)
             return;
-        now.theme = i;
         k_label(name, themes[i]);
         k_redraw(tree, B_THEME);
+        if (tree[B_HERE].ob_state & SELECTED)
+            here = i + 1;
+        else
+        {
+            here = 0;
+            now.theme = i;
+        }
+        ws_call(WSO_THEME, here);
         set_system(&now);
     }
     if ((o == B_FONT) && now.letters)
@@ -139,8 +150,19 @@ static WORD ok(void)
 {
     now.opaque = tree[B_OPAQUE].ob_state & SELECTED;
     now.fly = tree[B_FLY].ob_state & SELECTED;
+    if (!(tree[B_HERE].ob_state & SELECTED))
+        here = 0;                       /* as the others again */
+    else if (!here)
+        here = now.theme + 1;           /* it keeps this one when the others get another */
+    ws_call(WSO_THEME, here);
     set_system(&now);
     before = now;
+    here_before = here;
+    if (!here)
+    {
+        k_label(name, themes[now.theme < N_THEMES ? now.theme : 0]);
+        k_redraw(tree, B_THEME);
+    }
 
     return 1;
 }
@@ -148,6 +170,7 @@ static WORD ok(void)
 
 static void cancel(void)
 {
+    ws_call(WSO_THEME, here_before);
     set_system(&before);
 }
 
@@ -156,6 +179,7 @@ static void cancel(void)
 static const char *const hints[NOBJ] =
 {
     [B_THEME] = "Like which other system",
+    [B_HERE] = "The others keep theirs",
     [B_FONT] = "Of menus, dialogs, MShell",
     [B_OPAQUE] = "Not only their outline",
     [B_FLY] = "They sink and rise",
@@ -172,7 +196,10 @@ static int call(GRECT *work)
         return 0;
     }
     before = now;
-    k_label(name, themes[now.theme < N_THEMES ? now.theme : 0]);
+    here = ws_call(WSO_THEME, 0xff);
+    here = here_before = ((here & 0xff00) == 0x100) ? here & 0xff : 0;
+    k_state(tree, B_HERE, here);
+    k_label(name, themes[here ? here - 1 : now.theme < N_THEMES ? now.theme : 0]);
     k_label(fname, fonts[now.letters ? now.letters - 1 : 0]);
     if (!now.letters)
         tree[B_FONT].ob_state |= DISABLED;
