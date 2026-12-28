@@ -31,6 +31,9 @@
 #define G_B         0xfa
 #define GLASS_RGB   (((long)G_R << 16) | ((long)G_G << 8) | G_B)
 #define P_NAME      16
+#define P_LIGHT     17                  /* the names if one sees more of what is below than of the glass ... */
+#define P_SHADE      18                  /* ... with a shadow below them */
+#define CLEAR       45
 
 static struct
 {
@@ -297,7 +300,11 @@ static void draw(const GRECT *area)
         while (n && ((w = vd_width(vh, name)) > cell_w - 2))
             name[--n] = '\0';
         w = vd_width(vh, name);
-        vd_text(vh, r.g_x + x + (icon - w) / 2, r.g_y + y + icon + 2, P_NAME, name);
+        x += r.g_x + (icon - w) / 2;
+        y += r.g_y + icon + 2;
+        if (solid <= CLEAR)
+            vd_text(vh, x, y + 1, P_SHADE, name);
+        vd_text(vh, x, y, (solid <= CLEAR) ? P_LIGHT : P_NAME, name);
     }
     vd_clip(vh, NULL);
     graf_mouse(M_ON, NULL);
@@ -434,6 +441,8 @@ WORD dock_show(const DOCKED *list, WORD n, WORD glass)
             return 0;
         }
         vd_colour(vh, P_NAME, 0x101820);
+        vd_colour(vh, P_LIGHT, 0xffffffL);
+        vd_colour(vh, P_SHADE, 0x20282cL);
         there = 1;
         place_show();
     }

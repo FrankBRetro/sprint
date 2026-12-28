@@ -104,7 +104,8 @@ static GRECT desk;
 
 #ifdef MAC
 #include "dock.h"
-#define CLEARER(solid) (((solid) == 100) ? 100 : (solid) * 3 / 4)      /* one sees through our windows a little better */
+#define CLEARER(solid) (((solid) == 100) ? 100 : (solid) * 3 / 5)      /* one sees through our windows better ... */
+#define DOCK_SOLID(solid) (((solid) == 100) ? 100 : (solid) * 2 / 5)   /* ... and through the dock most of all */
 #define MS_DOCK     0x575f      /* to a desktop: there is a dock with the groups, or not any more */
 #else
 #define dock_there() 0
@@ -2565,7 +2566,7 @@ static void dock_groups(void)
             i++;
     }
     solid = space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL);
-    ws_call(WSO_LAUNCHER, dock_show(list, i, CLEARER((solid & 0x100) ? solid & 0xff : 70)) ? 5 : 6);
+    ws_call(WSO_LAUNCHER, dock_show(list, i, DOCK_SOLID((solid & 0x100) ? solid & 0xff : 70)) ? 5 : 6);
     if (has_desk && (was != dock_there()))
     {
         aes_ain[0] = "EMUDESK ";
@@ -3321,7 +3322,7 @@ static void message(WORD *msg)
 #ifdef MAC
         seen = here ? space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL) : 0;
         if (dock_there() && (seen & 0x100))
-            dock_glass(CLEARER(seen & 0xff));
+            dock_glass(DOCK_SOLID(seen & 0xff));
         break;
     case 0x5754:                        /* BAR_CLICK */
         while (held())
