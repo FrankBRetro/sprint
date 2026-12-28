@@ -45,7 +45,7 @@
  *    program as its arguments (install it as the application for .TOS
  *    and .TTP, or point the TOSRUN environment variable at it): if
  *    another SprWin is running, the program is handed to that one
- *  - Alternate-O run, Alternate-W close window, Alternate-Tab next
+ *  - Alternate-O run, Alternate-W close window, Control-Tab next
  *    window, Alternate-C console capture, Alternate-Q quit
  *  - 200 lines of scrollback per window (arrows / slider)
  *  - a text instead of a program: it is shown in a window, its lines wrapped
@@ -250,7 +250,7 @@ static void build_menu(void)
         "---------------------------", "  Close window       Alt-W ",
         "  Quit               Alt-Q "
     };
-    static char cycle_text[] = "  Cycle windows      Alt-Tab ";
+    static char cycle_text[] = "  Cycle windows     Ctrl-Tab ";
     static char sep_text[] =   "-----------------------------";
     static char sep3_text[] =  "-------------------------";
     static char glass_text[NGLASS][26];
@@ -1729,12 +1729,15 @@ int main(int argc, char **argv)
         }
         if (ev & MU_KEYBD) {
             short scan = (key >> 8) & 0xff;
+            if (scan == 0x0f && (ks & (K_ALT | K_CTRL))) { /* with Alternate the AES may take it: the next program */
+                cycle_windows();
+                continue;
+            }
             if (ks & K_ALT) {
                 if (scan == 0x18) ask_and_run(0);
                 else if (scan == 0x11) close_top();
                 else if (scan == 0x10) ask_quit();
                 else if (scan == 0x2e) toggle_capture();
-                else if (scan == 0x0f) cycle_windows();
             } else {
                 struct win *w = find_win(top_handle());
                 if (w)

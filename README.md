@@ -130,7 +130,7 @@ on the programs in a folder.  By hand:
 * **File ▸ Run program…** (Alt‑O) — pick a TOS program; it runs in a new
   VT52 window (80×25 to start with) with 200 lines of scrollback.
 * **File ▸ Run with arguments…** — the same, asking for a command line.
-* **Window ▸ Cycle windows** (Alt‑Tab) and a list of the open windows to
+* **Window ▸ Cycle windows** (Ctrl‑Tab) and a list of the open windows to
   bring to the top.  Run as many programs at once as the AES has windows.
 * Windows can be sized and fulled.  The terminal takes the new number of
   rows and columns (the text is kept, and a taller window takes lines back

@@ -1,0 +1,14 @@
+project "Staple-y"
+version "1.0"
+type c
+forms 1
+multitask 1
+file "STAPLEY.C"
+file "ACT.C"
+file "ART.S"
+file "MAIN.FRM"
+menu "Tour"
+ item "Start or stop\t^S" click=go
+ item "Only say hello\t^H" click=alone
+ line
+ item "Quit\t^Q" click=app_quit
