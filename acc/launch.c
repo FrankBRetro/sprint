@@ -42,6 +42,11 @@
 #define WSO_SMALL   13
 #define WSO_LAUNCHER 15
 #define WSO_DOCUMENT 16
+#define WSO_WALL    21
+#define WSO_STAGE   22
+#define WSO_VIEW    23
+#define WSO_SHOW    1
+#define MS_PICTURE  0x5760      /* word 5: this workspace has another picture behind it */
 #define WSO_BEST    17
 #define WSO_SETTING 5           /* (which << 8) | value, or | 0xff to read it: 0x100 | value */
 #define  AIS_LAYERS 3
@@ -1424,6 +1429,11 @@ static WORD start(PROGRAM *g, const char *doc)
         }
         space_call(WSO_NEXT, n, NULL, NULL);
     }
+#ifdef MAC
+    /* the dock lies over an ST's screen: there */
+    if (here && (g->where == HERE) && ((n = space_call(WSO_STAGE, 0, NULL, NULL)) > 0))
+        space_call(WSO_NEXT, n, NULL, NULL);
+#endif
     if (here && (g->how & SP_COARSE))
         space_call(WSO_FINE, 0, NULL, NULL);
     memset(x, 0, sizeof(x));
@@ -2018,7 +2028,7 @@ static void wall_get(void)
     static char name[64], other[64];
     const char *p;
     long nf, n = -1, i, count;
-    WORD kind = 2, how = 3;
+    WORD kind = 2, how = 3, own;
 
     if (!here || (planes < 16))
         return;
@@ -2040,6 +2050,15 @@ static void wall_get(void)
             copy(name, p, 63);
             break;
         }
+    other[0] = '\0';
+    own = space_call(WSO_WALL, 0, other, NULL) & 0xff;
+    if (other[0])                       /* this workspace has one of its own */
+    {
+        copy(name, other, 63);
+        kind = 2;
+    }
+    else if (own > 1)
+        how |= own << 8;                /* the Mac takes another one for each */
     if (!kind)
         return;
     if (kind == 2)                      /* this one */
@@ -2364,6 +2383,9 @@ static void open_group(WINDOW *w)
         form_alert(1, "[1][There are no more windows.][ OK ]");
         return;
     }
+#ifdef MAC
+    wind_set(w->win, 0x5755 /* WF_TAB */, 16, 0, 0, 0);         /* also over an ST's screen */
+#endif
     show_menu(1);
     wind_name(w->win, w->name);
     glass(w);
@@ -2446,10 +2468,77 @@ static void look_around(void)
 }
 
 #ifdef MAC
+/* below the groups: all workspaces in a panel, and the two meters */
+#define EXTRAS  3
+static const char *const extra_name[EXTRAS] = { "Workspaces", "Pulse", "GPU Pulse" };
+static const char *const extra_file[EXTRAS] = { "GROUPS\\WORKSPAC", "PULSE", "GPUPULSE" };
+static WORD groups_there;               /* in the dock, before these */
+
+static const char *extra_svg(WORD n)
+{
+    static char *text[EXTRAS];
+    char path[40];
+    long len;
+    WORD h;
+
+    if (text[n])
+        return text[n];
+    strcpy(path, "C:\\ICONS\\");
+    path[0] = inf_name[0];
+    strcat(path, extra_file[n]);
+    strcat(path, ".SVG");
+    h = (WORD)Fopen(path, 0);
+    if (h < 0)
+        return NULL;
+    len = Fseek(0L, h, 2);
+    Fseek(0L, h, 0);
+    text[n] = ((len > 0) && (len < 30000L)) ? Malloc(len + 1) : NULL;
+    if (text[n])
+        text[n][Fread(h, len, text[n]) == len ? len : 0] = '\0';
+    Fclose(h);
+
+    return text[n];
+}
+
+/* a meter is started, or ended if it is there */
+static void extra(WORD n, WORD i)
+{
+    static const char *const app[EXTRAS] = { "", "PULSE   ", "GPUPULSE" };
+    GRECT r;
+    WORD id, msg[8];
+    char path[20];
+
+    if (n == 0)
+    {
+        if (dock_spot(i, &r))
+            space_call(WSO_VIEW, 0, (char *)&r, NULL);
+        return;
+    }
+    aes_ain[0] = (void *)app[n];
+    id = aes(13, 0, 1, 1);              /* appl_find() */
+    if (id >= 0)
+    {
+        memset(msg, 0, sizeof(msg));
+        msg[0] = 50;                    /* AP_TERM */
+        msg[1] = ap_id;
+        msg[5] = 50;
+        aes_in[0] = id;
+        aes_in[1] = 16;
+        aes_ain[0] = msg;
+        aes(12, 2, 1, 1);
+        return;
+    }
+    strcpy(path, "C:\\");
+    path[0] = inf_name[0];
+    strcat(path, extra_file[n]);
+    strcat(path, ".APP");
+    shel_write(1, 1, 1, path, "");
+}
+
 /* the groups in the dock, where windows are layers; a desktop then does without them */
 static void dock_groups(void)
 {
-    static DOCKED list[GROUPS + 1];
+    static DOCKED list[GROUPS + 1 + EXTRAS];
     WORD i, k, was = dock_there(), solid, msg[8];
 
     icons_open();
@@ -2465,6 +2554,14 @@ static void dock_groups(void)
                 list[i].svg = (const char *)svg_pair[2 * k + 1];
     }
     icons_close();
+    groups_there = i;
+    for (k = 0; (k < EXTRAS) && (i < DOCK_MOST); k++)
+    {
+        list[i].name = extra_name[k];
+        list[i].svg = extra_svg(k);
+        if (list[i].svg)
+            i++;
+    }
     solid = space_call(WSO_SETTING, (AIS_DESK << 8) | 0xff, NULL, NULL);
     ws_call(WSO_LAUNCHER, dock_show(list, i, CLEARER((solid & 0x100) ? solid & 0xff : 70)) ? 5 : 6);
     if (has_desk && (was != dock_there()))
@@ -3131,6 +3228,14 @@ static void message(WORD *msg)
         if (!is_app || here)
             has_desk = msg[6];
         name[0] = '\0';
+#ifdef MAC
+        if (msg[7] == 2)                /* over an ST's screen: only the dock */
+        {
+            show_all();
+            dock_unfold();
+            break;
+        }
+#endif
         if (msg[7])
             space_call(WSO_LAUNCHER, 4, name, NULL);
         show_all();
@@ -3194,6 +3299,16 @@ static void message(WORD *msg)
             }
         }
         break;
+#ifdef MAC
+    case MS_PICTURE:
+        if ((msg[5] == me) && !has_desk)
+        {
+            wall_free();
+            back_set(1);
+            back_draw(NULL);
+        }
+        break;
+#endif
     case MS_THEME:
         for (seen = 0; seen < GROUPS + 2; seen++)
             if (wins[seen].win >= 0)
@@ -3239,6 +3354,15 @@ static void message(WORD *msg)
             seen = dock_clicked();
             if (seen < 0)
                 break;
+            if (seen >= groups_there)
+            {
+                WORD k, i = seen - groups_there;
+
+                for (k = 0; k < EXTRAS; k++)        /* (one without its picture is not there) */
+                    if (extra_svg(k) && (i-- == 0))
+                        extra(k, seen);
+                break;
+            }
             w = window_of((seen < ngroups) ? group[seen] : recent_name);
             if (w && (w->win >= 0) && (on_top() == w))
             {

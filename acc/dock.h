@@ -27,6 +27,7 @@ void dock_redraw(const GRECT *area);
 void dock_glass(WORD glass);
 WORD dock_clicked(void);                /* WM_TOPPED: which one, or -1 */
 void dock_wave(WORD n, WORD back);      /* around this icon, or towards it */
+void dock_unfold(void);                 /* somebody wants to see it */
 void dock_fold(void);                   /* into the menu bar, or out of it */
 WORD dock_spot(WORD n, GRECT *r);       /* where this icon is on the screen; 0: nowhere */
 /* a window of ours comes out of that place, right after wind_open(), or goes into it, before wind_close() */

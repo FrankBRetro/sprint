@@ -977,12 +977,14 @@ static void video_repair(struct proc *p, const long *was)
         mode = vs_front->mode;
         rez = vs_front->rez;
     }
-    if ((mode < 0 ? (short)rom_xbios("w", 4) == rez : video_mode() == mode)
+    /* what the BIOS says must be about the screen that is shown, not about ours */
+    if (screens && vs_now != vs_front)
+        vs_load(vs_front);
+    /* 0x20: PAL.  VsetMode() reports what the monitor has, whatever was asked for */
+    if ((mode < 0 ? (short)rom_xbios("w", 4) == rez : !((video_mode() ^ mode) & ~0x20))
         && rom_xbios("w", 2) == phys)
         return;
     kdebug(1, "pid %d (%s) left another resolution, put back", p->pid, p->name);
-    if (screens && vs_now != vs_front)
-        vs_load(vs_front);
     /* not only the hardware: the variables of the VDI and the BIOS, too */
     if (mode < 0)
         rom_xbios("wllw", 5, log, phys, rez);

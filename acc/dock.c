@@ -13,6 +13,7 @@
 #define WF_GLASS    0x5753
 #define WF_TAB      0x5755
 #define FLOATS      8
+#define EVERYWHERE  16                  /* also over a workspace with an ST's screen */
 #define BLUR        1
 #define WSO_LAYERS  7
 #define WSO_PLACE   14
@@ -347,7 +348,7 @@ static void open_it(WORD genie)
     win = wind_create(0, &r);
     if (win < 0)
         return;
-    wind_set(win, WF_TAB, FLOATS, 0, 0, 0);
+    wind_set(win, WF_TAB, FLOATS | EVERYWHERE, 0, 0, 0);
     dock_glass(solid);
     from.g_x = -1;
     if (genie)
@@ -443,6 +444,12 @@ void dock_hide(void)
 
 WORD dock_there(void)  { return there; }
 WORD dock_window(void) { return win; }
+
+void dock_unfold(void)
+{
+    if (there && (win < 0))
+        open_it(1);
+}
 
 void dock_fold(void)
 {

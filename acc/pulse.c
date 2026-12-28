@@ -34,6 +34,7 @@
 #define DARK        0x00909090UL
 #define NIGHT       0x00202020UL
 
+/* + 16: seen on top of every workspace, also an ST's */
 #define WF_TAB      0x5755              /* our AES: a title only as wide as it has to be */
 
 static PIC pic;
@@ -539,7 +540,7 @@ void gem_main(void)
 #else
         wind_name(win, "Pulse");
 #endif
-        wind_set(win, WF_TAB, 3, 0x01ff, 0xcb00, 0);
+        wind_set(win, WF_TAB, 3 | 16, 0x01ff, 0xcb00, 0);
         wind_open(win, &part);
         wind_get(win, WF_WORKXYWH, &work);
     }
