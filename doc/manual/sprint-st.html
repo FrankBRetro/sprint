@@ -14,11 +14,12 @@
 <tr><td>STE, Mega STE</td><td>4 MB, TOS 1.62 or 2.06</td></tr>
 <tr><td>TT</td><td>TOS 3.06</td></tr>
 <tr><td>Falcon</td><td>4 MB, better 14; TOS 4.04</td></tr></table>
-<p>And a hard disk, or something that behaves like one. On a machine with 4 MB about 3.2 MB are left for programs.</p>
+<p>And a hard disk, or something that behaves like one. On a machine with 4 MB about 3.2 MB are left for programs with the system alone, and 2 MB with everything in the package: XGDOS, the accessories and the launcher.</p>
 <div class="note">Version 1.0 has been tested in emulators: Hatari as an ST, STE, TT and Falcon. If you try it on the real thing, keep a way to start without it.</div>
 
 <h1>2. Installing</h1>
-<p>Copy these to your boot drive:</p>
+<p>Unpack <code>SPRINT10.ZIP</code> onto your boot drive, C, so that <code>AUTO</code>, <code>GEM</code> and the others lie in its root. It needs 35 MB. If there are an <code>AUTO</code> folder, an <code>ASSIGN.SYS</code> or accessories already, keep a copy of them first. Then start the machine again.</p>
+<p>To begin with less, take only the parts that you want. These belong to the system:</p>
 <table><tr><th>File</th><th>What it is</th></tr>
 <tr><td>AUTO\SPRINT.PRG</td><td>The kernel. It runs the other AUTO programs that come after it itself, and never goes back to TOS.</td></tr>
 <tr><td>SPRINT\SPRINT.CNF</td><td>Its settings: chapter 9.</td></tr>
@@ -27,10 +28,27 @@
 <tr><td>EMUDESK.PRG</td><td>The desktop.</td></tr>
 <tr><td>ALERT.ACC, SPRPANEL.ACC</td><td>Shows what programs have to say when something is wrong; the control panel.</td></tr>
 <tr><td>CPX\*.CPX</td><td>The control panel&rsquo;s extensions.</td></tr></table>
+<p>And these make it nicer:</p>
+<table><tr><th>File</th><th>What it is</th></tr>
+<tr><td>AUTO\XGDOS.PRG, ASSIGN.SYS, GEMSYS, DRIVERS</td><td>XGDOS and its fonts, for smooth letters of any size, and printing into PDF files. It takes some 400 KB.</td></tr>
+<tr><td>LAUNCH.ACC, LAUNCH.ICN</td><td>The launcher <i>Apps</i>: programs in groups, and the documents used last.</td></tr>
+<tr><td>STREX</td><td>REXX for the Atari, for scripts that drive programs.</td></tr>
+<tr><td>APPS, DEMOS</td><td>The programs: the next section.</td></tr>
+<tr><td>CLIPBRD, HOME, PRINTS</td><td>Empty at first: the clipboard, MShell&rsquo;s home folder, and what is printed.</td></tr></table>
 <ul><li>If there is a <code>MINT.PRG</code> or <code>MINTNP.PRG</code> in AUTO, rename it to <code>.PRX</code>. A <code>\MULTITOS\MINT.CNF</code> is read if there is no <code>\SPRINT\SPRINT.CNF</code>.</li>
 <li>Programs that change GEM&rsquo;s calls, such as a GDOS, go into the AUTO folder after <code>SPRINT.PRG</code>. XGDOS works with several programs at once.</li>
 <li>To start without SpriNT rename <code>AUTO\SPRINT.PRG</code>, or start from a floppy disk.</li></ul>
 
+<h2>The programs</h2>
+<table><tr><th>For</th><th>Programs</th></tr>
+<tr><td>Office</td><td>EdWord (writing), FSheet (tables), FCal (calendar), FContact (addresses), Debase (databases), EdCounts (accounts), TeXT (plain text)</td></tr>
+<tr><td>Pictures</td><td>FPaint, FDraw, FFract, FView (shows pictures, texts and PDF), FCap (screen shots)</td></tr>
+<tr><td>Music</td><td>FMUSE (modules, YM, MP3), FSound</td></tr>
+<tr><td>System</td><td>MShell, TaskMan with FLoad, FPulse and Fprio, Fbench, XGDOSCFG</td></tr>
+<tr><td>Tools</td><td>FArchive, FDiff, Backer, YCopy, ST-Opus</td></tr>
+<tr><td>Programming</td><td>SpIDE, with an assembler and a C compiler</td></tr>
+<tr><td>Emulators</td><td>SPECS (Spectrum), GEORGE (Dragon 32). Their ROMs are not in the package.</td></tr></table>
+<p>All of them run on a 68000. Each folder has a text about its program.</p>
 <h1>3. The desktop and its windows</h1>
 <figure class="pix"><img src="st/screens.png" alt="The desktop on an STE"><figcaption>The desktop with two folders and the control panel, on a monochrome monitor.</figcaption></figure>
 <p>The desktop is a program like any other. It goes on working while others run, and copies files in the background. The menu bar belongs to the program in front; its first menu lists all that are running.</p>
@@ -86,7 +104,7 @@
 <pre>E: C:\IMAGES\WORK.E2F
 F: C:\IMAGES\OLD.E2F RO</pre>
 <ul><li>Each line is a drive letter that is not in use, the image, and <code>RO</code> for reading only. Up to four images.</li>
-<li>On a machine without SpriNT <code>E2TOOL.TTP</code> makes, fills and checks such images.</li>
+<li>On a machine without SpriNT <code>SPRINT\E2TOOL.TTP</code> makes, fills and checks such images.</li>
 <li>Everything is written two seconds after the last change, ten at most. Then the machine can be switched off. After a crash the image is checked and repaired at the next start.</li>
 <li>Programs that only know short names see a short one, always the same.</li></ul>
 <p><code>RAMFS.XFS</code> in the same folder makes a RAM disk of 2 MB with long names, drive R.</p>
@@ -111,6 +129,14 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <tr><td>A system call that does next to nothing</td><td>0.5 ms</td></tr>
 <tr><td>An AES call</td><td>3.2 ms</td></tr>
 <tr><td>Opening, drawing and closing a window</td><td>0.17 s</td></tr></table>
+<p>What a program takes on that machine, with an empty document, and how long it needs to start:</p>
+<table class="free"><tr><th>Program</th><th>Memory</th><th>Start</th></tr>
+<tr><td>EdWord</td><td>1000 KB</td><td>12 s</td></tr>
+<tr><td>FPaint</td><td>610 KB</td><td>3 s</td></tr>
+<tr><td>FView</td><td>580 KB</td><td>5 s</td></tr>
+<tr><td>Debase, FFract</td><td>400 to 420 KB</td><td>1 s</td></tr>
+<tr><td>FSheet, EdCounts</td><td>360 to 370 KB</td><td>1 to 5 s</td></tr>
+<tr><td>FCal, FContact, FDraw, FSound, TeXT</td><td>280 to 320 KB</td><td>1 to 4 s</td></tr></table>
 <h2>To make more of it</h2>
 <ul><li>Leave out the accessories and AUTO programs that you do not need.</li>
 <li>Use one workspace, or one with fewer colours.</li>
@@ -131,7 +157,7 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <li>The AES reports version 4.0. Say <code>shel_write(9, 1, 0, 0, 0)</code> if your program understands <code>AP_TERM</code>, or it is in the way when the user changes the resolution.</li>
 <li>Threads, waiting for several things at once, and priorities between programs that show something and programs that compute: <code>src/sprint.h</code> has the calls.</li>
 <li>With STREX, scripts can drive any program through the AES&rsquo;s port <code>AES.1</code>: <code>MENU File Open</code>, <code>TYPE</code>, <code>WINDOW n MOVE x y</code>.</li>
-<li><code>SPRTEST.TTP</code> checks more than fifty calls of the kernel.</li></ul>
+<li><code>SPRINT\SPRTEST.TTP</code> checks more than fifty calls of the kernel.</li></ul>
 <p>The sources are at github.com/FrankBRetro.</p>
 
 <h1>13. Licence and thanks</h1>

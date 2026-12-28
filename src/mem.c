@@ -639,6 +639,7 @@ long m_xalloc(long n, short mode)
     short prot = (mode >> 4) & 7;
     long left = limit_left(), l;
 
+again:
     /* A program that is just starting owns nearly everything for a moment
      * (see make_bp()): wait for the rest of it rather than fail. */
     while ((n == -1L || (n > 0 && n <= left)) && someone_starting()) {
@@ -662,8 +663,11 @@ long m_xalloc(long n, short mode)
         return 0;
     r = n <= SMALL_ALLOC ? mem_alloc_small((ulong)n, mode & 3)
                          : mem_alloc((ulong)n, mode & 3, 0);
-    if (!r)
+    if (!r) {
+        if (someone_starting())         /* it has started since we looked */
+            goto again;
         return 0;
+    }
     if (prot)
         r->prot = prot - 1;
     if (mode & 0x4000)
