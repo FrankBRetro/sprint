@@ -523,6 +523,15 @@ long nmi_stop(ushort sr, ulong pc)
  * For the log, so that a crash can be found in the program's source: where it is in
  * the program's text, and what looks like return addresses on its stack.
  */
+/* v follows a jsr or a bsr */
+static short is_return(ulong v)
+{
+    ushort *c = (ushort *)v;
+
+    return (c[-1] & 0xff00) == 0x6100 || (c[-1] & 0xfff8) == 0x4e90 || c[-2] == 0x6100
+        || (c[-2] & 0xffc0) == 0x4e80 || c[-3] == 0x4eb9;
+}
+
 static void crash_note(struct proc *p, struct tframe *tf)
 {
     ulong t = (ulong)p->tk->base->p_tbase, e = t + p->tk->base->p_tlen;
@@ -544,14 +553,29 @@ static void crash_note(struct proc *p, struct tframe *tf)
                q ? q->pid : -1, t, tf->d[0], tf->a[0], tf->a[1], w, k);
         for (l = i = 0; i < 160 && l < 110; i++) {
             v = *(ulong *)(w + i);
-            if (!(v & 1) && ((v > t && v < e) || (v > k - 0x18000 && v < k + 0x18000)))
+            if ((v & 1) || v < 0x800 || (v > 0x3fffff && (v < 0xe00000 || v > 0xffffff)))
+                continue;
+            if ((v > t && v < e) || (v > k - 0x18000 && v < k + 0x18000) || is_return(v))
             {
-                ksprintf(line + l, " %lx", v);
+                /* somebody else's: as an offset, the AES's for example */
+                for (q = proclist; q && !(q->tk->base && v > (ulong)q->tk->base->p_tbase
+                     && v < (ulong)q->tk->base->p_tbase + q->tk->base->p_tlen); q = q->gnext)
+                    ;
+                if (q)
+                    ksprintf(line + l, " %d+%lx", q->pid, v - (ulong)q->tk->base->p_tbase);
+                else
+                    ksprintf(line + l, " %lx", v);
                 l = kstrlen(line);
             }
         }
         line[l] = 0;
         kdebug(1, "  called from%s", line);
+        for (l = i = 0; i < 20; i++) {
+            ksprintf(line + l, " %x", w[i]);
+            l = kstrlen(line);
+        }
+        kdebug(1, "  on the stack%s", line);
+        low_back(p);
         return;
     }
     sp = get_usp();

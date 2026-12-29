@@ -9,7 +9,8 @@ Also included: **SprWin**, a TosWin-style GEM program that runs TOS programs
 in windows and can capture all console output into a window.
 
 **Dasher** (`dasher/`) shows what the machine is doing, on a workspace of its own in
-low resolution: processor, memory, processes, load, and who has which memory.
+low resolution: processor, memory, processes, load, who has which memory, and live the time of
+every process and its threads.
 
 Copyright (C) 2026 Francis C Bullen. Free software under the GNU General
 Public License, version 2 or (at your option) any later version — see

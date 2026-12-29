@@ -4,9 +4,10 @@
  * SpriNT.  Copyright (C) 2026 Francis C Bullen
  * GNU GPL, version 2 or (at your option) any later version: see COPYING
  *
- * It opens a workspace without a desktop, in low resolution with its own 16 colours, and starts
- * itself there: a menu bar, and below it one window without a frame.  It only measures while that
- * workspace is shown; else it sleeps, and costs nothing but its memory.
+ * It opens a workspace without a desktop, in low resolution with its own 16 colours, and moves
+ * there: a menu bar, and below it one window without a frame.  It only measures while that
+ * workspace is shown.  The AES says when that changes (MS_SHOWN); in between it waits for that
+ * alone, without a timer, and costs nothing but its memory.
  *
  * The page is taller than the screen.  It is moved by the VDI's own blit (the blitter, where there
  * is one): what leaves the window is kept in a picture of the page in memory, and comes back from
@@ -17,6 +18,11 @@
  * The numbers come from SpriNT's spr_list() (GEMDOS 0x1fe): the time of the processor and of each
  * process and thread, in ticks of 5 ms; and from U:\KERN.  Only what has changed is drawn; the
  * graphs move by a blit, too.
+ *
+ * The last part is live: a line for each process, with the time of each of its threads in a colour
+ * of its own, twice a second, and only while it is on the screen.  The bars are made in a
+ * picture in memory by blit.h of SpIDE's library (with the blitter, where there is one), and go to
+ * the screen in one piece.
  */
 #include <gem.h>
 #include <mint/cookie.h>
@@ -26,12 +32,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <blit.h>
 
 #define SHW_WORKSPACE   0x57
 #define WSO_OPEN        0
+#define WSO_MOVE        3
+#define WSO_NAME        9
 #define WSO_MODE        0x4000
 #define AI_WORKSPACE    0x5753
 #define AP_TERM         50
+#define MS_SHOWN        0x575b          /* word 3: this workspace is shown, or not */
+#define NM_SHOWN        0x0400
 
 #define SPR_LIST(what, buf, n) trap_1_wwlw(0x1fe, (short)(what), (long)(buf), (short)(n))
 
@@ -55,12 +66,16 @@ typedef struct
 #define MOST    90
 #define ROWS    10
 #define TICK    2000
+#define LIVE    500                     /* for the live part: a part of TICK */
+#define LANES   40                      /* its lines, at most */
+#define PARTS   16                      /* threads with a part of their own in a line */
+#define DOTS    12                      /* threads with a mark behind it */
 #define HIST    110                     /* columns of the graphs that are kept */
 #define SLOTS   5                       /* programs with a colour of their own */
 
 static PLIST list[MOST];
 static TASK now[MOST], was[MOST];
-static short nnow, nwas, nthreads, asleep_n;
+static short nlist, nnow, nwas, nthreads, asleep_n;
 static unsigned long cpu_now[3], cpu_was[3];
 static short user, kernel, idle;        /* per cent */
 static long mem_all, mem_free, mem_large;
@@ -155,7 +170,7 @@ static void text(short p, short x, short y, const char *s)
 }
 
 /* the same, unless it is there already */
-static char said[18][24];
+static char said[19][24];
 
 static void news(short which, short p, short x, short y, const char *s)
 {
@@ -273,6 +288,7 @@ static void measure(void)
     n = SPR_LIST(1, list, MOST);
     if (n > MOST)
         n = MOST;
+    nlist = n;
     nnow = nthreads = asleep_n = 0;
     for (i = 0; i < n; i++)
     {
@@ -484,6 +500,10 @@ static struct { char name[10], state, slot; short pid, threads, nice, bar, cent;
 #define Y_RATE  311
 #define H_RATE  62
 
+#define Y_LIVE  376
+#define Y_LANE  (Y_LIVE + 14)
+static short lanes, h_live;             /* lines for processes; the height of that part */
+
 static void place(short n, short x, short y, short w, short h)
 {
     g[n].g_x = x; g[n].g_y = y; g[n].g_w = w; g[n].g_h = h;
@@ -500,9 +520,15 @@ static void layout(void)
     place(G_LOAD, half + 11, Y_RATE + 14, full - half - 13, H_RATE - 19);
     bar_x = 67;
     bar_w = full - 200;
-    tall = Y_RATE + H_RATE + 3;
-    if (tall < desk.g_h)
-        tall = desk.g_h;
+    lanes = nnow + 6;                   /* some more may be started */
+    if (lanes < (desk.g_h - 24) / 8)
+        lanes = (desk.g_h - 24) / 8;
+    if (lanes > LANES)
+        lanes = LANES;
+    h_live = 17 + lanes * 8;
+    tall = Y_LIVE + h_live + 3;
+    if (tall < Y_LIVE - 3 + desk.g_h)
+        tall = Y_LIVE - 3 + desk.g_h;
 }
 
 static short step(void)
@@ -708,9 +734,9 @@ static void map(void)
         else if (!strncmp(t, "pid", 3))
         {
             i = (short)atoi(t + 3);
-            for (a = 0; a < nnow && list[a].pid != i; a++)
+            for (a = 0; a < nlist && list[a].pid != i; a++)
                 ;
-            pen = slot_pen[slot_of(a < nnow ? list[a].tgid : i)];
+            pen = slot_pen[slot_of(a < nlist ? list[a].tgid : i)];
         }
         else
             pen = SYSTEM;
@@ -796,6 +822,303 @@ static void row(short i)
         memset(&OLD, 0xff, sizeof OLD);
 }
 
+/* ---- live: the processes with their threads ---- */
+
+typedef struct
+{
+    short pid;                          /* -2: an empty line, -1: not known */
+    char name[10];
+    short parts, right;                 /* what its text says: per cent or seconds */
+    unsigned char width[PARTS], state[DOTS];    /* 1: waits, 2: runs */
+} LANE;
+static LANE lane[LANES], lane_was[LANES];
+static struct { short pid; unsigned long time; } live_was[MOST];
+static short nlive, since_start, lane_x, lane_w, dots_x, left_out;
+static unsigned long live_all;
+static const short thread_pen[8] = { COOL, HOT, GOOD, TASK2, WARN, TASK5, TASK3, TASK4 };
+static short *strip;                    /* the bars, as on a screen of 320 dots and 16 colours */
+static MFDB strip_fdb;
+#define BARS    180
+static BLIT bars[BARS];
+const BLIT *_blit_list;                 /* those of blit.s: see the Makefile */
+long _blit_count, _blit_top, _blit_cache;
+
+static void make_strip(void)
+{
+    lane_x = 60;
+    dots_x = full - 2 - DOTS * 4;
+    lane_w = dots_x - 34 - lane_x;
+    if (lane_w > 250)
+        lane_w = 250;                   /* a width is a byte */
+    if (planes != 4 || desk.g_w > 320)
+        return;
+    strip = (short *)Mxalloc(160L * 8 * lanes, 0);      /* where the blitter sees it */
+    if ((long)strip <= 0)
+        strip = NULL;
+    strip_fdb.fd_addr = strip;
+    strip_fdb.fd_w = 320;
+    strip_fdb.fd_h = lanes * 8;
+    strip_fdb.fd_wdwidth = 20;
+    strip_fdb.fd_nplanes = 4;
+}
+
+/* from now on: what was used before does not count */
+static void live_begin(void)
+{
+    unsigned long c[3];
+
+    nlive = 0;
+    SPR_LIST(0, c, 1);
+    live_all = c[0] + c[1] + c[2];
+}
+
+static void live_measure(void)
+{
+    static unsigned long used[MOST];
+    unsigned long c[48], all = 0, most = 1, sum, t;
+    short i, k, n, first = !nlive, v, x, at;
+    LANE *l;
+
+    n = (short)SPR_LIST(1, list, MOST);
+    nlist = n = n > MOST ? MOST : n;
+    k = (short)SPR_LIST(0, c, 16);
+    for (i = 0; i < k * 3 && i < 48; i++)
+        all += c[i];
+    t = all - live_all;
+    live_all = all;
+    all = t;
+
+    for (i = 0; i < n; i++)
+    {
+        t = list[i].user + list[i].sys;
+        used[i] = since_start ? t : 0;
+        if (!since_start)
+        {
+            k = (i < nlive && live_was[i].pid == list[i].pid) ? i : 0;      /* mostly in the same place */
+            while (k < nlive && live_was[k].pid != list[i].pid)
+                k++;
+            if (k < nlive && t > live_was[k].time)
+                used[i] = t - live_was[k].time;
+            else if (k == nlive && !first)
+                used[i] = t;            /* it is new */
+        }
+    }
+    for (i = 0; i < n; i++)
+    {
+        live_was[i].pid = list[i].pid;
+        live_was[i].time = list[i].user + list[i].sys;
+    }
+    nlive = n;
+    if (since_start)                    /* the longest line is that of the process with the most time */
+    {
+        for (i = 0; i < n; i = k)
+        {
+            for (sum = 0, k = i; k < n && list[k].tgid == list[i].tgid; k++)
+                sum += used[k];
+            if (list[i].tgid > 0 && sum > most)
+                most = sum;
+        }
+        all = most;
+    }
+
+    memset(lane, 0, sizeof *lane * lanes);
+    left_out = 0;
+    for (i = 0, l = lane; i < n; i = k)
+    {
+        for (k = i; k < n && list[k].tgid == list[i].tgid; k++)
+            ;
+        if (list[i].tgid <= 0)
+            continue;
+        if (l == lane + lanes)
+        {
+            left_out++;
+            continue;
+        }
+        l->pid = list[i].tgid;
+        strncpy(l->name, list[i].name, 8);
+        l->parts = k - i;
+        for (sum = 0, at = 0, v = 0; i < k; i++, v++)
+        {
+            sum += used[i];
+            if (sum > all)
+                sum = all;
+            x = per(sum, all, lane_w);
+            l->width[v < PARTS ? v : PARTS - 1] += x - at;
+            at = x;
+            if (v < DOTS)
+                l->state[v] = list[i].state == 'R' ? 2 : 1;
+        }
+        l->right = since_start ? (sum / 200 > 32000 ? 32000 : (short)(sum / 200)) : per(sum, all, 100);
+        l++;
+    }
+    for (; l < lane + lanes; l++)
+        l->pid = -2;
+}
+
+static void live_text(short i, short y)
+{
+    LANE *l = &lane[i], *o = &lane_was[i];
+    short all = o->pid < 0;
+    char s[12];
+
+    if (l->pid == -2)
+    {
+        if (o->pid != -2)
+        {
+            fill(CARD, 4, y, lane_x - 4, 8);
+            fill(CARD, lane_x + lane_w, y, dots_x - lane_x - lane_w, 8);
+        }
+        return;
+    }
+    if (all || strcmp(o->name, l->name) || !o->right != !l->right)
+    {
+        strcpy(s, "        ");
+        memcpy(s, l->name, strlen(l->name));
+        text(l->right ? INK : SOFT, 8, y, s);
+    }
+    if (all || o->right != l->right)
+    {
+        if (!since_start)
+            number(s, l->right, 3, '%');
+        else if (l->right < 600)
+            number(s, l->right, 3, 's');
+        else
+            number(s, l->right / 60, 3, 'm');
+        text(l->right ? INK : FAINT, lane_x + lane_w + 5, y, s);
+    }
+}
+
+static short same_bar(const LANE *l, const LANE *o)
+{
+    const short *a = (const short *)l->width, *b = (const short *)o->width;
+    short n = l->parts;
+
+    if (o->pid == -1 || (l->pid == -2) != (o->pid == -2) || n != o->parts)
+        return 0;
+    if (n > PARTS)
+        n = PARTS;
+    for (; n > 0; n -= 2)
+        if (*a++ != *b++)
+            return 0;
+    return !memcmp(l->state, o->state, l->parts < DOTS ? l->parts : DOTS);
+}
+
+/* a rectangle: into the list for the blitter, or by the VDI; y in the lines below Y_LANE */
+static short box(short n, short p, short x, short y, short w, short h)
+{
+    if (!strip)
+        fill(p, x, Y_LANE + y, w, h);
+    else
+        n = blit_fill(bars, n, strip, x, y, w, h, bits[p]);
+    return n;
+}
+
+/* a bar and the marks of its threads */
+static short live_bar(short i, short n)
+{
+    LANE *l = &lane[i];
+    short k, x = lane_x, y = i * 8 + 1, end = lane_x + lane_w;
+
+    if (l->pid == -2 || lane_was[i].pid < 0)
+    {
+        n = box(n, CARD, lane_x, y - 1, lane_w, 8);
+        n = box(n, CARD, dots_x, y - 1, DOTS * 4, 8);
+    }
+    if (l->pid == -2)
+        return n;
+    for (k = 0; k < PARTS && k < l->parts; k++)
+        if (l->width[k])
+        {
+            n = box(n, thread_pen[k & 7], x, y, l->width[k], 5);
+            x += l->width[k];
+        }
+    if (x < end)
+    {
+        n = box(n, PAGE, x, y, end - x, 5);
+        n = box(n, EDGE, x, y + 2, end - x, 1);
+    }
+    n = box(n, CARD, dots_x, y, DOTS * 4, 5);
+    for (k = 0; k < DOTS && k < l->parts; k++)
+        n = l->state[k] == 2 ? box(n, thread_pen[k & 7], dots_x + k * 4, y, 3, 5)
+                             : box(n, thread_pen[k & 7], dots_x + k * 4, y + 3, 3, 2);
+    return n;
+}
+
+static void live_copy(short from, short to)
+{
+    MFDB screen;
+    short xy[8], y1 = Y_LANE + from * 8, y2 = Y_LANE + to * 8 + 7;
+
+    if (y1 < top)
+        y1 = top;
+    if (y2 > bottom)
+        y2 = bottom;
+    if (y2 < y1)
+        return;
+    screen.fd_addr = NULL;
+    xy[0] = xy[4] = lane_x; xy[2] = xy[6] = lane_x + lane_w - 1;
+    xy[1] = y1 - Y_LANE; xy[3] = y2 - Y_LANE;
+    xy[5] = y1 + desk.g_y - sy; xy[7] = y2 + desk.g_y - sy;
+    vro_cpyfm(vh, S_ONLY, xy, &strip_fdb, &screen);
+    for (; from <= to; from++)          /* the marks change seldom */
+        if (lane_was[from].pid < 0 || lane[from].parts != lane_was[from].parts || memcmp(lane[from].state, lane_was[from].state, DOTS))
+        {
+            xy[0] = xy[4] = dots_x; xy[2] = xy[6] = dots_x + DOTS * 4 - 1;
+            vro_cpyfm(vh, S_ONLY, xy, &strip_fdb, &screen);
+            break;
+        }
+}
+
+static void live_show(void)
+{
+    static char moved[LANES];
+    short i, y, n = 0, from;
+    char s[24];
+
+    if (!seen(Y_LIVE, h_live))
+        return;
+    if (force)
+        for (i = 0; i < lanes; i++)
+            lane_was[i].pid = -1;
+    for (i = 0; i < lanes; i++)
+        if ((moved[i] = seen(Y_LANE + i * 8, 8) && !same_bar(&lane[i], &lane_was[i])) != 0)
+        {
+            if (n > BARS - PARTS - DOTS - 6)
+            {
+                blit_run(bars, n);
+                n = 0;
+            }
+            n = live_bar(i, n);
+        }
+    if (strip)
+    {
+        blit_run(bars, n);
+        for (i = 0; i < lanes; i++)
+            if (moved[i])
+            {
+                for (from = i; i + 1 < lanes && moved[i + 1]; i++)
+                    ;
+                live_copy(from, i);
+            }
+    }
+    for (i = 0, y = Y_LANE; i < lanes; i++, y += 8)
+        if (seen(y, 8) && (moved[i] || lane[i].right != lane_was[i].right || lane[i].pid != lane_was[i].pid))
+        {
+            live_text(i, y);
+            lane_was[i] = lane[i];
+            if (!whole(y, 8))
+                lane_was[i].pid = -1;
+        }
+    strcpy(s, "        ");
+    if (left_out)
+    {
+        number(s, left_out, 3, ' ');
+        strcpy(s + 4, "more");
+    }
+    news(18, SOFT, 3 + full - 5 - 8 * 6, Y_LIVE + 4, s);
+}
+
+
 /* what changes; with 'force' all of it between top and bottom, for a strip that comes into view */
 static void show(void)
 {
@@ -874,6 +1197,7 @@ static void show(void)
         graph(G_RATE);
         graph(G_LOAD);
     }
+    live_show();
 }
 
 /* the page's lines from y on are drawn anew */
@@ -909,6 +1233,7 @@ static void paint(short y, short h)
     card(3, Y_MAP, full, H_MAP, "MEMORY, FROM 0 TO THE TOP");
     card(3, Y_RATE, half, H_RATE, "TASK SWITCHES");
     card(half + 6, Y_RATE, full - half - 3, H_RATE, "LOAD");
+    card(3, Y_LIVE, full, h_live, since_start ? "PROCESSES AND THREADS, SINCE THEIR START" : "PROCESSES AND THREADS, LIVE");
     show();
     force = 0;
     top = sy;
@@ -917,8 +1242,9 @@ static void paint(short y, short h)
     vs_clip(vh, 1, xy);
 }
 
-/* a picture of the page */
+/* a picture of the page, of its first so many lines: the others have not been seen yet */
 static MFDB page;
+static short known;
 
 /* lines y to y + h - 1 of the page: from the screen into memory, or back */
 static void keep(short y, short h, short back)
@@ -963,10 +1289,12 @@ static void slide(short d)
     sy += d;
     top += d;
     bottom += d;
-    if (page.fd_addr)
+    if (page.fd_addr && sy + desk.g_h <= known)
         keep(d > 0 ? sy + desk.g_h - d : sy, d > 0 ? d : -d, 1);
     else
         paint(d > 0 ? sy + desk.g_h - d : sy, d > 0 ? d : -d);
+    if (sy + desk.g_h > known)
+        known = sy + desk.g_h;
 }
 
 /* line 'to' of the page goes to the top of the window: some lines at a time */
@@ -991,8 +1319,17 @@ static void scroll_to(short to)
         most = page.fd_addr ? 8 : 48;
     while ((left = to - sy) != 0)
     {
+        short d = left > most ? most : left < -most ? -most : left;
+
+        if (left > 0 && sy + desk.g_h >= known)     /* the first time it is drawn, and not only moved */
+        {
+            slide(left > 48 ? 48 : left);
+            continue;
+        }
+        if (left > 0 && sy + desk.g_h + d > known)
+            d = known - sy - desk.g_h;
         t = Supexec(read_hz);
-        slide(left > most ? most : left < -most ? -most : left);
+        slide(d);
         if (!was_most && most == 8)
         {
             if (Supexec(read_hz) - t > 10)      /* 50 ms */
@@ -1008,25 +1345,14 @@ static void scroll_to(short to)
     wind_update(END_UPDATE);
 }
 
-/* the first time: the page's lower part is drawn, and kept; then the upper one */
-static void first(void)
+static void make_page(void)
 {
     page.fd_w = (desk.g_w + 15) & ~15;
     page.fd_h = tall;
     page.fd_wdwidth = page.fd_w / 16;
     page.fd_nplanes = planes;
-    if (tall == desk.g_h || (page.fd_addr = malloc(2L * page.fd_wdwidth * planes * tall)) == NULL)
-        return;
-    wind_update(BEG_UPDATE);
-    graf_mouse(M_OFF, NULL);
-    sy = tall - desk.g_h;
-    paint(sy, desk.g_h);
-    keep(sy, desk.g_h, 0);
-    sy = 0;
-    bottom = desk.g_h - 1;
-    top = 0;
-    graf_mouse(M_ON, NULL);
-    wind_update(END_UPDATE);
+    page.fd_addr = (tall > desk.g_h) ? malloc(2L * page.fd_wdwidth * planes * tall) : NULL;
+    known = desk.g_h;
 }
 
 static void draw(short all)
@@ -1064,7 +1390,7 @@ static short shown(void)
 
 static char title_desk[] = " DASHER ", title_file[] = " File ", title_view[] = " View ";
 enum { M_ROOT, M_BAR, M_ACTIVE, M_T1, M_T2, M_T3, M_SCREEN, M_B1, M_ABOUT, M_L1, M_A1, M_A2, M_A3, M_A4, M_A5, M_A6,
-       M_B2, M_QUIT, M_B3, M_TOP, M_BOTTOM, M_COUNT };
+       M_B2, M_QUIT, M_B3, M_TOP, M_BOTTOM, M_LIVE, M_SINCE, M_COUNT };
 static OBJECT menu[M_COUNT];
 
 static void ob(short i, short next, short head, short tail, short type, long spec, short x, short y, short w, short h)
@@ -1093,10 +1419,40 @@ static void make_menu(short w, short h, short full_w, short full_h)
         ob(i, i < M_A6 ? i + 1 : M_B1, -1, -1, G_STRING, (long)"  ", 0, (i - M_A1 + 2) * h, 20 * w, h);
     ob(M_B2, M_B3, M_QUIT, M_QUIT, G_BOX, 0xff1100L, 10 * w, 0, 14 * w, h);
     ob(M_QUIT, M_B2, -1, -1, G_STRING, (long)"  Quit     ^Q", 0, 0, 14 * w, h);
-    ob(M_B3, M_SCREEN, M_TOP, M_BOTTOM, G_BOX, 0xff1100L, 16 * w, 0, 20 * w, 2 * h);
+    ob(M_B3, M_SCREEN, M_TOP, M_SINCE, G_BOX, 0xff1100L, 16 * w, 0, 20 * w, 4 * h);
     ob(M_TOP, M_BOTTOM, -1, -1, G_STRING, (long)"  Top          Home", 0, 0, 20 * w, h);
-    ob(M_BOTTOM, M_B3, -1, -1, G_STRING, (long)"  Graphs      Space", 0, h, 20 * w, h);
-    menu[M_BOTTOM].ob_flags = OF_LASTOB;
+    ob(M_BOTTOM, M_LIVE, -1, -1, G_STRING, (long)"  Graphs          G", 0, h, 20 * w, h);
+    ob(M_LIVE, M_SINCE, -1, -1, G_STRING, (long)"  Threads         T", 0, 2 * h, 20 * w, h);
+    ob(M_SINCE, M_B3, -1, -1, G_STRING, (long)"  Since start     S", 0, 3 * h, 20 * w, h);
+    menu[M_SINCE].ob_flags = OF_LASTOB;
+}
+
+/* the live part is on the screen */
+static short live(void)
+{
+    return sy + desk.g_h > Y_LANE + 8;
+}
+
+static void go_live(void)
+{
+    if (!live())
+        live_begin();
+    scroll_to(Y_LIVE - 3);
+}
+
+/* its lines: since the start of each process, or only now */
+static void since(void)
+{
+    since_start = !since_start;
+    menu_icheck(menu, M_SINCE, since_start);
+    go_live();
+    live_begin();
+    live_measure();
+    wind_update(BEG_UPDATE);
+    graf_mouse(M_OFF, NULL);
+    paint(Y_LIVE, h_live);
+    graf_mouse(M_ON, NULL);
+    wind_update(END_UPDATE);
 }
 
 /* low resolution, as shel_write() wants it: for the Falcon VsetMode()'s number, for an ST with a
@@ -1118,7 +1474,7 @@ static short resolution(void)
 int main(int argc, char **argv)
 {
     short in[11], out[57], msg[8], d, x, key, ev, i, whole_w, whole_h, bw, bh, done = 0, there = 0, mx, my, but, clicks;
-    char self[140], tail[20];
+    short tick = 0, asleep = 0, told;
 
     for (i = 1; i < argc; i++)
         if (!strcmp(argv[i], "-there"))
@@ -1126,19 +1482,18 @@ int main(int argc, char **argv)
     ap = appl_init();
     if (ap < 0)
         return 1;
+    /* an empty workspace, that is shown at once; then this program goes there */
     if (!there && appl_getinfo(AI_WORKSPACE, &d, &d, &d, &x) && x)       /* there can be another one */
     {
-        self[0] = 'A' + Dgetdrv();
-        self[1] = ':';
-        Dgetpath(self + 2, 0);
-        strcat(self, "\\DASHER.PRG");
-        strcpy(tail + 1, "-there");
-        tail[0] = (char)strlen(tail + 1);
-        d = shel_write(SHW_WORKSPACE, WSO_OPEN, resolution(), self, tail);
-        if (!d)
+        d = shel_write(SHW_WORKSPACE, WSO_OPEN, resolution(), "", "");
+        if (d)
+            shel_write(SHW_WORKSPACE, WSO_NAME, d, "Dasher", "");
+        if (!d || !shel_write(SHW_WORKSPACE, WSO_MOVE, d, "", ""))
+        {
             form_alert(1, "[1][There is not enough memory|for a workspace.][ OK ]");
-        appl_exit();
-        return !d;
+            appl_exit();
+            return 1;
+        }
     }
     vh = graf_handle(&bw, &bh, &d, &d);
     for (i = 0; i < 10; i++)
@@ -1153,24 +1508,29 @@ int main(int argc, char **argv)
     vst_alignment(vh, 0, 5, &d, &d);
     vst_height(vh, 4, &d, &d, &cw, &ch);        /* 6 x 6 */
     vswr_mode(vh, MD_REPLACE);
-    shel_write(9, 1, 0, NULL, NULL);            /* AP_TERM is known here */
+    told = shel_write(9, NM_APTERM | NM_SHOWN, 0, NULL, NULL) == 2;
     colours();
     make_menu(bw, bh, whole_w, whole_h);
     menu_bar(menu, 1);
     wind_get(0, WF_WORKXYWH, &desk.g_x, &desk.g_y, &desk.g_w, &desk.g_h);
+    measure();
     layout();
     make_pictures();
+    make_strip();
     bottom = desk.g_h - 1;
     win = wind_create(0, desk.g_x, desk.g_y, desk.g_w, desk.g_h);
     wind_open(win, desk.g_x, desk.g_y, desk.g_w, desk.g_h);
     graf_mouse(ARROW, NULL);
+    live_begin();
+    live_measure();
     measure();
     more();
-    first();
+    make_page();
 
+    asleep = told && !shown();          /* it was left at once */
     while (!done)
     {
-        ev = evnt_multi(MU_MESAG | MU_KEYBD | MU_BUTTON | MU_TIMER, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, msg, TICK,
+        ev = evnt_multi(asleep ? MU_MESAG : MU_MESAG | MU_KEYBD | MU_BUTTON | MU_TIMER, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, msg, live() ? LIVE : TICK,
                         &mx, &my, &but, &d, &key, &clicks);
         if (ev & MU_KEYBD)
             switch ((key >> 8) & 0xff)
@@ -1178,7 +1538,17 @@ int main(int argc, char **argv)
             case 0x48: scroll_to(sy - 16); break;       /* up */
             case 0x50: scroll_to(sy + 16); break;       /* down */
             case 0x47: scroll_to(0); break;             /* Home */
-            case 0x39: scroll_to(sy ? 0 : tall); break; /* the space bar */
+            case 0x39:                                  /* the space bar: the next screen */
+                if (live())
+                    scroll_to(0);
+                else if (sy)
+                    go_live();
+                else
+                    scroll_to(Y_LIVE - desk.g_h);
+                break;
+            case 0x22: scroll_to(Y_LIVE - desk.g_h); break;     /* G */
+            case 0x14: go_live(); break;                /* T */
+            case 0x1f: since(); break;                  /* S */
             case 0x01: done = 1; break;                 /* Esc */
             default:
                 if ((key & 0xff) == 17)
@@ -1204,14 +1574,43 @@ int main(int argc, char **argv)
                 if (msg[4] == M_TOP)
                     scroll_to(0);
                 else if (msg[4] == M_BOTTOM)
-                    scroll_to(tall);
+                    scroll_to(Y_LIVE - desk.g_h);
+                else if (msg[4] == M_LIVE)
+                    go_live();
+                else if (msg[4] == M_SINCE)
+                    since();
+                break;
+            case MS_SHOWN:                      /* the user has gone to another workspace, or is here again */
+                asleep = !msg[3];
+                if (!asleep)                    /* what was in between does not count */
+                {
+                    measure();
+                    more();
+                    live_begin();
+                    live_measure();
+                    tick = 0;
+                }
                 break;
             case AP_TERM:
                 done = 1;
                 break;
             }
-        if ((ev & MU_TIMER) && !(ev & MU_MESAG) && shown())
+        if ((ev & MU_TIMER) && !(ev & MU_MESAG) && !asleep && (told || shown()))
         {
+            if (live())
+            {
+                live_measure();
+                if (++tick < TICK / LIVE)
+                {
+                    wind_update(BEG_UPDATE);
+                    v_hide_c(vh);
+                    live_show();
+                    v_show_c(vh, 1);
+                    wind_update(END_UPDATE);
+                    continue;
+                }
+                tick = 0;
+            }
             measure();
             more();
             i = give_colours();

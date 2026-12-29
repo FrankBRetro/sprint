@@ -482,6 +482,7 @@ TASKS:
     'WORKSPACE'
     if result ~= home then do
       call key '3920', 0; call delay 900        /* the space bar: the graphs below */
+      call key '3920', 0; call delay 900        /* and once more: each process and its threads, live */
       call key '3920', 0; call delay 200
       'QUIT DASHER'; call delay 150
     end

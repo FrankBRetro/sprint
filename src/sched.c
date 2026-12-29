@@ -311,6 +311,48 @@ void sched_unready(struct proc *p)
 
 short tos_traps;                        /* curproc has a TOS workspace: entry.S */
 
+/*
+ * The vectors of the exceptions and the traps, as they were when the current process got the
+ * processor.  One that crashes in supervisor mode may have written over them, and then all others
+ * would crash, too: low_back() puts them back, and says so in the log.
+ */
+#define LOW_VEC     2
+#define LOW_VECS    46                  /* up to trap #15 */
+static ulong low_was[LOW_VECS];
+
+static void low_keep(void)
+{
+    ulong *v = (ulong *)(LOW_VEC * 4L), *w = low_was;
+    short n = LOW_VECS / 2;
+
+    do {
+        *w++ = *v++;
+        *w++ = *v++;
+    } while (--n);
+}
+
+void low_back(struct proc *p)
+{
+    volatile ulong *v = (volatile ulong *)(LOW_VEC * 4L);
+    static ulong wrote[LOW_VECS];
+    short i, n = 0;
+    ushort sr = spl7();
+
+    for (i = 0; i < LOW_VECS; i++) {
+        wrote[i] = v[i];
+        if (low_was[i])
+            v[i] = low_was[i];
+        else
+            wrote[i] = 0;
+    }
+    spl(sr);
+    for (i = 0; i < LOW_VECS && n < 8; i++)
+        if (wrote[i] != low_was[i]) {
+            kdebug(1, "  %s wrote %lx over the vector %x (%lx)", p->name, wrote[i], (i + LOW_VEC) * 4, low_was[i]);
+            n++;
+        }
+}
+
 void schedule(void)
 {
     ushort sr = spl7();
@@ -360,6 +402,7 @@ void schedule(void)
                 V_BAS_AD = new->logbase;
         }
         kbd_window();
+        low_keep();
         switch_to(old, new);
         /* we are 'old' again, resumed by someone else's schedule() */
         if (curproc->tk->nmem) {

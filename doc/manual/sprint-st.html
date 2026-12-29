@@ -90,9 +90,15 @@
 <figure class="pix"><img src="st/mshell.png" alt="MShell"><figcaption>MShell with a job in the background.</figcaption></figure>
 <p>MShell is a terminal with tabs and five shells: Unix, Amiga, VMS, CP/M and DOS. A program with <code>&amp;</code> behind it runs in the background; <code>jobs</code>, <code>fg</code>, <code>bg</code> and <code>killall</code> look after them. Drive C is <code>/c</code>, and drive U shows the system: <code>U:\PROC</code> has the processes, <code>U:\KERN</code> what the kernel is doing, <code>U:\PIPE</code> the pipes.</p>
 
+<h2>Focus mode</h2>
+<p>The menu at the right end of the menu bar has <b>Focus mode</b>. With it one sees only the windows of the program that is active; those of all others are hidden. The hidden programs are grey in the first menu, and one can still choose them there: then that program comes, and the last one goes. A program that is started becomes the active one. Hidden programs go on working. <b>Show all</b> ends Focus mode, too.</p>
+<h2>Fprio</h2>
+<p>A click on Fprio shows the five busiest programs, each with its priority, pause, quit and kill. <b>Live window</b> in that menu, or the key <kbd>L</kbd>, makes Fprio a small list of them that is renewed every three seconds.</p>
 <h2>Dasher</h2>
 <figure class="pix"><img src="st/dasher.png" alt="Dasher"><figcaption>Dasher on an STE with 4 MB: its first screen, and the one below it.</figcaption></figure>
-<p>Dasher shows what the machine is doing, in low resolution on a workspace of its own. The five busiest programs have a colour each, the same in the list, in the graph and in the map of the memory. The space bar goes to the graphs and back, <kbd>&uarr;</kbd> and <kbd>&darr;</kbd> move the page, <kbd>Esc</kbd> ends it. It measures only while you look at it, and then takes about an eighth of an 8 MHz STE.</p>
+<p>Dasher shows what the machine is doing, in low resolution on a workspace of its own. The five busiest programs have a colour each, the same in the list, in the graph and in the map of the memory. The space bar goes on to the graphs and then to the live view, <kbd>&uarr;</kbd> and <kbd>&darr;</kbd> move the page, <kbd>Esc</kbd> ends it. It measures only while you look at it: on another workspace it sleeps.</p>
+<figure class="pix"><img src="st/dasher2.png" alt="Dasher, live"><figcaption>The live view. PRIMES has two threads: the orange one computes.</figcaption></figure>
+<p>The live view has a line for each process. Its length is the time of the processor that the process had in the last half second, and each thread has a part in a colour of its own. The small marks at the right are the threads: a tall one runs, a low one waits. <kbd>S</kbd> shows the time since each process started instead, <kbd>T</kbd> goes straight to this view and <kbd>G</kbd> to the graphs. On an 8 MHz STE Dasher takes about an eighth of the processor, and about a fifth in the live view.</p>
 
 <h1>7. The control panel</h1>
 <figure class="pix"><img src="st/f-panel.png" alt="The control panel"><figcaption>The control panel on a Falcon. A double click opens an extension.</figcaption></figure>

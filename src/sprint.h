@@ -850,6 +850,7 @@ void  tos_exit(struct proc *p);
 ulong *vecs_get(void);
 void  vecs_repair(struct proc *p);
 void  vecs_forget(struct proc *p);
+void  low_back(struct proc *p);
 void  tos_freeze(void);
 short tos_own(struct tframe *tf);
 short hog(struct tframe *tf);
