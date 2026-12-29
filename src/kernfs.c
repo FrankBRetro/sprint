@@ -44,6 +44,7 @@ extern ulong idle_ticks;
 extern short last_pid_used(void);
 
 #define KBUF 512
+#define MAPBUF 2048
 
 static const char *topfiles[] = { "cpus", "loadavg", "meminfo", "memmap", "sched", "uptime", "version" };
 static const char *pidfiles[] = { "cmdline", "stat", "status" };
@@ -353,10 +354,16 @@ long kernfs_open(const char *rest, short mode, struct fdesc **out)
 
     if ((mode & O_ACCMODE) != O_RDONLY)
         return EACCDN;
-    k = kmalloc(sizeof(*k));
-    if (!k)
-        return ENSMEM;
-    n = kern_generate(rest, k->data, &isdir);
+    {
+        extern long mem_map(char *buf, long max);
+        short map = !kstricmp(rest, "memmap");  /* longer than the others */
+
+        k = kmalloc(map ? sizeof(*k) - KBUF + MAPBUF : sizeof(*k));
+        if (!k)
+            return ENSMEM;
+        isdir = 0;
+        n = map ? mem_map(k->data, MAPBUF) : kern_generate(rest, k->data, &isdir);
+    }
     if (n < 0 || isdir) {
         kfree(k);
         return n < 0 ? n : EACCDN;

@@ -607,10 +607,16 @@ void do_exit(struct proc *p, long code)
     /* never preempted from here on: once it is a zombie it is off the
      * run queue, and must still get to wake its parent */
     p->kpreempt = 0;
-    if (p->tosvs)
-        tos_exit(p);
-    else
-        vecs_repair(p);
+    vecs_forget(p);
+    {
+        /* not in the machine that another TOS workspace has just now */
+        short elsewhere = p->tosvs && p->tosvs != vs_front;
+
+        if (p->tosvs)
+            tos_exit(p);
+        if (!elsewhere)
+            vecs_repair(p);
+    }
     close_all_fds(p, 0);
     xfs_proc_gone(p);
     msg_cancel(p);

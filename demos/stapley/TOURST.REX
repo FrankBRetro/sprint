@@ -24,7 +24,7 @@ if ~show('P', 'STAPLEY.1') then exit 10
 call mouse 636, 196                     /* out of the way */
 all = 'HELLO MANY SHELLS LOW COLOURS THEMES FONTS DIALOGS NAMES SPECTRUM GEORGE DUEL TASKS THREADS END'
 if words(what) = 0 then what = all
-n = 0
+n = 0; h_ = ''
 next:                                   /* each part comes back here */
 n = n + 1
 if n <= words(what) then signal value word(what, n)
@@ -370,34 +370,46 @@ DUEL:
   call scene '{left}Two old computers and one|processor. Who gets it?||{up}Fprio decides. The busiest|one goes to "Later", then|the other to "When all is idle".||{warm}Watch the numbers in|their title bars.'
   if ~space(0) then signal next
   call batman_
-  address 'STAPLEY.1' 'LEAVE 700'       /* SPECS takes what there is, but GEORGE is still to come */
-  sp = open_('SPECS\SPECS.PRG' game); spi = id
-  call delay 600
-  address 'STAPLEY.1' 'LEAVE 0'
-  if sp > 0 then do
-    'DIALOG'; if rc = 0 then do; 'PRESS OK'; call delay 100; end
+  do turn_ = 1 to 2                     /* without the game, if there is no room for it */
+    address 'STAPLEY.1' 'LEAVE 700'     /* SPECS takes what there is, but GEORGE is still to come */
+    sp = open_('SPECS\SPECS.PRG' game); spi = id
+    call delay 600
+    address 'STAPLEY.1' 'LEAVE 0'
+    if sp = 0 then leave turn_
+    call no_dialog
     was = pause_(0)                     /* both are to run */
     call put sp, 0, 11, 208, 92
     fp = open_('TASKMAN\FPRIO.APP'); fpi = id            /* before GEORGE, who makes do with what is left */
     if fp > 0 then do; 'WINDOW' fp 'MOVE 8 150'; call delay 50; end
     ge = open_('GEORGE\GEORGE.PRG'); gei = id
-    if (ge > 0) & (fp > 0) then do
-      call delay 600
-      ewas = pause_(0)
-      call put ge, 112, 104, 208, 96
-      call slowly gei, "10 i=i+1'print i;'goto 10"        /* one sees who gets on */
-      call slowly gei, 'run'
-      call delay 500
-      'WINDOW' fp 'FRONT'; call delay 100
-      call level_ 5; call delay 1000                       /* Later (10): the other one has most of it */
-      call level_ 6; call delay 1000                       /* When all is idle (20): now that one stands still */
-      'APP' gei; call delay 50; call pause_ ewas
-    end
+    call delay 100
+    if no_dialog() = 0 then leave turn_
+    'APP' spi; call delay 50; call pause_ was
+    call quit_; call quit_; call quit_
+    sp = 0; ge = 0
+    if game = '' then leave turn_
+    game = ''
+  end
+  if (ge > 0) & (fp > 0) then do
+    call delay 500
+    ewas = pause_(0)
+    call put ge, 112, 104, 208, 96
+    call slowly gei, "10 i=i+1'print i;'goto 10"          /* one sees who gets on */
+    call slowly gei, 'run'
+    call delay 500
+    'WINDOW' fp 'FRONT'; call delay 100
+    call level_ 5; call delay 1000                         /* Later (10): the other one has most of it */
+    call level_ 6; call delay 1000                         /* When all is idle (20): now that one stands still */
+    'APP' gei; call delay 50; call pause_ ewas
   end
   if sp > 0 then do; 'APP' spi; call delay 50; call pause_ was; end
   call stop_all
   call scene '{right}One ran, one crawled.|Then the other way round,|and that one stood still.||{jump}I would make a splendid|scheduler. Everybody gets|a staple.'
   signal next
+no_dialog:                              /* an alert that nobody asked for: 1 if there was one */
+  'DIALOG'; if rc ~= 0 then return 0
+  'PRESS OK'; call delay 100
+  return 1
 pause_:                                 /* "Pause in background" of the program in front, 1 or 0; returns how it was: it remembers that */
   arg on_
   'MENU'; l_ = result; is_ = 0
@@ -458,7 +470,22 @@ TASKS:
     do i_ = 1 to 6; call mouse 275, 87 + 8 * i_; call delay 40; end
     call delay 200
     call mouseclick 600, 60             /* nothing is chosen */
+    call delay 50; call key '011B', 0; call delay 50
     call mouse 636, 196
+  end
+  if exists('C:\APPS\DASHER\DASHER.PRG') then do      /* it makes its workspace itself */
+    call quit_
+    call caption 'Dasher: the whole machine at a glance,', 'in sixteen colours of its own.'
+    call delay 150
+    address 'DESK.1' 'RUN C:\APPS\DASHER\DASHER.PRG'
+    call delay 1100
+    'WORKSPACE'
+    if result ~= home then do
+      call key '3920', 0; call delay 900        /* the space bar: the graphs below */
+      call key '3920', 0; call delay 200
+      'QUIT DASHER'; call delay 150
+    end
+    'WORKSPACE' home; call delay 50
   end
   call stop_all
   call scene '{left}It measured, we looked,|and nobody was in the way.||I measure in staples.|One of them is one staple long.'
@@ -515,7 +542,7 @@ caption:
   p_ = pos('Staple-y', w_)
   if p_ > 0 then do
     l_ = left(w_, p_); h_ = word(substr(l_, lastpos(nl, l_) + 1), 1)
-    'WINDOW' h_ 'MOVE 96 147'
+    'WINDOW' h_ 'MOVE 96 141'
     'WINDOW' h_ 'FRONT'
   end
   return
@@ -619,6 +646,7 @@ gone:
   if rc ~= 0 then do                    /* it has never told the AES that it knows AP_TERM */
     'APP' g_; call delay 50
     'MENU File Quit'
+    if rc ~= 0 then call key '1011', 4  /* no such menu: Control Q */
   end
   do k_ = 1 to 120
     call delay 12
@@ -631,7 +659,13 @@ gone:
   end
   return
 stop_all:
+  'WORKSPACE'; hid_ = (words(mine) > 1) & (result = home) & datatype(h_, 'W')
+  if hid_ then do                       /* all at once out of sight: nobody draws what the next one that ends uncovers */
+    'WINDOW' h_ 'FRONT'; call delay 25
+    'HIDE OTHERS STAPLEY'; call delay 50
+  end
   do while words(mine) > 0; call quit_; end
+  if hid_ then do; 'WINDOW' h_ 'FRONT'; 'HIDE NONE'; call delay 25; end
   do while words(spaces) > 0; parse var spaces s_ spaces; 'WORKSPACE' home; 'WORKSPACE CLOSE' s_; call delay 50; end
   'WORKSPACE' home
   return

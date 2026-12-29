@@ -1022,6 +1022,51 @@ ulong *vecs_get(void)
     return v;
 }
 
+/* what vector i was before p was made, or is without any program */
+static ulong vec_before(struct proc *p, short i)
+{
+    ulong old = p->vecs[i];
+
+    return mem_find(p, old, NULL) || !mem_used(old) ? first_vecs[i] : old;
+}
+
+static void clean(struct proc *p, ulong *v, short n, short i)
+{
+    struct mregion *r;
+
+    for (; --n >= 0; v++, i++)
+        if (*v >= 0x800 && (r = mem_find(p, *v, NULL)) && !(r->flags & M_KEEP) && r->links <= 1)
+            *v = vec_before(p, i);
+}
+
+static void machine_clean(struct proc *p, struct machine *m)
+{
+    clean(p, m->vec, sizeof(m->vec) / 4, VEC_NO(VEC_FIRST));
+    clean(p, m->etv, 3, NVEC);
+    clean(p, m->kbd, 10, NVEC + NSYS);
+    clean(p, m->vblq, m->nvbls, NVEC + NSYS + 10);
+}
+
+/*
+ * The vectors are not only in the machine: what the others have is put aside while a
+ * TOS workspace is shown, and what such a workspace has while it is not.  A hook in there
+ * would come back when the program is long gone, and the next key would jump into it.
+ */
+void vecs_forget(struct proc *p)
+{
+    struct proc *q;
+    ushort sr;
+
+    if (!p->vecs || !first_vecs)
+        return;
+    sr = spl7();
+    machine_clean(p, &sys_machine);
+    for (q = proclist; q; q = q->gnext)
+        if (q != p && q->tosvs && q->tosvs->mach)
+            machine_clean(p, q->tosvs->mach);
+    spl(sr);
+}
+
 void vecs_repair(struct proc *p)
 {
     volatile ulong *a;
@@ -1039,9 +1084,7 @@ void vecs_repair(struct proc *p)
         a = vec_at(i);
         if (!a || *a < 0x800 || !(r = mem_find(p, *a, NULL)) || (r->flags & M_KEEP) || r->links > 1)
             continue;
-        old = p->vecs[i];
-        if (mem_find(p, old, NULL) || !mem_used(old))
-            old = first_vecs[i];
+        old = vec_before(p, i);
         sr = spl7();
         *a = old;
         if (i >= 62 && i < NVEC)        /* 0x100...: the MFP */

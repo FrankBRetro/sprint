@@ -57,6 +57,8 @@ else:                                   # with XGDOS and 4 MB it is the one for 
     shutil.copyfile(os.path.join(D, 'APPS', 'EDWORD', 'EDWLITE.PRG'), app('EDWORD', 'EDWORD.PRG'))
     for n in ['SPIDE/SPIDE', 'TEXT/TEXT'] + [a + '/' + a for a, f in P030.items() if f.startswith('SPIDE/') and a not in ('FBENCH', 'TEXT')]:
         if b'\\THEME.INF' in open(os.path.join(out, 'APPS', n + '.PRG'), 'rb').read(): print('has themes, built before build-all.sh left them out:', n)
+# the small Dasher; the one with the GPU's graphs is only for SpriNTtoMac
+put(os.path.join(top, 'dasher', 'DASHER.PRG'), app('DASHER', 'DASHER.PRG'))
 for n in ('e2tool.ttp', 'sprtest.ttp'): put(os.path.join(D, n), os.path.join(out, 'SPRINT', n.upper()))
 # Staple-y's tour, and what he shows: a disk with long names, two programs with their themes
 S = os.path.join(top, 'demos', 'stapley')
@@ -70,6 +72,7 @@ for l in open(os.path.join(D, 'EMUDESK.INF'), encoding='latin-1', newline=''):
     m = re.search(r'C:\\APPS\\(\w+)', l)
     if m and m.group(1) not in APPS or 'FSELTEST' in l or l.startswith('#Z'): continue
     keep.append(l)
+    if '\\TASKMAN.APP@' in l: keep.append(l.replace('TASKMAN\\TASKMAN.APP', 'DASHER\\DASHER.PRG').replace('/TaskMan@', '/Dasher@'))
 open(os.path.join(out, 'EMUDESK.INF'), 'w', encoding='latin-1', newline='').write(''.join(keep))
 p = os.path.join(out, 'SPRINT', 'SPRINT.CNF'); s = open(p, encoding='latin-1', newline='').read()
 s = re.sub(r'(?m)^DEBUG_LEVEL=.*?(\r?)$', r'DEBUG_LEVEL=0\1', s); s = re.sub(r'(?m)^DEBUG_FILE=', '#DEBUG_FILE=', s)
@@ -82,7 +85,7 @@ with zipfile.ZipFile(out + '.ZIP', 'w', zipfile.ZIP_DEFLATED) as z:
     for a, ds, fs in os.walk(out):
         ds.sort()
         for x in ds + fs:
-            if any(fnmatch.fnmatch(x.upper(), p) for p in NEVER): sys.exit('must not be in the package: ' + os.path.join(a, x))
+            if any(fnmatch.fnmatch(x.upper(), p) for p in NEVER) and os.path.join(a, x) not in (os.path.join(out, 'APPS', 'DASHER'), app('DASHER', 'DASHER.PRG')): sys.exit('must not be in the package: ' + os.path.join(a, x))
             if not re.fullmatch(r"[^.]{1,8}(\.[^.]{1,3})?", x): print('NOT a TOS name:', os.path.relpath(os.path.join(a, x), out))
         for f in sorted(fs):
             q = os.path.join(a, f); z.write(q, os.path.relpath(q, out)); n += 1; size += os.path.getsize(q)

@@ -529,8 +529,31 @@ static void crash_note(struct proc *p, struct tframe *tf)
     ulong sp, v, r[6];
     short n = 0, i;
 
-    if (tf->sr & SR_SUPER)
+    if (tf->sr & SR_SUPER) {
+        /* whose the address is, and what is on the stack of the program's and of our own code */
+        extern struct proc *proclist;
+        struct proc *q;
+        ushort *w = (ushort *)(tf + 1);
+        ulong k = (ulong)exception_signal;
+        char line[150];
+        short l;
+
+        for (q = proclist; q && !mem_find(q, tf->pc, NULL); q = q->gnext)
+            ;
+        kdebug(1, "  in the memory of pid %d, text %lx, d0 %lx a0 %lx a1 %lx, stack %lx, exception_signal %lx",
+               q ? q->pid : -1, t, tf->d[0], tf->a[0], tf->a[1], w, k);
+        for (l = i = 0; i < 160 && l < 110; i++) {
+            v = *(ulong *)(w + i);
+            if (!(v & 1) && ((v > t && v < e) || (v > k - 0x18000 && v < k + 0x18000)))
+            {
+                ksprintf(line + l, " %lx", v);
+                l = kstrlen(line);
+            }
+        }
+        line[l] = 0;
+        kdebug(1, "  called from%s", line);
         return;
+    }
     sp = get_usp();
     sp &= ~1UL;
     for (i = 0; i < 6; i++)

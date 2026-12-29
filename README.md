@@ -8,6 +8,9 @@ to be. It boots from the AUTO folder like MINT.PRG did and starts your AES
 Also included: **SprWin**, a TosWin-style GEM program that runs TOS programs
 in windows and can capture all console output into a window.
 
+**Dasher** (`dasher/`) shows what the machine is doing, on a workspace of its own in
+low resolution: processor, memory, processes, load, and who has which memory.
+
 Copyright (C) 2026 Francis C Bullen. Free software under the GNU General
 Public License, version 2 or (at your option) any later version — see
 `COPYING`. Every source file carries the GPL notice.
