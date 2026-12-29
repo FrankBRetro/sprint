@@ -52,9 +52,11 @@ struct iorec {
     volatile short ibufhd, ibuftl;
     short ibuflow, ibufhi;
 };
-static struct iorec *kbd_iorec;
+struct iorec *kbd_iorec;                /* for timerc_entry, too */
+uchar *kbd_shift = (uchar *)0xe1b;
 static void kbd_hook(void);
 static short last_tail = -1;
+short key_seen;
 
 void con_init(void)
 {
@@ -62,6 +64,8 @@ void con_init(void)
     short mx, my;
 
     kbd_iorec = (struct iorec *)rom_xbios("ww", 14, 1);
+    if (sysbase->os_version >= 0x0102)
+        kbd_shift = (uchar *)sysbase->pkbshift;
     kbd_hook();
     /* text size from the Line-A variables */
     __asm__ volatile (".short 0xa000\n\tmove.l %%a0,%0" : "=d"(a) : : "d0", "d1", "d2", "a0", "a1", "a2");
@@ -388,12 +392,9 @@ long con_capture(short h)
  * Called from the clock interrupt. */
 short con_keyevent(short shift)
 {
-    uchar *ks = sysbase->os_version >= 0x0102 ? (uchar *)sysbase->pkbshift
-                                              : (uchar *)0xe1b;
-
     if (kbd_iorec && kbd_iorec->ibufhd != kbd_iorec->ibuftl)
         return 1;
-    return (*ks & 0x0f) != shift;
+    return (*kbd_shift & 0x0f) != shift;
 }
 
 /* Nobody holds a key: the BIOS stops repeating the last one, and those that
@@ -555,6 +556,7 @@ void con_checkkeys(void)
     uchar c;
     short sig = 0;
 
+    key_seen = io ? io->ibuftl : 0;
     if (norepeat)
         kbd_repeat();
     if (!io || !con_pgrp || (con_sg.sg_flags & T_RAW))

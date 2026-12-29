@@ -48,6 +48,17 @@
 /* offsets into struct proc (checked in sprint.h) */
 #define PR_SYSLO   344
 #define PR_SYSTOP  348
+/* for the clock interrupt: timerc_entry */
+#define PR_STATE      390
+#define PR_SLICE      394
+#define PR_SIGPENDING 418
+#define PR_SYSTIME    616
+#define PR_USRTIME    620
+#define PR_LIMCPU     632
+#define PR_HOGS       842
+#define PR_BACKSOON   844
+#define PR_HOG        416
+#define HOG           20        /* ticks in supervisor mode: hog() in sched.c */
 #define PR_SYSBUSY 352
 #define PR_OLDSSP  354
 #define SYSSTACK_SIZE 4096

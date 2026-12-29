@@ -422,6 +422,8 @@ struct proc {
     short rommem;                /* what it allocates is the system's (VS_ROMMEM) */
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
     short hogs;                  /* ticks in supervisor mode: hog()      */
+    short back_soon;             /* resched_entry is to be called when it is back in user mode */
+    ulong ssp0;                  /* its supervisor stack while it is in user mode, from a trap's view */
 };
 
 extern struct proc *curproc;
@@ -478,6 +480,16 @@ typedef char context_fpu_at_8[(offsetof(struct context, fpu) == 8) ? 1 : -1];
 typedef char proc_syslo_at_344[(offsetof(struct proc, syslo) == 344) ? 1 : -1];
 typedef char proc_systop_at_348[(offsetof(struct proc, systop) == 348) ? 1 : -1];
 typedef char proc_sysbusy_at_352[(offsetof(struct proc, sysbusy) == 352) ? 1 : -1];
+#include "asm.h"
+typedef char proc_back_soon_offset[(offsetof(struct proc, back_soon) == PR_BACKSOON) ? 1 : -1];
+typedef char proc_hog_offset[(offsetof(struct proc, hog) == PR_HOG) ? 1 : -1];
+typedef char proc_state_offset[(offsetof(struct proc, state) == PR_STATE) ? 1 : -1];
+typedef char proc_slice_offset[(offsetof(struct proc, slice) == PR_SLICE) ? 1 : -1];
+typedef char proc_sigpending_offset[(offsetof(struct proc, sigpending) == PR_SIGPENDING) ? 1 : -1];
+typedef char proc_systime_offset[(offsetof(struct proc, systime) == PR_SYSTIME) ? 1 : -1];
+typedef char proc_usrtime_offset[(offsetof(struct proc, usrtime) == PR_USRTIME) ? 1 : -1];
+typedef char proc_lim_cpu_offset[(offsetof(struct proc, lim_cpu) == PR_LIMCPU) ? 1 : -1];
+typedef char proc_hogs_offset[(offsetof(struct proc, hogs) == PR_HOGS) ? 1 : -1];
 typedef char sysstack_size_is_4096[(SYSSTACK_SIZE == 4096) ? 1 : -1];
 
 extern ulong cpu0_user, cpu0_sys;     /* sched.c: ticks in programs, in supervisor mode */

@@ -31,7 +31,7 @@
 	.globl	SYM(own_ikbd_entry)
 	.globl	SYM(buserr_entry), SYM(addrerr_entry), SYM(illegal_entry)
 	.globl	SYM(zerodiv_entry), SYM(chk_entry), SYM(trapv_entry)
-	.globl	SYM(other_entry)
+	.globl	SYM(other_entry), SYM(resched_entry)
 	.globl	SYM(priv_entry), SYM(linef_entry), SYM(nmi_entry)
 	.globl	SYM(sig_tramp), SYM(sig_tramp_end)
 
@@ -413,6 +413,81 @@ SYM(timerc_entry):
 tc_back:
 	tst.w	SYM(kernel_ready)
 	beq	tc_out
+| Most ticks have nothing to do but to count.  That is done here, with little stack and few
+| cycles: on an ST timer_tick() 200 times a second took a tenth of the processor.  It is
+| called ten times a second (tick_left), and whenever it could have something to do.
+	movem.l	d0/a0-a1,-(sp)
+	subq.w	#1,SYM(tick_left)
+	bmi	tc_all
+	move.l	SYM(kbd_iorec),a1	| a key: con_checkkeys()
+	move.w	8(a1),d0
+	cmp.w	SYM(key_seen),d0
+	bne	tc_all
+	move.w	SYM(idling),d0
+	or.w	SYM(sched_words),d0	| need_resched
+	or.w	SYM(vs_tosfront),d0
+	bne	tc_all
+	move.l	SYM(curproc),d0
+	beq	tc_all
+	move.l	d0,a0
+	tst.w	PR_STATE(a0)
+	bne	tc_all
+	tst.l	PR_SIGPENDING(a0)
+	bne	tc_all
+	tst.l	PR_LIMCPU(a0)
+	bne	tc_all
+	cmp.w	#1,PR_SLICE(a0)
+	bgt.s	1f
+	tst.l	SYM(rq_head)		| the end of its slice: does anybody wait?
+	bne	tc_all
+	move.w	#1,PR_HOG(a0)
+	move.w	SYM(slices_base),d0
+	add.w	d0,d0
+	addq.w	#1,d0
+	move.w	d0,PR_SLICE(a0)
+1:
+	tst.w	SYM(due_any)
+	beq.s	1f
+	move.l	SYM(ticks),d0
+	addq.l	#1,d0
+	sub.l	SYM(due_at),d0
+	bpl	tc_all
+1:	tst.w	SYM(ev_waiters)		| as ev_check() does
+	beq.s	3f
+	tst.w	SYM(ev_ended)
+	bne.s	tc_all
+	move.l	SYM(ev_shared),d0
+	beq.s	2f
+	move.l	d0,a1
+	tst.w	(a1)
+	bne.s	tc_all
+2:	move.w	SYM(ev_keys),d0
+	bmi.s	3f
+	move.l	SYM(kbd_shift),a1
+	sub.b	(a1),d0
+	and.b	#15,d0
+	bne.s	tc_all
+	move.l	SYM(kbd_iorec),a1
+	move.w	6(a1),d0
+	cmp.w	8(a1),d0
+	bne.s	tc_all
+3:	addq.l	#1,SYM(ticks)
+	subq.w	#1,PR_SLICE(a0)
+	btst	#5,12(sp)
+	bne.s	4f
+	clr.w	PR_HOGS(a0)
+	addq.l	#1,PR_USRTIME(a0)
+	addq.l	#1,SYM(cpu0_user)
+	movem.l	(sp)+,d0/a0-a1
+	rte
+4:	cmp.w	#HOG,PR_HOGS(a0)
+	bge.s	5f
+	addq.w	#1,PR_HOGS(a0)
+5:	addq.l	#1,PR_SYSTIME(a0)
+	addq.l	#1,SYM(cpu0_sys)
+	movem.l	(sp)+,d0/a0-a1
+	rte
+tc_all:	movem.l	(sp)+,d0/a0-a1
 	movem.l	d0-d7/a0-a6,-(sp)
 	ENTER
 	move.l	a1,-(sp)
@@ -423,6 +498,29 @@ tc_back:
 	movem.l	(sp)+,d0-d7/a0-a6
 tc_out:
 	rte
+
+| Trace, on a 68000: back_soon() in sched.c has set the bit in the frame of a program that was
+| in the ROM when somebody else should have had the processor.  Now it is back.
+SYM(resched_entry):
+	tst.w	SYM(kernel_ready)
+	beq	SYM(other_entry)
+	move.l	a0,-(sp)
+	move.l	SYM(curproc),a0
+	tst.w	PR_BACKSOON(a0)
+	move.l	(sp)+,a0
+	beq	SYM(other_entry)
+	or.w	#0x0600,sr		| before the bit is cleared: a tick would set it again
+	and.w	#0x7fff,(sp)
+	btst	#5,(sp)			| its first instruction was a trap: after that one
+	bne	1f
+	movem.l	d0-d7/a0-a6,-(sp)
+	ENTER
+	move.l	a1,-(sp)
+	jsr	SYM(back_now)
+	addq.l	#4,sp
+	LEAVE
+	movem.l	(sp)+,d0-d7/a0-a6
+1:	rte
 
 | ---------------------------------------------------------------------
 | VBL, once there are several screens (spr_vscreen(), sched.c): the TOS

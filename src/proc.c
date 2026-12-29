@@ -196,6 +196,8 @@ void proc_setup_frame(struct proc *p, struct tframe *tf)
 
     sp = (char *)((ulong)sp & ~3UL);
     kmemcpy(sp, tf, tfsize);
+    p->ssp0 = (ulong)sp + tfsize;
+    p->back_soon = 0;
     p->syslo = (ulong)p->kstack;
     p->systop = p->syslo + SYSSTACK_SIZE;
     p->sysbusy = 1;                  /* until fork_trampoline is done  */

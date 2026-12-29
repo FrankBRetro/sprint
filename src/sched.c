@@ -47,13 +47,14 @@ short kernel_preempt = 1;
 short slices_base = 2;
 void *select_chan = &select_chan;
 
-static struct proc *rq_head, *rq_tail;
+struct proc *rq_head;                   /* for timerc_entry, too */
+static struct proc *rq_tail;
 short idling;
 ulong cpu0_user, cpu0_sys;               /* ticks */
 static short ntimeouts;
 /* when the clock has to look at the timeouts and alarms again: not at each tick */
-static short due_any;
-static ulong due_at;
+short due_any;                          /* these are for timerc_entry, too */
+ulong due_at;
 
 void timeout_due(ulong when)
 {
@@ -61,8 +62,6 @@ void timeout_due(ulong when)
         due_at = when;
     due_any = 1;
 }
-static short keytick;
-static short vectick;
 extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
 short vectors_lost;
 ulong nswitches;                /* U:\KERN\sched */
@@ -72,7 +71,6 @@ ulong nswitches;                /* U:\KERN\sched */
 #define FSHIFT 11
 #define FIXED_1 (1L << FSHIFT)
 ulong loadavg_fp[3];
-static short loadtick;
 
 static void calc_load(void)
 {
@@ -547,10 +545,10 @@ void select_wake(void *key)
  * clock interrupt looks at them, so interrupt code need not know of us.
  * All callers must name the same 'shared' (there is one AES). */
 static char ev_chan;
-static short ev_waiters;                /* processes in SPR_SLEEP           */
-static volatile short *ev_shared;
-static short ev_keys = -1;
-static short ev_ended;                  /* a process has ended              */
+short ev_waiters;                       /* processes in SPR_SLEEP           */
+volatile short *ev_shared;
+short ev_keys = -1;
+short ev_ended;                         /* a process has ended              */
 static ulong ev_given;                  /* tick somebody was sent to look   */
 
 /* While a TOS workspace is shown, the keys are for its program: they may lie
@@ -1373,7 +1371,6 @@ long own_code(ulong pc)
  * is one from before multitasking: it may be there for ever, and nobody else
  * would get the processor again.  So it is interrupted like any other, but only
  * there: not in the ROM, the kernel or the AES.  Not the AES's own process. */
-#define HOG 20                          /* ticks */
 
 short hog(struct tframe *tf)
 {
@@ -1541,12 +1538,49 @@ void preempt_check(struct tframe *tf)
     }
 }
 
-/* Called from timerc_entry at IPL 6, after the ROM Timer C handler. */
+/*
+ * A program is in a call of the ROM (the VDI, mostly), where it cannot be interrupted, and
+ * somebody else should have the processor.  A program that draws all the time is there
+ * nearly always: until now the others waited until a tick came between two calls, which could
+ * take a second and more.  So we set the trace bit in the frame that the call will return
+ * through: then we are called, once, as soon as it is back in user mode.  It costs nothing
+ * otherwise.  On a 68000 only; not if a debugger has the vector.
+ */
+static void back_soon(struct proc *p, struct tframe *tf)
+{
+    extern void resched_entry(void);
+    ushort *f = (ushort *)(p->ssp0 - 6);
+    ulong pc;
+
+    if (cpu_level || !p->ssp0 || p->in_rom || rom_depth || p->tosvs
+        || (ulong)tf != p->systop - TF_FULL     /* in the kernel: that looks itself (ENTER) */
+        || *(void **)0x24 != (void *)resched_entry || (*f & 0xf8e0))       /* already, or not a frame from user mode */
+        return;
+    pc = *(ulong *)(f + 1);
+    if ((pc & 1) || !mem_find(p, pc, NULL))
+        return;
+    *f |= SR_TRACE;
+    p->back_soon = 1;
+}
+
+void back_now(struct tframe *tf)
+{
+    curproc->back_soon = 0;
+    preempt_check(tf);
+}
+
+/* Called from timerc_entry at IPL 6, after the ROM Timer C handler, ten times a second and
+ * for each tick that has something to do here.  The rest is only counted, there: what this
+ * looks at each time has to be looked at there as well. */
+short tick_left;
+
 void timer_tick(struct tframe *tf)
 {
+    static ulong load_at, vec_at;
     struct proc *p;
 
     ticks++;
+    tick_left = debug_level >= 3 ? 0 : HZ / 10 - 1;
     if (!curproc)
         return;
 
@@ -1599,29 +1633,34 @@ void timer_tick(struct tframe *tf)
     if (ev_waiters)
         ev_check();
 
-    if (++loadtick >= 5 * HZ) {
-        loadtick = 0;
+    if (ticks - load_at >= 5 * HZ) {
+        load_at = ticks;
         calc_load();
     }
 
     /* once a second: is anybody taking our trap vectors away? */
-    if (++vectick >= HZ) {
-        vectick = 0;
+    if (ticks - vec_at >= HZ) {
+        vec_at = ticks;
         if (*(void **)0x84 != (void *)trap1_entry)  vectors_lost |= 1;
         if (*(void **)0xb4 != (void *)trap13_entry) vectors_lost |= 2;
         if (*(void **)0xb8 != (void *)trap14_entry) vectors_lost |= 4;
     }
 
-    if (++keytick >= 4) {           /* 50 Hz is plenty for ^C */
-        keytick = 0;
-        con_checkkeys();
-    }
+    con_checkkeys();
 
-    if (!idling && curproc->state == S_RUN && --curproc->slice <= 0)
-        need_resched = 1;
+    if (!idling && curproc->state == S_RUN && --curproc->slice <= 0) {
+        if (rq_head) {
+            need_resched = 1;
+        } else {                    /* nobody waits: another slice */
+            curproc->hog = 1;
+            curproc->slice = slice_for(curproc);
+        }
+    }
 
     kbd_window();
     preempt_check(tf);
+    if (need_resched && (tf->sr & SR_SUPER))
+        back_soon(curproc, tf);
 
     /* a signal may be waiting for a CPU bound user process */
     if (curproc->sigpending && sig_deliverable(curproc) &&

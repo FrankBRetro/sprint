@@ -195,6 +195,26 @@ reads every year from 2000 on as 2028. clock.c reads it itself once at the start
 GEMDOS's clock count, and writes the right year when somebody sets the time. Mega ST, TT
 and Falcon have a clock chip, and are left to the ROM.
 
+### The clock interrupt
+
+200 times a second, so on an 8 MHz ST every 400 cycles are 1 %. Nearly all ticks only count:
+`timerc_entry` does that itself, with two registers and without the change of stacks. It
+calls `timer_tick()` ten times a second and whenever that could have something to do: a
+timeout, an event for the AES, a key, a signal, the end of a slice while somebody waits. What
+`timer_tick()` looks at each time has to be looked at there, too. (Before: 11 % of the
+processor; now about 4.)
+
+### Switching while a program is in the ROM
+
+The ROM cannot be interrupted for another program, and a VDI call does not come back through
+the kernel. A program that draws all the time is nearly always in there, and the others had
+to wait for a tick between two calls: half a second on average, up to 1.7 s. Now
+`back_soon()` sets the trace bit in the frame through which the call will return
+(`ssp0`: where a trap from user mode puts it), and the processor calls `resched_entry` as
+soon as the program is back. Only when somebody waits, so it costs nothing otherwise. The
+longest wait is one call: 20 ms for scrolling the screen, 60 ms for a large filled circle.
+68000 only, and not while a debugger has the trace vector.
+
 ### Settings
 
 GEMDOS 0x1f6, `spr_setting(which, value)`: the time slice, `shown_boost`,

@@ -37,7 +37,7 @@ extern void trap1_entry(void), trap13_entry(void), trap14_entry(void);
 extern void timerc_entry(void);
 extern void buserr_entry(void), addrerr_entry(void), illegal_entry(void);
 extern void zerodiv_entry(void), chk_entry(void), trapv_entry(void);
-extern void priv_entry(void), linef_entry(void), nmi_entry(void), other_entry(void);
+extern void priv_entry(void), linef_entry(void), nmi_entry(void), other_entry(void), resched_entry(void);
 extern struct proc *initproc;
 extern char *init_args, *gem_args;
 extern struct proc *spawn_file(const char *path, const char *args);
@@ -125,7 +125,7 @@ static void install_vectors(void)
             volatile ulong *v = (volatile ulong *)((long)others[i] * 4);
 
             if ((*v & 0xffffff) - rom < 0x100000)       /* it is still the ROM's */
-                *v = (ulong)other_entry;
+                *v = (ulong)(others[i] == 9 && !cpu_level ? resched_entry : other_entry);
         }
     }
     spl(sr);
