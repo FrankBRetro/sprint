@@ -29,7 +29,9 @@ Calls go straight to the ROM, untouched, when the kernel is not running yet,
 when we are already inside ROM code (`rom_depth`), or when the caller is at
 raised IPL (interrupt code calling the BIOS).
 
-## Processes and scheduling
+## Processes and the SpriNTer
+
+The scheduler is called the SpriNTer (`sched.c`).
 
 Each process has its own 4 KB system stack, on which the kernel runs, and a
 separate 4 KB supervisor stack for trap frames, the VDI and AES trap handlers.
@@ -214,6 +216,34 @@ to wait for a tick between two calls: half a second on average, up to 1.7 s. Now
 soon as the program is back. Only when somebody waits, so it costs nothing otherwise. The
 longest wait is one call: 20 ms for scrolling the screen, 60 ms for a large filled circle.
 68000 only, and not while a debugger has the trace vector.
+
+### Real time
+
+There are four classes, after the example of BeOS. Low (nice 20) runs when nobody else
+wants to; Normal (0 to 19) takes turns; Display (-19 to -1) is what the user looks at
+and goes first (the AES gives it to the program in front); and Real time (-20) runs as
+soon as it has something to do.
+
+That holds in the ROM as well. When a real-time thread wakes up while a program is in a VDI
+call, reads from a floppy disk, or is in an AES, `rt_hold()` keeps that program (`rt_held`) and
+lets the thread run, on its own stacks. Until all of them sleep again only real-time threads
+run, so nobody else gets into the ROM, and the ROM goes on where it was. On an 8 MHz STE a
+thread that wants to run every 20 ms is 2 to 13 ms late at worst, where it was 70 ms (a large
+circle) to 830 ms (`Rwabs` from a floppy).
+
+* What such a thread wants from the ROM has to wait until that is free: `rom_gate()`, at the
+  kernel's door and, while somebody is held, at trap #2. So it may call everything, but should
+  only wait and compute where the time matters. Kernel calls that need the big lock wait, too.
+* `rt_watch()`: after a quarter of a second without a pause, or more than nine tenths of a
+  second, it is treated like all others for the rest of that second. It cannot stop the machine.
+* A thread that sleeps in a call made from supervisor mode does not interrupt the ROM: the AES
+  of MultiTOS works on the stack of such a client.
+* It must not use the blitter, the sound chip or the disk controller itself: the ROM may be in
+  the middle of using them. The DMA sound registers are free.
+
+`demos/rtplay` plays modules that way: the sound is a real-time thread, reading and unpacking
+is another one with nice 5, and the first one has the window. 80 ms of sound in reserve are
+enough for no gap at all while windows are moved and drawn.
 
 ### Settings
 

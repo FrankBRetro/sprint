@@ -44,6 +44,20 @@ long (*old_exc[12])(void);
 
 void rom_enter(void)
 {
+    ushort sr;
+
+    if (rt_held || vs_owed)
+        rom_gate();
+    sr = spl7();
+    if (curproc)
+        curproc->in_rom++;
+    rom_depth++;
+    spl(sr);
+}
+
+/* the same for Supexec(): that is the program's own code, not the ROM */
+void rom_enter_own(void)
+{
     ushort sr = spl7();
     if (curproc)
         curproc->in_rom++;
@@ -57,6 +71,8 @@ void rom_leave(void)
     rom_depth--;
     if (curproc)
         curproc->in_rom--;
+    if (!rom_depth)
+        wakeup(&rt_held);               /* rom_gate() */
     spl(sr);
 }
 

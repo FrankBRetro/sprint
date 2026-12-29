@@ -156,6 +156,8 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
     if (debug_level >= 4)
         kdebug(4, "%d: XBIOS %d (%x %x %x %x) ...", p->pid, fn,
                args[1], args[2], args[3], args[4]);
+    if (vs_owed && (fn < 8 || fn > 82))      /* about the screen: Physbase, Setcolor, VsetMode... */
+        rom_gate();
     switch (fn) {
     case 37:                                /* Vsync */
         if (p->tosvs || (tf->sr & SR_IPLMASK) > 0x0300) {
@@ -177,7 +179,7 @@ long xbios_dispatch(struct tframe *tf, ushort *args)
     case 38: {                              /* Supexec */
         long (*f)(void) = (long (*)(void))(((ulong)args[1] << 16) | args[2]);
         extern long super_call(long (*f)(void), struct tframe *tf);
-        rom_enter();                        /* no preemption inside */
+        rom_enter_own();                    /* no preemption inside */
         /* with the caller's registers, as TOS does: startup codes find
          * their variables through a4 in here (Lattice C, LINES.APP) */
         r = super_call(f, tf);

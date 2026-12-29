@@ -423,6 +423,8 @@ struct proc {
     short lost;                  /* turn time owed, 1/192 tick (sched.c) */
     short hogs;                  /* ticks in supervisor mode: hog()      */
     short back_soon;             /* resched_entry is to be called when it is back in user mode */
+    short rt_off;                /* real time, but it took too much: not until the next second */
+    ulong rt_win, rt_used, rt_woke; /* when this second began, and its time then and as it woke */
     ulong ssp0;                  /* its supervisor stack while it is in user mode, from a trap's view */
 };
 
@@ -877,9 +879,11 @@ long  clock_setdate(ushort d);
 long  clock_settime(ushort t);
 short clock_xbios(short fn, ushort *args, long *r);
 enum { VS_TABLE, VS_USE, VS_FRONT, VS_FORGET, VS_NOW, VS_ROMMEM, VS_KEY, VS_VEX, VS_TAKE, VS_GIVE,
-       VS_DIRTY };
+       VS_DIRTY, VS_BUSY, VS_ALONE };
 extern ulong **vs_vex;           /* where the VDI has four vectors, see VS_VEX */
 extern struct vscreen *vs_now, *vs_front;
+extern volatile short vs_vblraw, tc_alone;
+extern volatile uchar vs_curlate;
 long  spr_vscreen(short op, void *arg);
 struct vscreen *vs_vbl_in(void);
 void  vs_vbl_out(struct vscreen *v);
@@ -914,6 +918,10 @@ long  rom_bios(const char *fmt, ...);
 long  rom_xbios(const char *fmt, ...);
 long  rom_pass(short trapno, ushort *args);   /* forward a user call */
 void  rom_enter(void);
+void  rom_enter_own(void);
+void  rom_gate(void);
+void  rt_hold(struct tframe *tf);
+extern struct proc *rt_held, *vs_owed;
 void  rom_leave(void);
 extern volatile short rom_depth;
 extern short kernel_ready;

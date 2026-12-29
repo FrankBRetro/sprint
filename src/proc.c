@@ -155,7 +155,7 @@ static void inherit(struct proc *p, struct proc *parent)
     p->tk->umask = parent->tk->umask;
     p->domain = parent->domain;
     p->tk->curdrv = parent->tk->curdrv;
-    p->logbase = parent == curproc ? V_BAS_AD : parent->logbase;
+    p->logbase = parent == curproc && vs_owed != parent ? V_BAS_AD : parent->logbase;
     p->vs = parent->vs;
     p->intos = p->vs && p->vs->tos;
     if (p->vs && p->vs->tos)
@@ -455,7 +455,7 @@ long spr_thread(ulong entry, long arg, ulong stack, long size, long flags)
     c->euid = lead->euid; c->egid = lead->egid;
     c->nice = curproc->nice;
     c->domain = lead->domain;
-    c->logbase = V_BAS_AD;
+    c->logbase = vs_owed == curproc ? curproc->logbase : V_BAS_AD;
     c->vs = curproc->vs;
     c->intos = lead->intos;
     c->tosvs = curproc->tosvs;
@@ -605,6 +605,8 @@ void do_exit(struct proc *p, long code)
         p->tk->code = code;
     }
     threads_stop(p);
+    if (vs_owed)                    /* what follows asks the BIOS about its screen */
+        rom_gate();
     kdebug(2, "pid %d (%s) exits, code %ld", p->pid, p->name, code);
     /* never preempted from here on: once it is a zombie it is off the
      * run queue, and must still get to wake its parent */
@@ -793,6 +795,8 @@ static struct proc *clone_proc(long *err)
     c->tk->base = curproc->tk->base;
     copy_fds(curproc, c);
     tf = *curproc->tf;
+    if (curproc->back_soon)
+        tf.sr &= ~SR_TRACE;             /* that is the parent's: back_soon() */
     tf.d[0] = 0;                     /* child sees 0 */
     proc_setup_frame(c, &tf);
     c->ctx.usp = get_usp();

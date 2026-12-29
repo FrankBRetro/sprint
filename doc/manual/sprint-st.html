@@ -154,6 +154,7 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <li>Use one workspace, or one with fewer colours.</li>
 <li>Some programs take all the memory there is and keep it. Reduce that in SpriNT with <code>MAXMEM</code>.</li>
 <li>The program in front answers first, also when others compute. Its nice value is 5 lower as long as it is in front; what you set yourself stays.</li>
+<li>The <b>SpriNTer</b>, SpriNT's scheduler, knows four classes of priority: <b>Low</b> only gets what nobody else wants, <b>Normal</b> is how a program starts, <b>Display</b> goes before those, and <b>Real time</b> runs on time even while another program draws or reads a floppy disk. FTracker and RTPlay play their music that way. TaskMan and Fprio change the class; so do <code>snice</code> and <code>srenice</code> in MShell.</li>
 <li>If a program that computes makes the others slow, give it a higher <i>nice</i> value: in TaskMan, or with <code>nice</code> in MShell.</li></ul>
 
 <h1>11. When something goes wrong</h1>

@@ -528,6 +528,8 @@ long dos_dispatch(struct tframe *tf, ushort *args)
 void super_commit(void)
 {
     if (curproc && curproc->superreq) {
+        spl7();                         /* until the rte: they are there once, and a real-time
+                                         * thread could come in between */
         super_req = curproc->superreq;
         super_sp = curproc->supersp;
         curproc->superreq = 0;

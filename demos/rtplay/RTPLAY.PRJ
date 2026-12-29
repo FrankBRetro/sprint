@@ -1,0 +1,12 @@
+; RTPlay is a SpIDE project
+project "RTPlay"
+version "1.0"
+type c
+forms 0
+multitask 1
+file "RTPLAY.C"
+file "SONG.C"
+file "UNPACK.C"
+file "PLAY.C"
+file "MIX.S"
+file "SOUND.C"

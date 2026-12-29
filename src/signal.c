@@ -220,6 +220,10 @@ void check_sigs(struct tframe *tf)
             ctx = (struct sigctx *)usp;
             ctx->magic = SIGCTX_MAGIC;
             kmemcpy(&ctx->tf, tf, fsize);
+            if (p->back_soon) {             /* our trace bit: not again after the handler */
+                p->back_soon = 0;
+                ctx->tf.sr &= ~SR_TRACE;
+            }
             if (p->pause_restore) {
                 ctx->oldmask = p->pause_oldmask;
                 p->pause_restore = 0;
@@ -280,8 +284,10 @@ void kernel_exit(struct tframe *tf)
      * the client's stack, replies with Pmsg, and is still on that stack when
      * it releases the _UMI semaphore the client is waiting for.  Otherwise
      * need_resched stays set for the next exit or tick in user mode. */
-    if (need_resched && (!(tf->sr & SR_SUPER) || hog(tf)))
+    if (need_resched && (!tc_alone || rt_held) && (!(tf->sr & SR_SUPER) || hog(tf)))
         schedule();
+    else if (need_resched)
+        rt_hold(tf);                    /* nobody but a real-time thread, and then on with this one */
     if (p->tosvs && tos_own(tf))
         tos_freeze();
     if (p->wtf) {

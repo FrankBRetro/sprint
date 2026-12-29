@@ -78,11 +78,11 @@ typedef struct
 static ROW main_row[8], sub_row[ROWS], act_row[12];
 static MENU menu, sub, act;             /* the first one; what it opens; for one process or thread */
 
-/* the priorities, as BeOS calls them, for Prenice() */
-#define LEVELS      6
+/* the four classes of priority, after the example of BeOS, and what they are for Prenice() */
+#define LEVELS      4
 static const struct { WORD nice; const char *name; } level[LEVELS] =
 {
-    { -20, "Real time" }, { -12, "Urgent display" }, { -6, "Display" }, { 0, "Normal" }, { 8, "Low" }, { 20, "Only when idle" }
+    { -20, "Real time" }, { -5, "Display" }, { 0, "Normal" }, { 20, "Low" }
 };
 static WORD act_pid, act_tgid, act_all; /* for whom; all threads of the process */
 static char act_name[20];
@@ -309,9 +309,7 @@ static void act_fill(const ROW *from)
     act_tgid = p->tgid;
     act_all = p->pid == p->tgid;
     strcpy(act_name, boss->name);
-    for (i = 1; i < LEVELS; i++)        /* the nearest one */
-        if (2 * p->nice > level[i - 1].nice + level[i].nice)
-            best = i;
+    best = p->nice <= -20 ? 0 : p->nice < 0 ? 1 : p->nice < 20 ? 2 : 3;
     for (i = 0; i < LEVELS; i++)
     {
         r = new_row(&act, i + 1, 0, level[i].name);
