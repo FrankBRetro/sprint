@@ -35,7 +35,7 @@ KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -51,6 +51,9 @@ src/%.o: src/%.c src/sprint.h src/types.h src/mintfs.h
 src/sprint.prg: $(KOBJS)
 	$(CC) -m68000 -nostdlib -nostartfiles -o $@ $(KOBJS) -lgcc
 	$(STRIP) $@
+
+demos/passball.app: demos/passball.c
+	$(CC) $(UCFLAGS) -s -o $@ demos/passball.c -lgem
 
 demos/lines.prg: demos/lines.c
 	$(CC) $(UCFLAGS) -s -o $@ demos/lines.c -lgem
@@ -111,6 +114,7 @@ dist: all
 	mkdir -p dist/CPX
 	mkdir -p dist/DEMOS
 	cp demos/lines.prg dist/DEMOS/LINES.PRG
+	cp demos/passball.app dist/DEMOS/PASSBALL.APP
 	cp acc/alert.acc dist/ALERT.ACC
 	cp acc/sprpanel.acc dist/SPRPANEL.ACC
 	cp acc/launch.acc dist/LAUNCH.ACC
@@ -127,7 +131,7 @@ dist: all
 
 clean:
 	$(MAKE) -C acc clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist clean

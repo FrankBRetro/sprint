@@ -17,4 +17,5 @@ acc/*.acc
 acc/*.cpx
 acc/*.prg
 acc/*.app
+demos/*.app
 build/

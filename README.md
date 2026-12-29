@@ -26,6 +26,8 @@ Public License, version 2 or (at your option) any later version — see
 * Threads, waiting for several things at once, and priorities (`src/sprint.h`).
 * Real-time threads (nice -20) that run on time even while another program is in the ROM:
   `demos/rtplay` is a small module player that shows it.
+- **Messages between processes**: `demos/passball.c` is two processes with a window each that
+  pass a ball to each other.
 * **Still to come:** memory protection for the 68030 (`MEMPROT=`); the plan is in
   `doc/MEMORY-PROTECTION.txt`.
 
