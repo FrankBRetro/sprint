@@ -49,7 +49,7 @@ void knows_term(void);          /* tells the AES that we end when it says AP_TER
 
 /* ---- the kernel ---- */
 
-#define MOST_CPUS   16
+#define MOST_CPUS   32
 
 typedef struct { ULONG user, sys, idle; } CPUTIME;
 

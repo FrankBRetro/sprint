@@ -142,8 +142,8 @@ static WORD meter_begin(void)
     bar_h = aes(121, 3, 1, 2);
     if (bar_h < 8)
         return 0;
-    one = (cpus <= 2) ? 9 : (cpus <= 4) ? 7 : 5;
-    gap = 2;
+    one = (cpus <= 2) ? 9 : (cpus <= 4) ? 7 : (cpus <= 16) ? 5 : 4;
+    gap = (cpus <= 16) ? 2 : 1;
     mix_w = Fattrib(mixer, 0, 0) >= 0 ? SPEAKER : 0;
     if (!pic_new(&bar, mix_w + cpus * (one + gap) + 6, bar_h))
         return 0;

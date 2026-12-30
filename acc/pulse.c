@@ -26,6 +26,7 @@
 #endif
 #define BAR_X       (MARGIN + CHIP + 10 + BUTTON + 6)
 #define BAR_W       (LIGHTS * LIGHT_W + 3)
+#define COL_W       (BUTTON + 6 + BAR_W + MARGIN)      /* a second column, with more than 16 */
 #define WIDTH       (BAR_X + BAR_W + MARGIN)
 #define TICK        33L                 /* ms: 30 times a second */
 
@@ -39,7 +40,8 @@
 
 static PIC pic;
 static WORD vh, planes, win = -1;
-static WORD cpus, height;
+static WORD cpus, height, width;
+static WORD rows;                       /* in a column */
 static GRECT work;
 #ifdef GPU
 static WORD busy_now;                    /* thousandths */
@@ -69,7 +71,13 @@ static ULONG glow(WORD i)
 
 static WORD row(WORD n)
 {
-    return MARGIN + n * ROW_H + (cpus * ROW_H < CHIP ? (CHIP - cpus * ROW_H) / 2 : 0);
+    return MARGIN + (n % rows) * ROW_H + (rows * ROW_H < CHIP ? (CHIP - rows * ROW_H) / 2 : 0);
+}
+
+
+static WORD bar_x(WORD n)
+{
+    return BAR_X + (n / rows) * COL_W;
 }
 
 
@@ -77,11 +85,11 @@ static void draw_bar(WORD n, WORD busy, WORD on)
 {
     WORD i, x, lit = min((busy + 25) / 50, LIGHTS);
 
-    pic_box(&pic, BAR_X, row(n), BAR_W, BAR_H, NIGHT);
-    pic_frame(&pic, BAR_X, row(n), BAR_W, BAR_H, DARK, LIGHT);
+    pic_box(&pic, bar_x(n), row(n), BAR_W, BAR_H, NIGHT);
+    pic_frame(&pic, bar_x(n), row(n), BAR_W, BAR_H, DARK, LIGHT);
     for (i = 0; i < LIGHTS; i++)
     {
-        x = BAR_X + 2 + i * LIGHT_W;
+        x = bar_x(n) + 2 + i * LIGHT_W;
         pic_box(&pic, x, row(n) + 2, LIGHT_W - 1, BAR_H - 4, !on ? 0x00303030UL : i < lit ? glow(i) : 0x00383c38UL);
         if (on && (i < lit))            /* it stands out a little */
             pic_box(&pic, x, row(n) + 2, LIGHT_W - 1, 2, glow(i) + 0x00182018UL);
@@ -295,7 +303,7 @@ static void chip(WORD turned)
     body(-THICK, 175 - (WORD)(((long)cosine * 85) >> 14));
 
     /* four pixels into one */
-    n = MARGIN + max(0, (cpus * ROW_H - CHIP) / 2);
+    n = MARGIN + max(0, (rows * ROW_H - CHIP) / 2);
     for (y = 0; y < CHIP; y++)
     {
         const ULONG *s = big + (long)y * 2 * BIG;
@@ -355,7 +363,7 @@ static WORD gpu_busy(BUSY *b)
 
 static void draw_button(WORD n, WORD on)
 {
-    WORD x = BAR_X - 6 - BUTTON, y = row(n);
+    WORD x = bar_x(n) - 6 - BUTTON, y = row(n);
 
 #ifdef GPU
     (void)x, (void)y, (void)on;
@@ -371,7 +379,7 @@ static void draw_button(WORD n, WORD on)
 
 static void draw_chip(void)
 {
-    WORD y = MARGIN + max(0, (cpus * ROW_H - CHIP) / 2), x = MARGIN, i;
+    WORD y = MARGIN + max(0, (rows * ROW_H - CHIP) / 2), x = MARGIN, i;
 
     for (i = 0; i < 9; i++)             /* its feet */
     {
@@ -392,7 +400,7 @@ static ULONG which_on(void)
 #else
     long on = gemdos(0x1f6, SET_CPU, -1);
 
-    if (on < 0)                         /* an older kernel: the first ones */
+    if ((on < 0) && !(on & 1))          /* an error, from an older kernel: the first ones.  The first one is always on */
         on = (1L << spr_setting(SET_CPUS, -1)) - 1;
     return on;
 #endif
@@ -430,7 +438,7 @@ static void draw_text(ULONG used)
     h = vd_font(vh, 13);
 #endif
     x = work.g_x + MARGIN + CHIP / 2;
-    y = work.g_y + MARGIN + max(0, (cpus * ROW_H - CHIP) / 2) + CHIP / 2;
+    y = work.g_y + MARGIN + max(0, (rows * ROW_H - CHIP) / 2) + CHIP / 2;
 #ifdef GPU
     vd_text(vh, x - vd_width(vh, gpu_name) / 2, y + CHIP / 2 + 3, 18, gpu_name);
     h = vd_font(vh, 13);
@@ -444,7 +452,7 @@ static void draw_text(ULONG used)
     for (i = 0; i < cpus; i++)
     {
         num(s, i + 1);
-        vd_text(vh, work.g_x + BAR_X - 6 - BUTTON + (BUTTON - vd_width(vh, s)) / 2 + 1,
+        vd_text(vh, work.g_x + bar_x(i) - 6 - BUTTON + (BUTTON - vd_width(vh, s)) / 2 + 1,
                 work.g_y + row(i) + (BUTTON - h) / 2, ((used >> i) & 1) ? 16 : 18, s);
     }
 }
@@ -509,11 +517,13 @@ void gem_main(void)
     vd_colour(vh, 16, LIGHT);
     vd_colour(vh, 17, 0x00a0a0b0UL);
     vd_colour(vh, 18, 0x00606060UL);
-    height = max(cpus * ROW_H - 5, CHIP) + 2 * MARGIN;
+    rows = (cpus > 16) ? (cpus + 1) / 2 : cpus;
+    width = WIDTH + ((cpus > rows) ? COL_W : 0);
+    height = max(rows * ROW_H - 5, CHIP) + 2 * MARGIN;
 #ifdef GPU
     height += 8;                        /* its name is below it */
 #endif
-    if (!pic_new(&pic, WIDTH, height))
+    if (!pic_new(&pic, width, height))
     {
         appl_exit();
         return;
@@ -524,7 +534,7 @@ void gem_main(void)
     wind_get(0, WF_WORKXYWH, &desk);
     r.g_x = desk.g_x;
     r.g_y = desk.g_y;
-    r.g_w = WIDTH;
+    r.g_w = width;
     r.g_h = height;
     wind_calc(0, all, &r, &part);
     part.g_x = desk.g_x;                /* in the bottom left corner */
@@ -546,7 +556,7 @@ void gem_main(void)
     }
     graf_mouse(0, NULL);
     whole.g_x = whole.g_y = 0;
-    whole.g_w = WIDTH;
+    whole.g_w = width;
     whole.g_h = height;
 
     while (win > 0)
@@ -580,7 +590,7 @@ void gem_main(void)
 #else
             for (i = 1; i < cpus; i++)
 #endif
-                if ((m.x >= work.g_x + BAR_X - 6 - BUTTON) && (m.x < work.g_x + BAR_X - 6)
+                if ((m.x >= work.g_x + bar_x(i) - 6 - BUTTON) && (m.x < work.g_x + bar_x(i) - 6)
                  && (m.y >= work.g_y + row(i)) && (m.y < work.g_y + row(i) + BUTTON))
                 {
                     gemdos(0x1f6, SET_CPU, (WORD)((i + 1) | (((now >> i) & 1) ? CPU_OFF : 0)));
@@ -598,7 +608,7 @@ void gem_main(void)
             turned = (turned + 2) & 1023;
             chip(turned);
             part.g_x = MARGIN;
-            part.g_y = MARGIN + max(0, (cpus * ROW_H - CHIP) / 2);
+            part.g_y = MARGIN + max(0, (rows * ROW_H - CHIP) / 2);
             part.g_w = part.g_h = CHIP;
             show(&part, used, 0);
         }
@@ -617,7 +627,7 @@ void gem_main(void)
                 continue;
             shown[i] = lights;
             draw_bar(i, busy[i].user + busy[i].sys, ((used >> i) & 1));
-            part.g_x = BAR_X;
+            part.g_x = bar_x(i);
             part.g_y = row(i);
             part.g_w = BAR_W;
             part.g_h = BAR_H;
