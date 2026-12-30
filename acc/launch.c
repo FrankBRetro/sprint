@@ -46,6 +46,7 @@
 #define WSO_STAGE   22
 #define WSO_VIEW    23
 #define WSO_SHOW    1
+#define WSO_PUSH    25          /* the mouse gets to the next one at the edge of the screen: 0, 1, or 0xff to read it */
 #define MS_PICTURE  0x5760      /* word 5: this workspace has another picture behind it */
 #define WSO_BEST    17
 #define WSO_SETTING 5           /* (which << 8) | value, or | 0xff to read it: 0x100 | value */
@@ -587,6 +588,7 @@ static void make_line(char *to, const PROGRAM *g)
 /* ---- dialogs ---- */
 
 static WORD npick;
+static WORD whats;
 static WORD picked(WORD o, const GRECT *clip);
 static OBJECT dia[52];
 static TEDINFO ted[5];
@@ -595,7 +597,7 @@ static WORD ndia, nted, dia_y, dia_step, dia_h;
 static void dia_begin(const char *title, WORD w, WORD lines)
 {
     ndia = nted = 0;
-    npick = 0;
+    npick = whats = 0;
     /* a button with an edge is larger than its object: with small letters it needs the room */
     dia_h = (ch > 8) ? ch + 2 : ch + 1;
     dia_step = (ch > 8) ? ch + 12 : ch + 8;
@@ -980,6 +982,46 @@ static WORD pick_list(WORD o, const char *const *text, const WORD *off, WORD n, 
     return out.item - 1;
 }
 
+/* ---- a desktop, or a shell over the whole screen ---- */
+
+#define QUARTERS    4
+#define SHELLS      5
+enum { W_DESKTOP, W_APPS, SHELL1 };
+
+static const char *const shell_text[SHELL1 + SHELLS] = { "  Desktop", "  Apps", "  MSH", "  ASH", "  VSH", "  CP/M", "  DOS" };
+static const char *const shell_tail[SHELLS] = { "-v -e msh", "-v -e ash", "-v -e vsh", "-v -e cpm", "-v -e dos" };
+static WORD what_box[QUARTERS], what[QUARTERS];     /* W_DESKTOP..., SHELL1 + which one */
+static WORD what_first;             /* SHELL1: only shells are in the list */
+
+static void what_pick(WORD x, WORD w)
+{
+    what_box[whats] = pick_box(x, w);
+    dia[what_box[whats] + 1].ob_spec.string = (char *)shell_text[what[whats]] + 2;
+    whats++;
+}
+
+static WORD what_picked(WORD o, const GRECT *clip)
+{
+    static WORD off[SHELL1 + SHELLS];
+    WORD i, n;
+
+    for (i = 0; i < whats; i++)
+        if ((o >= what_box[i]) && (o <= what_box[i] + 2))
+        {
+            off[W_APPS] = !what_first && !i;    /* the first one has its desktop already */
+            n = pick_list(what_box[i], shell_text + what_first, off + what_first, SHELL1 + SHELLS - what_first, what[i] - what_first);
+            if (n >= 0)
+            {
+                what[i] = n + what_first;
+                dia[what_box[i] + 1].ob_spec.string = (char *)shell_text[what[i]] + 2;
+            }
+            objc_draw(dia, what_box[i], 8, clip);
+            return 1;
+        }
+
+    return 0;
+}
+
 /* a click on one of the two boxes: the dialog goes on */
 static WORD picked(WORD o, const GRECT *clip)
 {
@@ -987,6 +1029,8 @@ static WORD picked(WORD o, const GRECT *clip)
     static const char *text[SCREENS + 1];
     WORD off[SCREENS + 1], number[SCREENS + 1], i, n = 0, now = 0, which;
 
+    if (what_picked(o, clip))
+        return 1;
     if (!npick || (o < size_obj) || (o > depth_obj + 2))
         return 0;
     which = (o >= depth_obj);
@@ -2696,43 +2740,145 @@ static void changed(void)
     state_file(1);
 }
 
+/* MShell without a frame or a menu bar; mode: as for WSO_OPEN, a new workspace, or -1: here.  Returns its number, or 0 */
+static WORD console(WORD mode, WORD which)
+{
+    static char cmd[80], tail[16];
+    PROGRAM *g = by_file("MSHELL.PRG");
+
+    if (!g)                             /* no window has been open yet */
+    {
+        read_inf();
+        g = by_file("MSHELL.PRG");
+    }
+    if (!g)
+    {
+        form_alert(1, "[1][MSHELL.PRG is not installed.][ OK ]");
+        return -1;
+    }
+    copy(cmd, g->path, sizeof(cmd) - 1);
+    strcpy(tail + 1, shell_tail[which - SHELL1]);
+    tail[0] = strlen(tail + 1);
+    if (mode < 0)
+        return shel_write(1, 1, 100, cmd, tail) > 0 ? me : 0;
+
+    return space_call(WSO_OPEN, mode, cmd, tail);
+}
+
+/* Four of them, like one screen that is twice as wide and as high: on an STE it slides from one to the other */
+static void four_workspaces(void)
+{
+#ifndef MAC
+    static const char *const mouse[] = { "The mouse goes from one to the next" };
+#endif
+    static const char *const line[QUARTERS] = { "1, top left:", "2, top right:", "3, below left:", "4, below right:" };
+    WORD i, n, ok;
+#ifndef MAC
+    WORD box;
+#endif
+
+    dia_begin("Four screens", dia_wide(), QUARTERS + 4);
+    what_first = 0;
+    for (i = 0; i < QUARTERS; i++)
+    {
+        dia_line(line[i]);
+        what_pick(19, 13);
+    }
+#ifndef MAC
+    dia_line(NULL);
+    box = dia_choice(mouse, 1, 2, (space_call(WSO_PUSH, 0xff, NULL, NULL) == 0x100) ? -1 : 0);
+    dia[box + 1].ob_flags &= ~RBUTTON;
+#endif
+    dia_line(NULL);
+    dia_y += dia_step / 2;
+    ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
+    dia_button("Cancel", dia_wide() - 11, 9, 0);
+    if (dia_do(0) != ok)
+        return;
+#ifndef MAC
+    space_call(WSO_PUSH, (dia[box + 1].ob_state & SELECTED) != 0, NULL, NULL);
+#endif
+    for (i = 2; i <= QUARTERS; i++)
+    {
+        aes_in[0] = 0x5753;             /* appl_getinfo(): the fourth is the number that a new one gets */
+        aes(130, 1, 5, 0);
+        if (aes_out[4] != i)
+            continue;                   /* it is there already, and stays as it is */
+        if (what[i - 1] >= SHELL1)
+            n = console(0, what[i - 1]);
+        else
+            n = space_call(WSO_OPEN, 0, (what[i - 1] == W_APPS) ? "" : NULL, "");
+        if (n <= 0)
+        {
+            if (!n)
+                no_room();
+            break;
+        }
+        if (what[i - 1] == W_APPS)      /* we are there, and it stays */
+        {
+            go_to(n);
+            has_desk = 0;
+            show_all();
+        }
+    }
+    space_call(WSO_SHOW, 1, NULL, NULL);
+    if (what[0] >= SHELL1)
+    {
+        space_call(WSO_NEXT, 1, NULL, NULL);
+        console(-1, what[0]);
+    }
+}
+
 static void new_workspace(void)
 {
-    static const char *const with[] = { "Apps", "Desktop" };
+    static const char *const with[] = { "Apps", "Desktop", "Shell" };
     static char name[16];
-    WORD f, wbox, ok, n, desktop_too;
+    WORD f, wbox, ok, all, n, with_what, mode;
 
     if (!here)
         return;
     look_around();
     screens_find();
     the_size = the_depth = -1;
-    dia_begin("New workspace", dia_wide(), on_mac ? 7 : 6);
+    dia_begin("New workspace", dia_wide(), on_mac ? 8 : 7);
     dia_line("Name:");
     f = dia_field(name, 10, 15);
     dia_screen();
     dia_layers(0);
     dia_line("With:");
-    wbox = dia_choice(with, 2, 10, 0);
+    wbox = dia_choice(with, 3, 10, 0);
+    dia_line("Shell:");
+    what_first = SHELL1;
+    if (what[0] < SHELL1)
+        what[0] = SHELL1;
+    what_pick(10, 13);
     dia_line(NULL);
-    dia_line(NULL);
+    dia_y += dia_step / 2;
     ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
     dia_button("Cancel", dia_wide() - 11, 9, 0);
-    if (dia_do(f) != ok)
+    all = dia_button("Four...", 2, 9, 0);
+    n = dia_do(f);
+    if (n == all)
+    {
+        what[0] = W_DESKTOP;
+        four_workspaces();
+    }
+    if (n != ok)
         return;
-    desktop_too = chosen(wbox, 2);
+    with_what = chosen(wbox, 3);
     clean(name, 0);
-    n = space_call(WSO_OPEN, ((the_size < 0) ? 0 : WSO_MODE | screen_mode(the_size, the_depth)) | (layers_other() ? WSO_OTHER : 0),
-                   desktop_too ? NULL : "", "");
+    mode = ((the_size < 0) ? 0 : WSO_MODE | screen_mode(the_size, the_depth)) | (layers_other() ? WSO_OTHER : 0);
+    n = (with_what == 2) ? console(mode, what[0]) : space_call(WSO_OPEN, mode, with_what ? NULL : "", "");
     if (n <= 0)
     {
-        no_room();
+        if (!n)
+            no_room();
         return;
     }
     if (name[0])                        /* else the AES calls it "Workspace n" */
         space_call(WSO_NAME, n, name, NULL);
     name[0] = '\0';
-    if (!desktop_too)
+    if (!with_what)
     {
         go_to(n);
         has_desk = 0;
