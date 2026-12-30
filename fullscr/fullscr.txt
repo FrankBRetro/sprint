@@ -72,34 +72,9 @@ In a window
    killed: Psignal(15, ...) for SIGTERM.  A crash leaves it, and the next key is fatal.
    Without the hook: MU_KEYBD, and graf_mkstate() for the shift keys.
 
-For SPECS (as of 0874c36)
--------------------------
-full_run() stays as it is, apart from the time.  Before it:
-
-    static int full_screen(void)                /* main.c calls this */
-    {
-        int r, n = 0, mode = 0;
-        if (is_sprint)
-        {
-            if (Getrez() == 2 && video_kind < 2) return -1;
-            if (video_kind == 3) mode = VgetMonitor() == 2 ? 0x192 : 0x82 | (VsetMode(-1) & 0x20);
-            n = shel_write(0x57, 6, 0x4000 | mode, "", "");
-        }
-        r = full_run();
-        if (n) shel_write(0x57, 6, 0, "", "");
-        return r;
-    }
-
-and in full_run():
-
-    while (opt_limit && ahead() > 0) if (is_sprint && ahead() >= 2) Fselect(5, 0L, 0L, 0L);
-
-and where ahead() finds that it is more than 100 ticks behind: pace_start(), and the DMA
-sound again.  sound_off() before the second call, as now.  F10 in full_run() is only
-seen between two pictures; that is fine at 50 Hz, on a slow machine the interrupt should
-remember that it was pressed.
-
+An example
+----------
 fullscr.c is a complete example (F in its window; F10 or Undo to come back).
 It was tested in Hatari, on STE (TOS 2.06) and Falcon (TOS 4.04), also with
-Control-Alternate-1 and 2 in between and with a crash in full screen.  SPECS itself was
-not tested with it.
+Control-Alternate-1 and 2 in between and with a crash in full screen.  SPECS, the
+Spectrum emulator, does it this way, too.

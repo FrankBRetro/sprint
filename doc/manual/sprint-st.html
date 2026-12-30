@@ -2,7 +2,7 @@
 <div class="cover"><h1>SpriNT</h1><p>Version 1.0 &ldquo;Tyndrum&rdquo; for the Atari ST, STE, TT and Falcon &middot; The manual</p><img style="image-rendering:pixelated" src="st/panel.png" alt=""><div class="foot">Copyright &copy; 2026 Francis C Bullen. Free software under the GNU General Public License, version 2 or later. There is no warranty.</div></div>
 
 <div class="toc"><h1>What is in here</h1><ol>
-<li>What SpriNT is</li><li>Installing</li><li>The desktop and its windows</li><li>Workspaces</li><li>Programs from before</li><li>TOS programs and MShell</li><li>The control panel</li><li>Long file names</li><li>SPRINT.CNF</li><li>Memory and speed</li><li>When something goes wrong</li><li>For programmers</li><li>Licence and thanks</li></ol></div>
+<li>What SpriNT is</li><li>Installing</li><li>The desktop and its windows</li><li>Workspaces</li><li>Programs from before</li><li>TOS programs and MShell</li><li>The control panel</li><li>Long file names</li><li>SPRINT.CNF</li><li>Memory and speed</li><li>Why it answers quickly</li><li>When something goes wrong</li><li>For programmers</li><li>Licence and thanks</li></ol></div>
 
 <h1>1. What SpriNT is</h1>
 <p>&ldquo;Sprint is Not TOS.&rdquo; It is a kernel for the Atari ST, STE, Mega STE, TT and Falcon that lets many programs run at the same time. It takes the place of the kernel of MultiTOS (MiNT 1.08), understands its calls, and goes on where that one stops: while one program waits for a disk, the others need not.</p>
@@ -18,7 +18,22 @@
 <div class="note">Version 1.0 has been tested in emulators: Hatari as an ST, STE, TT and Falcon. If you try it on the real thing, keep a way to start without it.</div>
 
 <h1>2. Installing</h1>
-<p>Unpack <code>SPRINT10.ZIP</code> onto your boot drive, C, so that <code>AUTO</code>, <code>GEM</code> and the others lie in its root. It needs 35 MB. If there are an <code>AUTO</code> folder, an <code>ASSIGN.SYS</code> or accessories already, keep a copy of them first. Then start the machine again.</p>
+<h2>With the installer</h2>
+<p>Unpack the package into a folder of its own on a hard disk, <code>C:\SPR10ST</code> for example, and start <b>INSTALL.PRG</b> from your usual desktop. SpriNT gets a folder of its own, and your usual system stays as it is.</p>
+<figure><img src="st/install.png" alt="The installer"><figcaption>INSTALL.PRG of version 1.0, "Tyndrum".</figcaption></figure>
+<table><tr><th>Choice</th><th>What it means</th></tr>
+<tr><td>Folder</td><td>Where SpriNT goes: any drive and folder, but not the root of a drive. All of the package needs some 40 MB.</td></tr>
+<tr><td>Disk for long names</td><td>A file that SpriNT shows as a drive of its own, on which names can be long, with small and capital letters. The next free letter is taken.</td></tr>
+<tr><td>RAM disk</td><td>Drive R:, up to 2 MB, that grows and shrinks. It takes a little memory also when it is empty.</td></tr>
+<tr><td>XGDOS</td><td>Smooth letters of any size. It needs an <code>ASSIGN.SYS</code> of its own in the root of the drive. If there is one already, you are asked first, and it is called <code>ASSIGN.BAK</code> then. Your usual GDOS would read the new one, too; to go back, give the old one its name again.</td></tr>
+<tr><td>At start</td><td>Ask each time, or start one of the two, and the other while Shift is held down.</td></tr>
+<tr><td>From AUTO&hellip;</td><td>Programs of your own AUTO folder that SpriNT is to have as well: another VDI or GDOS, for example. They are copied into SpriNT&rsquo;s <code>AUTO</code>. You can also do that yourself, at any time.</td></tr></table>
+<p>Your AUTO folder gets two files: <code>SPRBOOT.PRG</code>, which asks and starts SpriNT, and <code>SPRBOOT.INF</code>, which says where it is. If there is a <code>MINT.PRG</code> or another kernel, SPRBOOT has to come before it; the installer offers to put it there.</p>
+<ul><li>Programs that come after SPRBOOT in AUTO only start with your usual system.</li>
+<li>For a new version start its INSTALL.PRG with the same folder. The settings stay.</li>
+<li>To take SpriNT away, delete <code>SPRBOOT.PRG</code> and SpriNT&rsquo;s folder.</li></ul>
+<h2>By hand</h2>
+<p>SpriNT can also be the only system: unpack the package onto your boot drive, C, so that <code>AUTO</code>, <code>GEM</code> and the others lie in its root. If there are an <code>AUTO</code> folder, an <code>ASSIGN.SYS</code> or accessories already, keep a copy of them first. Then start the machine again.</p>
 <p>To begin with less, take only the parts that you want. These belong to the system:</p>
 <table><tr><th>File</th><th>What it is</th></tr>
 <tr><td>AUTO\SPRINT.PRG</td><td>The kernel. It runs the other AUTO programs that come after it itself, and never goes back to TOS.</td></tr>
@@ -43,12 +58,13 @@
 <h2>The programs</h2>
 <table><tr><th>For</th><th>Programs</th></tr>
 <tr><td>Office</td><td>EdWord (writing), FSheet (tables), FCal (calendar), FContact (addresses), Debase (databases), EdCounts (accounts), TeXT (plain text)</td></tr>
-<tr><td>Pictures</td><td>FPaint, FDraw, FFract, FView (shows pictures, texts and PDF), FCap (screen shots)</td></tr>
-<tr><td>Music</td><td>FMUSE (modules, YM, MP3), FSound</td></tr>
-<tr><td>System</td><td>MShell, TaskMan with FLoad, FPulse and Fprio, Dasher, Fbench, XGDOSCFG</td></tr>
-<tr><td>Tools</td><td>FArchive, FDiff, Backer, YCopy, ST-Opus</td></tr>
+<tr><td>Pictures</td><td>FPaint, FDraw, FFract, FView (shows pictures, texts and PDF)</td></tr>
+<tr><td>Music</td><td>FSound (records, plays and changes sounds), RTPlay (plays MOD files)</td></tr>
+<tr><td>System</td><td>MShell, TaskMan with FLoad, FPulse and Fprio, Dasher, XGDOSCFG, FCap (screen shots)</td></tr>
+<tr><td>Tools</td><td>FArchive, FDiff, FConv (converts files), Backer, YCopy, ST-Opus, Fbench</td></tr>
 <tr><td>Programming</td><td>SpIDE, with an assembler and a C compiler</td></tr>
-<tr><td>Emulators</td><td>SPECS (Spectrum), GEORGE (Dragon 32). Their ROMs are not in the package.</td></tr></table>
+<tr><td>Emulators</td><td>SPECS (Spectrum), GEORGE (Dragon 32). Their ROMs are not in the package.</td></tr>
+<tr><td>Demos</td><td>Lines, Passball, and Staple-y, who shows you around</td></tr></table>
 <p>All of them run on a 68000. Each folder has a text about its program.</p>
 <h1>3. The desktop and its windows</h1>
 <figure class="pix"><img src="st/screens.png" alt="The desktop on an STE"><figcaption>The desktop with two folders and the control panel, on a monochrome monitor.</figcaption></figure>
@@ -58,13 +74,25 @@
 <tr><td>Depth</td><td>Puts the window behind the others, or back in front.</td></tr>
 <tr><td>Iconify</td><td>Makes a small picture of it at the lower edge of the screen. A double click there opens it again.</td></tr>
 <tr><td>Full, Size</td><td>As large as possible and back; any other size.</td></tr></table>
+<h2>The file selector</h2>
+<p>It does not stop the other programs. Drag it by its title, or where it is empty, if something below is wanted, and pull the corner at the lower right for more names at once and longer ones. It keeps that size until the computer is switched off.</p>
 <h2>The menu at the top right</h2>
 <figure class="pix"><img src="st/f-wsmenu.png" alt="The workspace menu on a Falcon"><figcaption>The workspace menu, here on a Falcon: programs, workspaces, hide and show, and the free memory.</figcaption></figure>
 <p><b>Hide this program</b> takes its windows away, and it goes on. <b>Show all</b> brings all of them back.</p>
 
+<p><b>Apps</b>: a double click on that icon or on one of the groups opens the launcher's windows. <b>Window &gt; Background&hellip;</b> in their menu gives them a colour and a fill of their own, ready made or your own choice, so that one can tell them from the desktop's windows. Each resolution and number of colours remembers its own. (The desktop's windows have <b>View &gt; Set background&hellip;</b>)</p>
 <h1>4. Workspaces</h1>
 <p>A workspace is a screen of its own, with a desktop, programs and a menu bar. <b>New workspace&hellip;</b> in the menu at the top right makes one, the gadget in the corner goes to the next, and <kbd>Control Alternate 1</kbd>, <kbd>2</kbd>&hellip; go to one directly.</p>
-<p><kbd>Alternate Tab</kbd> goes to the program that was in front before. Hold Alternate and a list of this workspace's programs appears: Tab moves down it, with Shift up, and Esc leaves all as it was.</p><p>Workspaces 1 to 4 lie like the quarters of one large screen: 1 and 2, and below them 3 and 4. On an STE the picture slides from one to the other. <b>New workspace&hellip;</b> opens one with the programs, a desktop, or a shell over the whole screen, without a menu bar; <b>Four&hellip;</b> there opens all four at once, and you choose for each. If you wish, the mouse goes from one to the next when you push on at the edge of the screen. In MShell the command <b>vcon</b> opens a shell in a workspace of its own: <b>vcon ash</b>, for instance.</p>
+<p><kbd>Alternate Tab</kbd> goes to the program that was in front before. Hold Alternate and a list of this workspace's programs appears: Tab moves down it, with Shift up, and Esc leaves all as it was.</p><p><b>New workspace&hellip;</b> opens one with a desktop, the programs, or a shell over the whole screen, without a menu bar. <b>Several&hellip;</b> there opens one that has four screens, two above and two below, or with <b>None</b> in the second row only two side by side. You choose what each of them starts with. In the menu they are one entry, <b>Four screens</b>, with what runs in them below.</p>
+<p>All workspaces lie one below the other, like this, where the second has four screens:</p>
+<pre>1
+1 2
+3 4
+3</pre>
+<table><tr><td><kbd>Control Alternate</kbd> and an arrow key</td><td>One screen up, down, to the left or right on this map</td></tr>
+<tr><td><kbd>Control Alternate</kbd> 1 to 4</td><td>These screens, in a workspace that has several; else the workspace with that number</td></tr>
+<tr><td><kbd>Control Alternate Tab</kbd></td><td>The next workspace. One with several screens shows the one where you were last</td></tr></table>
+<p>On an STE the picture slides from one to the other. If you wish, the mouse goes along when you push on at the edge of the screen; it stays within the screens that belong together. <b>Close workspace</b> closes all screens that belong together. In MShell the command <b>vcon</b> opens a shell in a workspace of its own: <b>vcon ash</b>, for instance.</p>
 <ul><li>Each can have a resolution of its own: medium for writing, low for a paint program.</li>
 <li>Fewer colours leave more memory: 640 &times; 200 with 2 colours, or 320 &times; 200 with 2 or 4, are possible on an ST with a colour monitor.</li>
 <li>Programs in the background go on working. The workspace in front gets more of the processor; how much says the panel <b>Screens</b>, <i>Shown first</i>.</li>
@@ -80,13 +108,14 @@
 
 <h1>6. TOS programs and MShell</h1>
 <h2>SprWin</h2>
-<p>A double click on a <code>.TOS</code> or <code>.TTP</code> program opens a window for it: 80 &times; 25 characters at first, any size later, with 200 lines to scroll back. Each program has its own window, and all of them run at once.</p>
+<p>A double click on a <code>.TOS</code> or <code>.TTP</code> program opens a window for it: 80 &times; 25 characters at first, any size later, with 200 lines to scroll back. Each program has its own window, and all of them run at once. Text is marked with the mouse; a double click marks a word.</p>
 <table><tr><th>Key</th><th>What it does</th></tr>
 <tr><td>Control C, Control Z</td><td>Ends the program; stops it</td></tr>
+<tr><td>Alternate C, Alternate V</td><td>Copies the marked text to the clipboard; pastes. With marked text Control C copies, too</td></tr>
 <tr><td>Alternate O</td><td>Runs a program</td></tr>
 <tr><td>Control Tab</td><td>Next window</td></tr>
 <tr><td>Alternate W, Q</td><td>Closes the window; quits</td></tr>
-<tr><td>Alternate C</td><td>A window for all that programs write to the console</td></tr></table>
+<tr><td>Alternate K</td><td>A window for all that programs write to the console</td></tr></table>
 <h2>MShell</h2>
 <figure class="pix"><img src="st/mshell.png" alt="MShell"><figcaption>MShell with a job in the background.</figcaption></figure>
 <p>MShell is a terminal with tabs and five shells: Unix, Amiga, VMS, CP/M and DOS. A program with <code>&amp;</code> behind it runs in the background; <code>jobs</code>, <code>fg</code>, <code>bg</code> and <code>killall</code> look after them. Drive C is <code>/c</code>, and drive U shows the system: <code>U:\PROC</code> has the processes, <code>U:\KERN</code> what the kernel is doing, <code>U:\PIPE</code> the pipes.</p>
@@ -136,6 +165,7 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <tr><td><code>DEBUG_FILE=path</code></td><td>Messages go into this file</td></tr></table>
 
 <h1 style="break-before:page">10. Memory and speed</h1>
+<p><b>Fast RAM</b> (TT RAM, or the alternative RAM of a memory board) is used by itself: the kernel, the AES, the accessories and the programs of this package go there with all that they allocate. Screens, sound and what the disk chips read and write stay in ST RAM, where the hardware can reach them. On an ST the board's driver has to run before SpriNT, and with TOS 2.06; SpriNT keeps 64 KB of ST RAM for the disks then, if the driver has not done that.</p>
 <p>Measured on an STE with 8 MHz and 4 MB:</p>
 <table class="free"><tr><th>What</th><th>How much</th></tr>
 <tr><td>The largest free piece of memory with the desktop running</td><td>3.2 MB</td></tr>
@@ -158,7 +188,36 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <li>The <b>SpriNTer</b>, SpriNT's scheduler, knows four classes of priority: <b>Low</b> only gets what nobody else wants, <b>Normal</b> is how a program starts, <b>Display</b> goes before those, and <b>Real time</b> runs on time even while another program draws or reads a floppy disk. FTracker and RTPlay play their music that way. TaskMan and Fprio change the class; so do <code>snice</code> and <code>srenice</code> in MShell.</li>
 <li>If a program that computes makes the others slow, give it a higher <i>nice</i> value: in TaskMan, or with <code>nice</code> in MShell.</li></ul>
 
-<h1>11. When something goes wrong</h1>
+<h1 style="break-before:page">11. Why it answers quickly</h1>
+<p>An ST does eight million cycles a second, and drawing a window takes a good part of one. SpriNT cannot make it a faster machine. What it can do is see to it that the time goes to what you are waiting for. That was the first aim of its design, before the amount of work done in an hour.</p>
+<h2>You first</h2>
+<ul><li>A program that was asleep and has something to do, because you pressed a key for instance, goes to the front of the queue. Those that compute come after it.</li>
+<li>The program in front has a better priority as long as it is there, and the programs of the workspace that you see have longer turns than the others.</li>
+<li>So that nobody starves, whoever has waited longest gets a turn every 20 ms, if that is more than 60 ms.</li></ul>
+<h2>Nobody holds the door</h2>
+<ul><li>MultiTOS changes programs only when the running one is outside the kernel. Here it can also happen inside it, and several programs can be in there at once. Pipes, signals, memory and messages have no common lock.</li>
+<li>The ROM cannot be interrupted for another program, and on an ST most of the time is spent there. A program that drew all the time made the others wait half a second on average. Now it is stopped at the very moment its drawing call ends: they wait for one call, 20 ms if it scrolls the whole screen.</li>
+<li>Music cannot wait even that long. Threads of the class <b>Real time</b> run in the middle of a call: 2 to 13 ms late at worst, where it was 70 to 830.</li>
+<li>Menus, dialogs and the file selector do not stop the other programs.</li></ul>
+<h2>Nothing for nothing</h2>
+<ul><li>Whoever waits sleeps. The AES does not ask the mouse and the keyboard again and again, and with nothing to do the processor stops.</li>
+<li>The clock ticks 200 times a second. That alone took 11&nbsp;% of the processor; now it is about 4.</li>
+<li>The AES's lock, taken twice in each call, only calls the kernel if somebody else wants it.</li>
+<li>Windows lie on whole bytes, where the blitter and the processor copy fastest. What lies outside a window's visible part is not even looked at.</li>
+<li>With 2 instead of 4 colours in 640 &times; 200 a screen scrolls in 11 ms instead of 21.</li></ul>
+<h2>What it does not do</h2>
+<p>Opaque dragging of windows is off at first, as an outline moves faster on 8 MHz than a window can be drawn. And a single program that computes is not faster than without SpriNT, but a little slower.</p>
+<h2>Where the ideas came from</h2>
+<p>Hardly anything here was thought of first by us. What was taken is ideas, not code, unless the last chapter says otherwise.</p>
+<table class="free"><tr><th>From</th><th>What</th></tr>
+<tr><td><b>MiNT and MultiTOS</b> (Eric Smith, Atari)</td><td>Processes, signals, pipes and drive U: for the ST: the calls that SpriNT has to understand, and the idea that a TOS machine can do all this. Different here: the kernel can be interrupted, and most of it has no lock.</td></tr>
+<tr><td><b>BeOS</b></td><td>That answering the user comes first, and work second. The four classes of priority with their names, threads everywhere, the meter in the menu bar with its menus (ProcessController), Pulse, and the tabs of one theme.</td></tr>
+<tr><td><b>AmigaOS</b></td><td>Real multitasking in little memory, a screen for each kind of work, the depth gadget, and ARexx, from which STREX and the ports of our programs come.</td></tr>
+<tr><td><b>MagiC</b></td><td>That GEM can be quick on 8 MHz; hiding and showing programs in the menu, and the order of the gadgets.</td></tr>
+<tr><td><b>Unix and Linux</b></td><td>Job control, <code>/proc</code>, the nice value, everything as a file; and the futex, a lock that costs no system call as long as nobody else wants it.</td></tr>
+</table>
+
+<h1>12. When something goes wrong</h1>
 <table class="free"><tr><th>What you see</th><th>What to do</th></tr>
 <tr><td>&ldquo;&hellip; has crashed and was ended&rdquo;</td><td>The program has an error, or does something that is not possible here. The others go on. Try it in TOS mode.</td></tr>
 <tr><td>A program does nothing any more</td><td>End it with TaskMan, or with <code>killall</code> in MShell.</td></tr>
@@ -167,15 +226,16 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <tr><td>You want to know more</td><td>Set <code>DEBUG_FILE</code> and <code>DEBUG_LEVEL=2</code>, and read the file.</td></tr></table>
 <div class="note">There is no memory protection in version 1.0: a program with a bad error can still damage others, as on any ST. For the TT and Falcon it is planned for the next version.</div>
 
-<h1>12. For programmers</h1>
+<h1>13. For programmers</h1>
 <ul><li>Everything of MiNT 1.08 is there: processes, signals, pipes, <code>Fselect</code>, shared memory, semaphores, messages, loadable file systems and devices. The cookie <code>MiNT</code> says 1.08, <code>SprT</code> says that it is SpriNT.</li>
 <li>The AES reports version 4.0. Say <code>shel_write(9, 1, 0, 0, 0)</code> if your program understands <code>AP_TERM</code>, or it is in the way when the user changes the resolution.</li>
 <li>Threads, waiting for several things at once, and priorities between programs that show something and programs that compute: <code>src/sprint.h</code> has the calls.</li>
 <li>With STREX, scripts can drive any program through the AES&rsquo;s port <code>AES.1</code>: <code>MENU File Open</code>, <code>TYPE</code>, <code>WINDOW n MOVE x y</code>.</li>
+<li>The folder <code>DEVELOP</code> has a guide for developers (<code>DEVELOP.PDF</code>), headers, examples, and texts about how it works inside.</li>
 <li><code>SPRINT\SPRTEST.TTP</code> checks more than fifty calls of the kernel.</li></ul>
-<p>The sources are at github.com/FrankBRetro.</p>
+<p>The sources are at github.com/FrankBRetro. README.TXT in the package has the address for each program.</p>
 
-<h1>13. Licence and thanks</h1>
+<h1>14. Licence and thanks</h1>
 <p>SpriNT is free software. You may use, copy, change and pass it on under the terms of the GNU General Public License, version 2 or, at your option, any later version. It comes without any warranty. The file <code>COPYING</code> has the whole text.</p>
 <p>The AES and the desktop are based on EmuTOS, by the EmuTOS development team, which is based on GEM by Digital Research, Caldera and Lineo. SpriNT is not made from the sources of MiNT, but would not exist without Eric Smith&rsquo;s idea. Testing was only possible with Hatari.</p>
 <p>SpriNT is a separate project. The people named here did not make or approve it and are not to blame for its faults: please report problems at <code>github.com/FrankBRetro/sprint</code> and not to them. The new code was written with an AI model, Anthropic&rsquo;s Claude, directed and tested by Francis C Bullen.</p>

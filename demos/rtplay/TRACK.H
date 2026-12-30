@@ -45,6 +45,9 @@ typedef struct                                          /* what a channel plays 
     long  step;                                         /* 16.16 bytes for each byte of the output */
     unsigned short part;
     short volume, on, period;
+    uchar raw;                                          /* FAST.C: the last byte of it */
+    long  step5;                                        /* step * 32 */
+    char  spare[22];                                    /* 64 bytes: no multiplication for voice[c] */
 } VOICE;
 extern VOICE voice[CHANNELS];
 
@@ -57,6 +60,7 @@ typedef struct                                          /* what was so when a ti
     uchar sample[CHANNELS];
     long  at[CHANNELS];                                 /* in the sample; -1: silent */
     short period[CHANNELS];
+    char  spare[48];                                    /* 128 bytes: no multiplication */
 } MOMENT;
 
 enum { STOPPED, SONG_PLAYS, PATTERN_PLAYS };
@@ -73,6 +77,9 @@ void play_mix(void *to, long frames);                   /* left, right */
 void play_moment(MOMENT *m);
 int  play_busy(void);                                   /* is anything to be heard? */
 void play_speed_changed(void);
+extern short mix_fast;                                  /* 1: an 8 MHz 68000 with four channels: FAST.C, and ticks of 32 frames each */
+int  fast_start(void);
+int  fast_pair(int side, VOICE *a, VOICE *b, const signed char *loud, int mute, char *to, int blocks);
 int  mix_start(int bits, long rate);                    /* 8 or 16. 0: no memory */
 
 /* SOUND.C: the thread */

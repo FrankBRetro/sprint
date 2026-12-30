@@ -1,6 +1,6 @@
 /*
  * SprWin - TOS programs in GEM windows, for SpriNT
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -181,6 +181,7 @@ static void scroll_up(struct term *t)
     t->top = (t->top + 1) % t->total;
     if (t->hist < t->sb)
         t->hist++;
+    t->lines++;
     clear_cells(t, t->rows - 1, 0, t->cols);
     t->scrolled = 1;
     dirty(t, 0, t->rows - 1);

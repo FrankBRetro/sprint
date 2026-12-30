@@ -15,6 +15,7 @@ typedef struct
     const uchar *cell;
     short period, target, fine, volume, sample, up;
     uchar porta, vibrato, vibrato_at, tremolo, tremolo_at, offset, wave, glide, loop_row, loop_count;
+    char spare[6];                              /* 32 bytes: no multiplication for chan[c] */
 } CHANNEL;
 static CHANNEL chan[CHANNELS];
 static const uchar none[4];
@@ -22,6 +23,7 @@ static short pos_at, pattern_at;                /* where the next row is */
 static short go_to, tick, delay, delay_left, break_row, row_at;
 static char break_flag, jump_flag;
 static uchar struck;
+static short part, rest;                       /* of the length of a tick: what the next one makes up for */
 static short low, high;                         /* the limits of the slides */
 
 static const short octave1[12] = { 856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453 };
@@ -113,6 +115,7 @@ static void set_period(int c, int period)
     {
         voice[c].period = period;
         voice[c].step = mix_div(k, period);
+        voice[c].step5 = voice[c].step << 5;
     }
 }
 void play_speed_changed(void)                   /* another rate: what sounds now keeps its pitch */
@@ -189,6 +192,10 @@ static void strike(int c, long from)            /* the sample from there on */
         {
             v->on = 0;
         }
+    }
+    if (mix_fast && v->on)                      /* there pos is the next byte, and raw the one that is heard */
+    {
+        v->raw = v->data[v->pos++];
     }
     struck |= 1 << c;
 }
@@ -609,6 +616,7 @@ void play_from(int how, int pos, int pattern, int row)
     tick = play_speed - 1;                      /* the next one is the first of the row */
     delay = delay_left = break_row = 0;
     break_flag = jump_flag = 0;
+    part = rest = 0;
     playing = how;
 }
 void play_stop(void)
@@ -660,7 +668,6 @@ int play_busy(void)
 int play_tick(long rate)
 {
     int c;
-    static short part;
     long n, k;
     if (playing)
     {
@@ -723,31 +730,23 @@ forward:
     n = rate * 5 + part;                        /* rate * 2.5 / tempo */
     k = mix_div(n, play_tempo * 2);
     part = (short)(n - k * (play_tempo * 2));
+    if (mix_fast)                               /* whole blocks: a tick begins up to 32 frames late, and the next one makes up for it */
+    {
+        k += rest;
+        rest = (short)k & 31;
+        k -= rest;
+    }
     return (int)k;
 }
-void play_moment(MOMENT *m)
+void play_moment(MOMENT *m)                     /* RTPlay shows no more than this */
 {
-    int c;
     m->playing = playing;
     m->pos = play_pos;
     m->pattern = play_pattern;
     m->row = play_row;
     m->speed = play_speed;
     m->tempo = play_tempo;
-    m->struck = struck;
     struck = 0;
-    for (c = 0; c < CHANNELS; c++)
-    {
-        m->volume[c] = voice[c].on ? voice[c].volume : 0;
-        m->sample[c] = chan[c].sample;
-        m->period[c] = chan[c].period;
-        m->at[c] = voice[c].on ? voice[c].pos : -1;
-        if (voice[c].on && voice[c].data == around[chan[c].sample])
-        {
-            SAMPLE *s = &song.sample[chan[c].sample];
-            m->at[c] = s->start + (s->loop > 2 ? (int)m->at[c] % (int)s->loop : 0);
-        }
-    }
 }
 
 /* ---- the mixture ---- */
@@ -787,7 +786,13 @@ long mix_fit(long left, long step)
 
 long mix_rate = 12517;
 static int mix_bits;
-static signed char *loud;                       /* 65 volumes, 256 bytes each */
+static signed char *loud;                       /* 65 volumes, 256 bytes each, at a multiple of 256 */
+short mix_fast;
+static short may_be_fast;
+void mix_can_be_fast(void)                      /* before mix_start */
+{
+    may_be_fast = fast_start();
+}
 
 int mix_start(int bits, long rate)              /* RTPlay: only the table that the song needs */
 {
@@ -795,16 +800,18 @@ int mix_start(int bits, long rate)              /* RTPlay: only the table that t
     int v, b, now = song.channels > 4;
     mix_bits = bits;
     mix_rate = rate;
+    mix_fast = may_be_fast && bits == 8 && !now;
     if (bits == 8 && (!loud || many != now))
     {
         if (!loud)
         {
-            loud = Mxalloc(65 * 256L, 3);
+            loud = Mxalloc(66 * 256L, 3);
             if ((long)loud <= 0)
             {
                 loud = 0;
                 return 0;
             }
+            loud = (signed char *)(((long)loud + 255) & ~255L);
         }
         many = now;
         for (b = 0; b < 256; b++)               /* two or four of them on a side */
@@ -908,6 +915,19 @@ static void side(int c, void *to, long n, int *begun)
 void play_mix(void *to, long n)
 {
     int k, c;
+    if (mix_fast)
+    {
+        k = (int)(n >> 5);
+        if (!fast_pair(0, &voice[0], &voice[3], loud, (muted & 1) | (muted >> 2 & 2), to, k))
+        {
+            silence(to, n);
+        }
+        if (!fast_pair(1, &voice[1], &voice[2], loud, muted >> 1 & 3, (char *)to + 1, k))
+        {
+            silence((char *)to + 1, n);
+        }
+        return;
+    }
     for (k = 0; k < 2; k++)
     {
         char *o = (char *)to + k * mix_bits / 8;

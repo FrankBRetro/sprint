@@ -51,6 +51,7 @@ short kernel_ready;
 short cpu_level;
 short fpu_present;
 short boot_drive;
+char own_root[OWN_MAX];                 /* D:\SPRINT ; empty: we are in the root of the boot drive */
 
 #define VEC(n) (*(void **)(ulong)(n))
 
@@ -183,6 +184,7 @@ void kmain(struct basepage *bp)
     con_init();
     file_init(rootproc);
     cookie_init();
+    mem_frb();
     *(volatile ulong *)0x4c2 |= 1UL << 20;  /* _drvbits: U: is a drive, as with MiNT; programs
                                                ask Drvmap() if there are /dev and /pipe */
     mmu_init();
@@ -192,6 +194,22 @@ void kmain(struct basepage *bp)
     kernel_ready = 1;
     banner();
 
+    /* AUTO\SPRBOOT.PRG says where we are, if that is not the root of the boot drive */
+    {
+        char root[OWN_MAX];
+        short l = (uchar)bp->p_cmdlin[0];
+
+        if (l >= 2 && l < OWN_MAX) {
+            kmemcpy(root, bp->p_cmdlin + 1, l);
+            root[l] = 0;
+            if (root[l - 1] == '\\')
+                root[l - 1] = 0;
+            if (root[1] == ':') {
+                kstrcpy(own_root, root);
+                env_set("SPRINTDIR", own_root);     /* our programs find their files with it */
+            }
+        }
+    }
     read_config();              /* also loads .XDD/.XFS drivers */
     kdebug(1, "SpriNT %d.%d " SPRINT_RELEASE " built " __DATE__ " " __TIME__, SPRINT_MAJOR, SPRINT_MINOR);
 

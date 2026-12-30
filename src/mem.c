@@ -1,6 +1,6 @@
 /*
  * SpriNT - Sprint is Not TOS
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -176,6 +176,7 @@ long m_addalt(ulong start, long len)
     if ((ulong)len < 1024)
         return ERANGE;
     arena_add(&tt_arena, start, (ulong)len, 1);
+    mem_frb();
     return E_OK;
 }
 
@@ -239,6 +240,22 @@ static struct mregion *arena_alloc_top(struct mregion *arena, ulong len)
     best->links = 0;
     best->in_place = NULL;
     return best;
+}
+
+/* The DMA chip of an ST reaches the first 4 MB only.  For the disks, TOS 2.06 and most
+ * hard disk drivers copy through the 64 KB of the cookie _FRB when a program's memory is
+ * elsewhere, but only TT and Falcon TOS and some memory boards' drivers set it: without it
+ * a file cannot be read from a floppy into fast RAM. */
+void mem_frb(void)
+{
+    struct mregion *r;
+    ulong v;
+
+    if (!tt_arena || cookie_get(0x5F465242UL /* _FRB */, &v))
+        return;
+    r = arena_alloc_top(st_arena, 65536L);
+    if (r)
+        cookie_set(0x5F465242UL, r->base);
 }
 
 /* A small Malloc: in a gap if there is one, else at the top.  Right behind

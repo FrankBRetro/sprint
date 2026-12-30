@@ -27,7 +27,12 @@
 #define GROUPS      12          /* groups */
 #define LEN         12          /* of the name of a group, and of a program */
 #define CELL_W      78          /* one icon with its name */
-#define CELL_H      46
+#ifdef MAC
+#define ICON_H      32
+#else
+#define ICON_H      24          /* the ST's are as large as those of the desktop's drives: icon_small() */
+#endif
+#define CELL_H      (ICON_H + 14)
 #define EDGE        4
 #define PLACES      24          /* icons on the desktop */
 #define DOCS        10          /* recent documents */
@@ -47,6 +52,7 @@
 #define WSO_VIEW    23
 #define WSO_SHOW    1
 #define WSO_PUSH    25          /* the mouse gets to the next one at the edge of the screen: 0, 1, or 0xff to read it */
+#define WSO_GROUP   26          /* these are parts of one: a bit for each, and the name */
 #define MS_PICTURE  0x5760      /* word 5: this workspace has another picture behind it */
 #define WSO_BEST    17
 #define WSO_SETTING 5           /* (which << 8) | value, or | 0xff to read it: 0x100 | value */
@@ -91,7 +97,16 @@ typedef struct
     WORD nice;
 } PROGRAM;
 
-static char *inf, inf_name[] = "C:\\EMUDESK.INF";
+static char *inf, inf_name[64];
+static char root[48] = "C:";            /* where our own files are: SPRINTDIR, or the drive we were started from */
+
+/* name starts with a \ */
+static char *in_root(char *out, const char *name)
+{
+    strcpy(out, root);
+    return strcat(out, name);
+}
+
 static PROGRAM *prog;                   /* room for "most" of them, */
 static WORD most;
 static char group[GROUPS][LEN + 1];
@@ -338,7 +353,58 @@ static WORD room_for(WORD n)
     return 1;
 }
 
-static WORD pattern[3] = { 0x41, 0x43, 0x43 };
+static WORD pattern[3] = { 0x41, 0x43, 0x43 };     /* as in EMUDESK.INF: for 2, 4 and more colours */
+
+/* what our windows have behind the icons, so that one can tell them from the desktop's: for each
+ * resolution and number of colours that the user has chosen something for */
+#define FILLED  16
+static struct
+{
+    WORD w, h, planes;
+    WORD value;                         /* the fill, 0 to 7, times 16, and the colour */
+} filled[FILLED];
+
+/* here; else as in the last one with as many colours, else white */
+static WORD fill_get(void)
+{
+    WORD i, value = 0x70;
+
+    for (i = 0; (i < FILLED) && filled[i].planes; i++)
+        if (filled[i].planes == planes)
+        {
+            value = filled[i].value;
+            if ((filled[i].w == desk.g_w) && (filled[i].h == desk.g_h))
+                break;
+        }
+
+    return value & 0x7f;
+}
+
+static void fill_set(WORD value)
+{
+    WORD i;
+
+    for (i = 0; (i < FILLED) && filled[i].planes; i++)
+        if ((filled[i].planes == planes) && (filled[i].w == desk.g_w) && (filled[i].h == desk.g_h))
+            break;
+    if (i == FILLED)                    /* the oldest goes */
+        for (i = 0; i < FILLED - 1; i++)
+            filled[i] = filled[i + 1];
+    filled[i].w = desk.g_w;
+    filled[i].h = desk.g_h;
+    filled[i].planes = planes;
+    filled[i].value = value;
+}
+
+#define DEPTH3  ((planes == 1) ? 0 : (planes == 2) ? 1 : 2)
+
+/* the ob_spec of the box behind the icons in a window.  White is what it always was: glass on SpriNTtoMac */
+static long window_spec(void)
+{
+    WORD f = fill_get();
+
+    return 0x00001100L | (((f & 0x0f) && (f & 0x70)) ? f : 0);
+}
 
 static void read_inf(void)
 {
@@ -589,6 +655,7 @@ static void make_line(char *to, const PROGRAM *g)
 
 static WORD npick;
 static WORD whats;
+static WORD fill_obj, fill_now;         /* the dialog for the background of our windows: its first box */
 static WORD picked(WORD o, const GRECT *clip);
 static OBJECT dia[52];
 static TEDINFO ted[5];
@@ -597,11 +664,13 @@ static WORD ndia, nted, dia_y, dia_step, dia_h;
 static void dia_begin(const char *title, WORD w, WORD lines)
 {
     ndia = nted = 0;
-    npick = whats = 0;
+    npick = whats = fill_obj = 0;
     /* a button with an edge is larger than its object: with small letters it needs the room */
     dia_h = (ch > 8) ? ch + 2 : ch + 1;
     dia_step = (ch > 8) ? ch + 12 : ch + 8;
     obj(dia, ndia++, -1, G_BOX, FL3DBAK, 0x00021100L, 0, 0, w * cw, lines * dia_step + ch);
+    if (dia[0].ob_height < desk.g_h - 2 * ch)
+        dia[0].ob_height += ch / 2;     /* room below the buttons, if the screen has it */
     dia[0].ob_state = 0x0010;
     dia_y = ch - ch / 4;
     obj(dia, ndia++, 0, G_STRING, 0, (long)title, 2 * cw, dia_y, strlen(title) * cw, ch);
@@ -986,9 +1055,9 @@ static WORD pick_list(WORD o, const char *const *text, const WORD *off, WORD n, 
 
 #define QUARTERS    4
 #define SHELLS      5
-enum { W_DESKTOP, W_APPS, SHELL1 };
+enum { W_DESKTOP, W_APPS, SHELL1, W_NONE = SHELL1 + SHELLS };
 
-static const char *const shell_text[SHELL1 + SHELLS] = { "  Desktop", "  Apps", "  MSH", "  ASH", "  VSH", "  CP/M", "  DOS" };
+static const char *const shell_text[W_NONE + 1] = { "  Desktop", "  Apps", "  MSH", "  ASH", "  VSH", "  CP/M", "  DOS", "  None" };
 static const char *const shell_tail[SHELLS] = { "-v -e msh", "-v -e ash", "-v -e vsh", "-v -e cpm", "-v -e dos" };
 static WORD what_box[QUARTERS], what[QUARTERS];     /* W_DESKTOP..., SHELL1 + which one */
 static WORD what_first;             /* SHELL1: only shells are in the list */
@@ -1002,14 +1071,14 @@ static void what_pick(WORD x, WORD w)
 
 static WORD what_picked(WORD o, const GRECT *clip)
 {
-    static WORD off[SHELL1 + SHELLS];
+    static WORD off[W_NONE + 1];
     WORD i, n;
 
     for (i = 0; i < whats; i++)
         if ((o >= what_box[i]) && (o <= what_box[i] + 2))
         {
-            off[W_APPS] = !what_first && !i;    /* the first one has its desktop already */
-            n = pick_list(what_box[i], shell_text + what_first, off + what_first, SHELL1 + SHELLS - what_first, what[i] - what_first);
+            n = pick_list(what_box[i], shell_text + what_first, off + what_first,
+                          W_NONE + (i >= 2) - what_first, what[i] - what_first);      /* none: only in the second row */
             if (n >= 0)
             {
                 what[i] = n + what_first;
@@ -1022,6 +1091,99 @@ static WORD what_picked(WORD o, const GRECT *clip)
     return 0;
 }
 
+/* ---- the background of our windows ---- */
+
+#define FILLS   8
+#define PRESETS 12
+
+/* ready ones: what they are with 2, 4 and more colours, -1: not there.  The high digit is the
+ * fill (0 none, 7 solid), the low one the colour */
+static const struct
+{
+    const char *name;
+    WORD value[3];
+} preset[PRESETS] =
+{
+    { "  White", { 0x70, 0x70, 0x70 } },
+    { "  Silver", { 0x11, 0x11, 0x78 } },
+    { "  Pearl", { 0x21, 0x21, 0x48 } },
+    { "  Slate", { 0x41, 0x41, 0x79 } },
+    { "  Mint", { -1, 0x23, 0x23 } },
+    { "  Meadow", { -1, 0x73, 0x7b } },
+    { "  Rose", { -1, 0x12, 0x12 } },
+    { "  Brick", { -1, 0x72, 0x72 } },
+    { "  Sky", { -1, -1, 0x35 } },
+    { "  Ocean", { -1, -1, 0x74 } },
+    { "  Sand", { -1, -1, 0x26 } },
+    { "  Lilac", { -1, -1, 0x27 } }
+};
+static WORD preset_obj;
+
+static WORD preset_now(void)
+{
+    WORD i;
+
+    for (i = 0; i < PRESETS; i++)
+        if (preset[i].value[DEPTH3] == fill_now)
+            return i;
+
+    return -1;
+}
+
+static const char *preset_name(void)
+{
+    WORD i = preset_now();
+
+    return (i < 0) ? "Own" : preset[i].name + 2;
+}
+
+/* one of the fill styles or of the colours: the sample behind them shows it */
+static WORD fill_picked(WORD o, const GRECT *clip)
+{
+    WORD n = o - fill_obj, colours = min(1 << min(planes, 4), 16);
+
+    if (!fill_obj)
+        return 0;
+    if ((o >= preset_obj) && (o <= preset_obj + 2))
+    {
+        const char *text[PRESETS];
+        WORD off[PRESETS], i, k = 0, now = -1, which[PRESETS];
+
+        for (i = 0; i < PRESETS; i++)
+            if (preset[i].value[DEPTH3] >= 0)
+            {
+                if (i == preset_now())
+                    now = k;
+                off[k] = 0;
+                which[k] = i;
+                text[k++] = preset[i].name;
+            }
+        i = pick_list(preset_obj, text, off, k, now);
+        if (i >= 0)
+            fill_now = preset[which[i]].value[DEPTH3];
+    }
+    else if ((n < 0) || (n >= FILLS + colours))
+        return 0;
+    else if (n < FILLS)
+    {
+        fill_now = (fill_now & 0x0f) | (n << 4);
+        if (!(fill_now & 0x0f) && (n < 7))
+            fill_now |= 1;              /* white on white: there would be nothing to see */
+    }
+    else
+    {
+        fill_now = (fill_now & 0x70) | (n - FILLS);
+        if (!(fill_now & 0x70))
+            fill_now |= 0x70;
+    }
+    dia[fill_obj + FILLS + colours].ob_spec.index = 0x00011100L | fill_now;
+    objc_draw(dia, fill_obj + FILLS + colours, 8, clip);
+    dia[preset_obj + 1].ob_spec.string = (char *)preset_name();
+    objc_draw(dia, preset_obj, 8, clip);
+
+    return 1;
+}
+
 /* a click on one of the two boxes: the dialog goes on */
 static WORD picked(WORD o, const GRECT *clip)
 {
@@ -1029,7 +1191,7 @@ static WORD picked(WORD o, const GRECT *clip)
     static const char *text[SCREENS + 1];
     WORD off[SCREENS + 1], number[SCREENS + 1], i, n = 0, now = 0, which;
 
-    if (what_picked(o, clip))
+    if (what_picked(o, clip) || fill_picked(o, clip))
         return 1;
     if (!npick || (o < size_obj) || (o > depth_obj + 2))
         return 0;
@@ -1274,8 +1436,7 @@ static void add(const char *to)
 
     if (!path[0])
     {
-        strcpy(path, "C:\\*.*");
-        path[0] = inf_name[0];
+        in_root(path, "\\*.*");
     }
     file[0] = '\0';
     aes_ain[0] = path;
@@ -1506,9 +1667,9 @@ static WORD start(PROGRAM *g, const char *doc)
 
 static void desktop(void)
 {
-    static char cmd[] = "C:\\EMUDESK.PRG";
+    static char cmd[64];
 
-    cmd[0] = inf_name[0];
+    in_root(cmd, "\\EMUDESK.PRG");
     if (shel_write(1, 1, 1, cmd, "") <= 0)
         form_alert(1, "[1][The desktop could not be started.|Perhaps there is not enough memory.][ OK ]");
 }
@@ -1535,9 +1696,9 @@ static WORD icon_file = -1;
 /* around all calls of find_icon() for ones that may be new */
 static void icons_open(void)
 {
-    static char name[] = "C:\\LAUNCH.ICN";
+    char name[64];
 
-    name[0] = inf_name[0];
+    in_root(name, "\\LAUNCH.ICN");
     icon_file = (WORD)Fopen(name, 0);
 }
 
@@ -1550,6 +1711,72 @@ static void icons_close(void)
 
 #ifdef MAC
 static WORD svg_named(ICON *icon);
+#endif
+
+#ifndef MAC
+/*
+ * 24 lines of the 32, and 28 dots of the 32, or 24 where these are square.  Of each group the line
+ * goes that is most like the one before it, so that no thin line is lost
+ */
+static WORD differ(const ICON *c, WORD i, WORD down)
+{
+    WORD k, n = 0;
+
+    for (k = 0; k < 32; k++)
+    {
+        WORD x = down ? k : i, y = down ? i : k, at = 2 * y + x / 16, was = down ? 2 * (y - 1) + x / 16 : 2 * y + (x - 1) / 16;
+        WORD bit = 15 - x % 16, old = down ? bit : 15 - (x - 1) % 16;
+
+        n += ((c->data[at] >> bit) & 1) != ((c->data[was] >> old) & 1);
+        n += ((c->mask[at] >> bit) & 1) != ((c->mask[was] >> old) & 1);
+    }
+
+    return n;
+}
+
+static void icon_small(ICON *c)
+{
+    static ICON to;
+    static WORD line[32], dot[32];
+    WORD i, k, best, of, most, x, y, n, low_dots = (desk.g_w >= 600) && (desk.g_h < 300) ? 8 : 4;
+
+    for (i = n = 0; i < 32; i += 4)
+    {
+        for (k = i ? i : 1, best = k, most = 999; k < i + 4; k++)
+            if ((of = differ(c, k, 1)) < most)
+            {
+                most = of;
+                best = k;
+            }
+        for (k = i; k < i + 4; k++)
+            if (k != best)
+                line[n++] = k;
+    }
+    for (i = n = 0; i < 32; i += low_dots)
+    {
+        for (k = i ? i : 1, best = k, most = 999; k < i + low_dots; k++)
+            if ((of = differ(c, k, 0)) < most)
+            {
+                most = of;
+                best = k;
+            }
+        for (k = i; k < i + low_dots; k++)
+            if (k != best)
+                dot[n++] = k;
+    }
+    memset(&to, 0, sizeof(to));
+    k = (32 - n) / 2;
+    for (y = 0; y < ICON_H; y++)
+        for (x = 0; x < n; x++)
+        {
+            WORD from = 2 * line[y] + dot[x] / 16, bit = 15 - dot[x] % 16, at = 2 * y + (x + k) / 16, b = 15 - (x + k) % 16;
+
+            to.data[at] |= ((c->data[from] >> bit) & 1) << b;
+            to.mask[at] |= ((c->mask[from] >> bit) & 1) << b;
+        }
+    memcpy(c->data, to.data, sizeof(to.data));
+    memcpy(c->mask, to.mask, sizeof(to.mask));
+}
 #endif
 
 /* the one with that name, or NULL */
@@ -1579,6 +1806,8 @@ static ICON *find_icon(const char *name)
     Fread(icon_file, sizeof(ICON), &l->icon);
 #ifdef MAC
     svg_named(&l->icon);
+#else
+    icon_small(&l->icon);
 #endif
     l->next = loaded;
     loaded = l;
@@ -1750,7 +1979,8 @@ static void add_icon(OBJECT *tree, WORD n, ICONBLK *b, TEDINFO *t, WORD x, WORD 
     b->ib_ptext = "";
     /* the ST's four colours are others */
     b->ib_char = 0x1000 | ((c && (planes >= 4)) ? c->colour << 8 : 0);
-    b->ib_wicon = b->ib_hicon = 32;
+    b->ib_wicon = 32;
+    b->ib_hicon = ICON_H;
     t->te_ptext = name;
     t->te_ptmplt = t->te_pvalid = "";
     t->te_font = 5;                     /* small */
@@ -1759,10 +1989,10 @@ static void add_icon(OBJECT *tree, WORD n, ICONBLK *b, TEDINFO *t, WORD x, WORD 
     t->te_txtlen = strlen(name) + 1;
     t->te_tmplen = 1;
     if (c)
-        obj(tree, o, 0, G_ICON, 0, (long)b, x + (CELL_W - 32) / 2, y + 1, 32, 32);
+        obj(tree, o, 0, G_ICON, 0, (long)b, x + (CELL_W - 32) / 2, y + 1, 32, ICON_H);
     else
-        obj(tree, o, 0, G_BOX, 0, 0x00ff1100L, x + (CELL_W - 32) / 2, y + 1, 32, 32);
-    obj(tree, o + 1, 0, G_TEXT, 0, (long)t, x + (CELL_W - w) / 2, y + 35, w, 9);
+        obj(tree, o, 0, G_BOX, 0, 0x00ff1100L, x + (CELL_W - 32) / 2, y + 1, 32, ICON_H);
+    obj(tree, o + 1, 0, G_TEXT, 0, (long)t, x + (CELL_W - w) / 2, y + ICON_H + 3, w, 9);
     if (selected)
         tree[o].ob_state = tree[o + 1].ob_state = SELECTED;
 }
@@ -1830,7 +2060,7 @@ static void build(WINDOW *w)
 {
     WORD i, n = 0, cols = across(w), kind = kind_of(w);
 
-    obj(cell_root, 0, -1, G_BOX, 0, 0x00001100L, w->work.g_x, w->work.g_y, w->work.g_w, w->work.g_h);
+    obj(cell_root, 0, -1, G_BOX, 0, window_spec(), w->work.g_x, w->work.g_y, w->work.g_w, w->work.g_h);
     for (i = 0; i < ((kind == 'G') ? ngroups + 1 : kind ? DOCS : nprogs); i++)
     {
         char *name;
@@ -1913,7 +2143,7 @@ static void rings(WINDOW *w, WORD hit)
     {
         x = cell_root[2 * i + 1].ob_x;
         y = cell_root[2 * i + 1].ob_y;
-        if ((y < 0) || (y + 32 > w->work.g_h))
+        if ((y < 0) || (y + ICON_H > w->work.g_h))
             continue;
         if (i == hit)
             which = n;
@@ -2231,13 +2461,13 @@ static void place_groups(void)
 
 static void state_file(WORD writes)
 {
-    static char name[] = "C:\\LAUNCH.INF";
-    static void *const part[] = { wins, place, recent };
-    static const long size[] = { sizeof(wins), sizeof(place), sizeof(recent) };
+    char name[64];
+    static void *const part[] = { wins, place, recent, filled };      /* (older files end before the last) */
+    static const long size[] = { sizeof(wins), sizeof(place), sizeof(recent), sizeof(filled) };
     long magic = MAGIC;
     WORD h, i;
 
-    name[0] = inf_name[0];
+    in_root(name, "\\LAUNCH.INF");
     h = (WORD)(writes ? Fcreate(name, 0) : Fopen(name, 0));
     if (h < 0)
         return;
@@ -2248,7 +2478,7 @@ static void state_file(WORD writes)
         Fclose(h);
         return;
     }
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
         if (writes)
             Fwrite(h, size[i], part[i]);
         else
@@ -2451,7 +2681,7 @@ static void open_group(WINDOW *w)
 
 /* ---- the menu bar, where there is no desktop ---- */
 
-enum { M_ABOUT = 12, M_START = 21, M_ADD, M_PROP, M_DELETE, M_L1, M_NEW, M_DESKTOP, M_L2, M_QUIT, M_WBOX, M_CASCADE, M_TILE, M_CLOSE, M_ALL };
+enum { M_ABOUT = 12, M_START = 21, M_ADD, M_PROP, M_DELETE, M_L1, M_NEW, M_DESKTOP, M_L2, M_QUIT, M_WBOX, M_CASCADE, M_TILE, M_CLOSE, M_BACK, M_ALL };
 
 static OBJECT bar[M_ALL];
 
@@ -2459,7 +2689,7 @@ static void make_bar(void)
 {
     static const char *const file[] = { "  Open", "  Add program...", "  Properties...", "  Remove from desktop ", "----------------------",
         "  New workspace...", "  Desktop", "----------------------", "  Shut down" };
-    static const char *const window[] = { "  Cascade", "  Tile", "  Close all" };
+    static const char *const window[] = { "  Cascade", "  Tile", "  Close all", "  Background..." };
     WORD i, h = desk.g_y;                       /* the height of the menu bar, and the line */
 
     obj(bar, 0, -1, G_IBOX, 0, 0L, 0, 0, desk.g_w, desk.g_y + desk.g_h);
@@ -2483,10 +2713,10 @@ static void make_bar(void)
         bar[M_NEW].ob_state = DISABLED;
     if (has_desk)
         bar[M_DELETE].ob_state = bar[M_DESKTOP].ob_state = DISABLED;
-    obj(bar, M_WBOX, 6, G_BOX, 0, 0x00ff1100L, 14 * cw, 0, 14 * cw, 3 * ch);
-    for (i = 0; i < 3; i++)
-        obj(bar, M_CASCADE + i, M_WBOX, G_STRING, 0, (long)window[i], 0, i * ch, 14 * cw, ch);
-    bar[M_CLOSE].ob_flags = LASTOB;
+    obj(bar, M_WBOX, 6, G_BOX, 0, 0x00ff1100L, 14 * cw, 0, 16 * cw, 4 * ch);
+    for (i = 0; i < 4; i++)
+        obj(bar, M_CASCADE + i, M_WBOX, G_STRING, 0, (long)window[i], 0, i * ch, 16 * cw, ch);
+    bar[M_BACK].ob_flags = LASTOB;
 }
 
 static void show_menu(WORD on)
@@ -2765,28 +2995,33 @@ static WORD console(WORD mode, WORD which)
     return space_call(WSO_OPEN, mode, cmd, tail);
 }
 
-/* Four of them, like one screen that is twice as wide and as high: on an STE it slides from one to the other */
+/* Four of them, like one screen that is twice as wide and as high, or a row of two: on an STE it slides
+ * from one to the other */
 static void four_workspaces(void)
 {
 #ifndef MAC
     static const char *const mouse[] = { "The mouse goes from one to the next" };
 #endif
-    static const char *const line[QUARTERS] = { "1, top left:", "2, top right:", "3, below left:", "4, below right:" };
-    WORD i, n, ok;
+    static const char *const line[2] = { "Above:", "Below:" };
+    static const char *const names[] = { "", "", "Two screens", "Three screens", "Four screens" };
+    WORD many = 0;
+    WORD i, n, ok, parts = 0, first = 0;
 #ifndef MAC
+    static WORD asked;
     WORD box;
 #endif
 
-    dia_begin("Four screens", dia_wide(), QUARTERS + 4);
+    dia_begin("Several screens", dia_wide(), QUARTERS / 2 + 4);
     what_first = 0;
     for (i = 0; i < QUARTERS; i++)
     {
-        dia_line(line[i]);
-        what_pick(19, 13);
+        if (!(i & 1))
+            dia_line(line[i / 2]);
+        what_pick(9 + (i & 1) * 15, 13);        /* as they lie: 1 and 2, below them 3 and 4 */
     }
 #ifndef MAC
     dia_line(NULL);
-    box = dia_choice(mouse, 1, 2, (space_call(WSO_PUSH, 0xff, NULL, NULL) == 0x100) ? -1 : 0);
+    box = dia_choice(mouse, 1, 2, (asked && (space_call(WSO_PUSH, 0xff, NULL, NULL) == 0x100)) ? -1 : 0);
     dia[box + 1].ob_flags &= ~RBUTTON;
 #endif
     dia_line(NULL);
@@ -2797,78 +3032,74 @@ static void four_workspaces(void)
         return;
 #ifndef MAC
     space_call(WSO_PUSH, (dia[box + 1].ob_state & SELECTED) != 0, NULL, NULL);
+    asked = 1;
 #endif
-    for (i = 2; i <= QUARTERS; i++)
+    /* a block of its own on the map: one workspace of two or four screens */
+    for (i = 0; i < QUARTERS; i++)
     {
-        aes_in[0] = 0x5753;             /* appl_getinfo(): the fourth is the number that a new one gets */
-        aes(130, 1, 5, 0);
-        if (aes_out[4] != i)
-            continue;                   /* it is there already, and stays as it is */
-        if (what[i - 1] >= SHELL1)
-            n = console(0, what[i - 1]);
-        else
-            n = space_call(WSO_OPEN, 0, (what[i - 1] == W_APPS) ? "" : NULL, "");
+        if (what[i] == W_NONE)
+            continue;
+        n = (what[i] >= SHELL1) ? console(0, what[i]) : space_call(WSO_OPEN, 0, (what[i] == W_APPS) ? "" : NULL, "");
         if (n <= 0)
         {
             if (!n)
                 no_room();
             break;
         }
-        if (what[i - 1] == W_APPS)      /* we are there, and it stays */
+        parts |= 1 << (n - 1);
+        many++;
+        if (!first)
+            first = n;
+        if (what[i] == W_APPS)          /* we are there, and it stays */
         {
             go_to(n);
             has_desk = 0;
             show_all();
         }
     }
-    space_call(WSO_SHOW, 1, NULL, NULL);
-    if (what[0] >= SHELL1)
-    {
-        space_call(WSO_NEXT, 1, NULL, NULL);
-        console(-1, what[0]);
-    }
+    if (many > 1)
+        space_call(WSO_GROUP, parts, names[many], NULL);    /* one line in the menu, with all their programs */
+    if (first)
+        space_call(WSO_SHOW, first, NULL, NULL);
 }
 
 static void new_workspace(void)
 {
-    static const char *const with[] = { "Apps", "Desktop", "Shell" };
     static char name[16];
-    WORD f, wbox, ok, all, n, with_what, mode;
+    static WORD one = W_APPS;           /* what was chosen last time */
+    WORD f, i, ok, all, n, with_what, mode;
 
     if (!here)
         return;
     look_around();
     screens_find();
     the_size = the_depth = -1;
-    dia_begin("New workspace", dia_wide(), on_mac ? 8 : 7);
+    dia_begin("New workspace", dia_wide(), on_mac ? 7 : 6);
     dia_line("Name:");
     f = dia_field(name, 10, 15);
     dia_screen();
     dia_layers(0);
     dia_line("With:");
-    wbox = dia_choice(with, 3, 10, 0);
-    dia_line("Shell:");
-    what_first = SHELL1;
-    if (what[0] < SHELL1)
-        what[0] = SHELL1;
+    what_first = 0;
+    i = what[0];
+    what[0] = one;
     what_pick(10, 13);
     dia_line(NULL);
     dia_y += dia_step / 2;
     ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
     dia_button("Cancel", dia_wide() - 11, 9, 0);
-    all = dia_button("Four...", 2, 9, 0);
+    all = dia_button("Several...", 2, 12, 0);
     n = dia_do(f);
+    with_what = what[0];
+    what[0] = i;
     if (n == all)
-    {
-        what[0] = W_DESKTOP;
         four_workspaces();
-    }
     if (n != ok)
         return;
-    with_what = chosen(wbox, 3);
+    one = with_what;
     clean(name, 0);
     mode = ((the_size < 0) ? 0 : WSO_MODE | screen_mode(the_size, the_depth)) | (layers_other() ? WSO_OTHER : 0);
-    n = (with_what == 2) ? console(mode, what[0]) : space_call(WSO_OPEN, mode, with_what ? NULL : "", "");
+    n = (with_what >= SHELL1) ? console(mode, with_what) : space_call(WSO_OPEN, mode, (with_what == W_APPS) ? "" : NULL, "");
     if (n <= 0)
     {
         if (!n)
@@ -2878,7 +3109,7 @@ static void new_workspace(void)
     if (name[0])                        /* else the AES calls it "Workspace n" */
         space_call(WSO_NAME, n, name, NULL);
     name[0] = '\0';
-    if (!with_what)
+    if (with_what == W_APPS)
     {
         go_to(n);
         has_desk = 0;
@@ -3285,6 +3516,45 @@ static void tile(WORD how)
     }
 }
 
+static void background(void)
+{
+    WORD i, y, ok, colours = min(1 << min(planes, 4), 16);
+
+    dia_begin("Background of the Apps windows", 39, (colours > 8) ? 7 : 6);
+    fill_now = fill_get();
+    dia_line("Preset:");
+    preset_obj = pick_box(11, 16);
+    npick = 0;                          /* (those of a screen have npick) */
+    dia[preset_obj + 1].ob_spec.string = (char *)preset_name();
+    dia_line("Fill:");
+    fill_obj = ndia;
+    for (i = 0; i < FILLS; i++)
+        obj(dia, ndia++, 0, G_BOX, TOUCHEXIT, 0x00011101L | (i << 4), (11 + 3 * i) * cw, dia_y - (dia_h - ch) / 2, 3 * cw - 4, dia_h);
+    dia_y += dia_step;                  /* fills, colours and the sample are one after the other: the labels come later */
+    y = dia_y;
+    for (i = 0; i < colours; i++)
+    {
+        if (i == 8)
+            dia_y += dia_step;
+        obj(dia, ndia++, 0, G_BOX, TOUCHEXIT, 0x00011170L | i, (11 + 3 * (i & 7)) * cw, dia_y - (dia_h - ch) / 2, 3 * cw - 4, dia_h);
+    }
+    dia_y += dia_step;
+    obj(dia, ndia++, 0, G_BOX, 0, 0x00011100L | fill_now, 11 * cw, dia_y - (dia_h - ch) / 2, 24 * cw - 4, dia_h);
+    obj(dia, ndia++, 0, G_STRING, 0, (long)"Colour:", 2 * cw, y, 7 * cw, ch);
+    obj(dia, ndia++, 0, G_STRING, 0, (long)"Sample:", 2 * cw, dia_y, 7 * cw, ch);
+    dia_line(NULL);
+    dia_y += ch / 2;                    /* the sample is not to touch the buttons */
+    dia[0].ob_height += ch / 2;
+    ok = dia_button("OK", 16, 9, DEFAULT);
+    dia_button("Cancel", 27, 9, 0);
+    if (dia_do(0) != ok)
+        return;
+    fill_set(fill_now);
+    state_file(1);
+    for (i = 0; i < GROUPS + 2; i++)
+        draw(&wins[i], -1, NULL);
+}
+
 /* the program that is selected, or NULL */
 static PROGRAM *selected(void)
 {
@@ -3351,6 +3621,9 @@ static void menu(WORD title, WORD entry)
             wins[i].open &= ~(1 << me);
         }
         home();
+        break;
+    case M_BACK:
+        background();
         break;
     }
     if (me_menu)
@@ -3567,6 +3840,8 @@ static void message(WORD *msg)
             slider(w);
             draw(w, -1, NULL);
         }
+        else if (window_spec() & 0x7f)  /* a pattern begins at the corner of the screen, not of the window */
+            draw(w, -1, NULL);
         break;
     case 24:                            /* WM_ARROWED */
         if (!w)
@@ -3689,7 +3964,9 @@ void gem_main(void)
     me = ws_mine(&count);
     here = me > 0;
     me = max(me, 1);
-    inf_name[0] = 'A' + (WORD)Supexec(boot_drive);
+    root[0] = 'A' + (WORD)Supexec(boot_drive);
+    root_env(root);
+    in_root(inf_name, "\\EMUDESK.INF");
     state_file(0);
     for (i = 0; i < GROUPS + 2; i++)
     {

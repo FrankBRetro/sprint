@@ -107,6 +107,22 @@ WORD evnt_multi(WORD mask, WORD clicks, const MOBLK *m1, const MOBLK *m2, WORD *
     return ev;
 }
 
+/* SPRINTDIR: the folder that SpriNT is in, if it is not in the root of a drive */
+void root_env(char *path)
+{
+    char *p = NULL;
+    WORD i;
+
+    aes_ain[0] = &p;
+    aes_ain[1] = "SPRINTDIR=";
+    aes(125, 0, 1, 2);                  /* shel_envrn() */
+    if (!p)
+        return;
+    for (i = 0; p[i] && (i < 47); i++)
+        path[i] = p[i];
+    path[i] = '\0';
+}
+
 WORD form_alert(WORD def, const char *str)
 {
     aes_in[0] = def;

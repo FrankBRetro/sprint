@@ -89,7 +89,14 @@ static SLOT slot[SLOTS];
 static struct { unsigned char user, kernel, used, part[SLOTS + 1], load[3]; short rate; } hist[HIST];
 
 static short vh, ap, win = -1, cw, ch, planes;
-static GRECT desk;
+static GRECT desk;                      /* the window: its height in the page's lines */
+/*
+ * High resolution: the page has the same lines as on a colour screen with 200, but each is
+ * drawn twice as high, so that it fills the monitor and can be read as easily.
+ */
+static short zoom = 1;
+#define LINE(y)     (desk.g_y + ((y) - sy) * zoom)          /* on the screen */
+#define LAST(y)     (LINE((y) + 1) - 1)                     /* its last one, there */
 static short sy, tall;                  /* the page's line at the top of the window; its height */
 static short top, bottom;               /* what may be drawn now, in the page's lines */
 static short force;                     /* draw also what has not changed */
@@ -147,9 +154,7 @@ static void fill(short p, short x, short y, short w, short h)
         y2 = bottom;
     if (w < 1 || y2 < y)
         return;
-    y += desk.g_y - sy;
-    y2 += desk.g_y - sy;
-    xy[0] = x; xy[1] = y; xy[2] = x + w - 1; xy[3] = y2;
+    xy[0] = x; xy[1] = LINE(y); xy[2] = x + w - 1; xy[3] = LAST(y2);
     if (planes < 4)
     {
         vsf_interior(vh, dark(p) || p < TASK2 ? FIS_SOLID : FIS_PATTERN);
@@ -161,12 +166,88 @@ static void fill(short p, short x, short y, short w, short h)
     vr_recfl(vh, xy);
 }
 
+/* the letters for high resolution: those of 6 x 6, with each line twice.  They are drawn on the
+ * screen once and taken from there: the VDI has no taller ones that are so narrow */
+#define LETTERS 95
+static unsigned short glyph[LETTERS * 6 / 16 + 3][12];      /* columns of 16 pixels */
+static short tall_letters;
+
+static void take_letters(void)
+{
+    static unsigned short raw[6][LETTERS * 6 / 16 + 3];
+    char all[LETTERS + 1];
+    short xy[8], i, k, words = (LETTERS * 6 + 15) / 16;
+    MFDB screen, mem;
+
+    for (i = 0; i < LETTERS; i++)
+        all[i] = ' ' + i;
+    all[LETTERS] = 0;
+    memset(&mem, 0, sizeof mem);
+    mem.fd_addr = raw;
+    mem.fd_w = words * 16;
+    mem.fd_h = 6;
+    mem.fd_wdwidth = LETTERS * 6 / 16 + 3;
+    mem.fd_nplanes = 1;
+    screen.fd_addr = NULL;
+    v_gtext(vh, desk.g_x, desk.g_y, all);
+    xy[0] = desk.g_x; xy[2] = desk.g_x + LETTERS * 6 - 1; xy[4] = 0; xy[6] = LETTERS * 6 - 1;
+    xy[1] = desk.g_y; xy[3] = desk.g_y + 5; xy[5] = 0; xy[7] = 5;
+    vro_cpyfm(vh, S_ONLY, xy, &screen, &mem);
+    for (i = 0; i < words; i++)
+        for (k = 0; k < 12; k++)
+            glyph[i][k] = raw[k / 2][i];
+    tall_letters = 1;
+}
+
+static void tall_text(short x, short y, const char *s)
+{
+    static unsigned short line[12][22];                     /* 58 letters */
+    short xy[8], n, k, c, from, to, len = strlen(s);
+    MFDB screen, mem;
+
+    if (len > 56)
+        len = 56;
+    memset(line, 0, sizeof line);
+    for (n = 0; n < len; n++)
+    {
+        c = (unsigned char)s[n] - ' ';
+        if (c <= 0 || c >= LETTERS)
+            continue;
+        from = c * 6;
+        to = n * 6;
+        for (k = 0; k < 12; k++)
+        {
+            unsigned long v = ((unsigned long)glyph[from >> 4][k] << 16 | glyph[(from >> 4) + 1][k]) << (from & 15);
+
+            v = (v & 0xfc000000UL) >> (to & 15);
+            line[k][to >> 4] |= v >> 16;
+            line[k][(to >> 4) + 1] |= v;
+        }
+    }
+    memset(&mem, 0, sizeof mem);
+    mem.fd_addr = line;
+    mem.fd_w = 22 * 16;
+    mem.fd_h = 12;
+    mem.fd_wdwidth = 22;
+    mem.fd_nplanes = 1;
+    screen.fd_addr = NULL;
+    xy[0] = xy[1] = 0; xy[2] = len * 6 - 1; xy[3] = 11;
+    xy[4] = x; xy[5] = LINE(y); xy[6] = x + len * 6 - 1; xy[7] = xy[5] + 11;
+    if (len > 0)
+        vro_cpyfm(vh, S_ONLY, xy, &mem, &screen);
+}
+
 static void text(short p, short x, short y, const char *s)
 {
     if (y > bottom || y + 6 <= top)
         return;
+    if (tall_letters)
+    {
+        tall_text(x, y, s);
+        return;
+    }
     vst_color(vh, planes < 4 ? 1 : p);
-    v_gtext(vh, x, y + desk.g_y - sy, s);
+    v_gtext(vh, x, LINE(y), s);
 }
 
 /* the same, unless it is there already */
@@ -682,7 +763,7 @@ static void graph(short n)
     all = force || drawn[n] != moment - 1 || !whole(g[n].g_y, g[n].g_h);
     drawn[n] = whole(g[n].g_y, g[n].g_h) ? moment : 0;
     screen.fd_addr = NULL;
-    xy[0] = x + w; xy[1] = xy[5] = y1 + desk.g_y - sy; xy[2] = x + many * w - 1; xy[3] = xy[7] = y2 + desk.g_y - sy;
+    xy[0] = x + w; xy[1] = xy[5] = LINE(y1); xy[2] = x + many * w - 1; xy[3] = xy[7] = LAST(y2);
     xy[4] = x; xy[6] = xy[2] - w;
     if (all && pics[n].fd_addr)
     {
@@ -1058,7 +1139,7 @@ static void live_copy(short from, short to)
     screen.fd_addr = NULL;
     xy[0] = xy[4] = lane_x; xy[2] = xy[6] = lane_x + lane_w - 1;
     xy[1] = y1 - Y_LANE; xy[3] = y2 - Y_LANE;
-    xy[5] = y1 + desk.g_y - sy; xy[7] = y2 + desk.g_y - sy;
+    xy[5] = LINE(y1); xy[7] = LAST(y2);
     vro_cpyfm(vh, S_ONLY, xy, &strip_fdb, &screen);
     for (; from <= to; from++)          /* the marks change seldom */
         if (lane_was[from].pid < 0 || lane[from].parts != lane_was[from].parts || memcmp(lane[from].state, lane_was[from].state, DOTS))
@@ -1214,7 +1295,7 @@ static void paint(short y, short h)
     if (bottom < top)
         return;
     xy[0] = desk.g_x; xy[2] = desk.g_x + desk.g_w - 1;
-    xy[1] = top + desk.g_y - sy; xy[3] = bottom + desk.g_y - sy;
+    xy[1] = LINE(top); xy[3] = LAST(bottom);
     vs_clip(vh, 1, xy);
     force = 1;
     fill(PAGE, 0, top, desk.g_w, h);
@@ -1238,7 +1319,7 @@ static void paint(short y, short h)
     force = 0;
     top = sy;
     bottom = sy + desk.g_h - 1;
-    xy[1] = desk.g_y; xy[3] = desk.g_y + desk.g_h - 1;
+    xy[1] = desk.g_y; xy[3] = desk.g_y + desk.g_h * zoom - 1;
     vs_clip(vh, 1, xy);
 }
 
@@ -1255,8 +1336,8 @@ static void keep(short y, short h, short back)
     screen.fd_addr = NULL;
     xy[0] = xy[4] = 0;
     xy[2] = xy[6] = desk.g_w - 1;
-    xy[1] = y; xy[3] = y + h - 1;
-    xy[5] = y + desk.g_y - sy; xy[7] = xy[5] + h - 1;
+    xy[1] = y * zoom; xy[3] = (y + h) * zoom - 1;
+    xy[5] = LINE(y); xy[7] = xy[5] + h * zoom - 1;
     if (back)
         vro_cpyfm(vh, S_ONLY, xy, &page, &screen);
     else
@@ -1281,10 +1362,10 @@ static void slide(short d)
         keep(d > 0 ? sy : sy + desk.g_h + d, d > 0 ? d : -d, 0);
     xy[0] = xy[4] = desk.g_x;
     xy[2] = xy[6] = desk.g_x + desk.g_w - 1;
-    xy[1] = desk.g_y + (d > 0 ? d : 0);
-    xy[3] = desk.g_y + desk.g_h - 1 + (d < 0 ? d : 0);
-    xy[5] = xy[1] - d;
-    xy[7] = xy[3] - d;
+    xy[1] = desk.g_y + (d > 0 ? d : 0) * zoom;
+    xy[3] = desk.g_y + (desk.g_h + (d < 0 ? d : 0)) * zoom - 1;
+    xy[5] = xy[1] - d * zoom;
+    xy[7] = xy[3] - d * zoom;
     vro_cpyfm(vh, S_ONLY, xy, &screen, &screen);
     sy += d;
     top += d;
@@ -1348,10 +1429,10 @@ static void scroll_to(short to)
 static void make_page(void)
 {
     page.fd_w = (desk.g_w + 15) & ~15;
-    page.fd_h = tall;
+    page.fd_h = tall * zoom;
     page.fd_wdwidth = page.fd_w / 16;
     page.fd_nplanes = planes;
-    page.fd_addr = (tall > desk.g_h) ? malloc(2L * page.fd_wdwidth * planes * tall) : NULL;
+    page.fd_addr = (tall > desk.g_h) ? malloc(2L * page.fd_wdwidth * planes * tall * zoom) : NULL;
     known = desk.g_h;
 }
 
@@ -1513,13 +1594,23 @@ int main(int argc, char **argv)
     make_menu(bw, bh, whole_w, whole_h);
     menu_bar(menu, 1);
     wind_get(0, WF_WORKXYWH, &desk.g_x, &desk.g_y, &desk.g_w, &desk.g_h);
+    zoom = (planes == 1 && desk.g_h >= 360) ? 2 : 1;
+    desk.g_h /= zoom;
     measure();
     layout();
     make_pictures();
     make_strip();
     bottom = desk.g_h - 1;
-    win = wind_create(0, desk.g_x, desk.g_y, desk.g_w, desk.g_h);
-    wind_open(win, desk.g_x, desk.g_y, desk.g_w, desk.g_h);
+    win = wind_create(0, desk.g_x, desk.g_y, desk.g_w, desk.g_h * zoom);
+    wind_open(win, desk.g_x, desk.g_y, desk.g_w, desk.g_h * zoom);
+    if (zoom > 1)
+    {
+        wind_update(BEG_UPDATE);
+        graf_mouse(M_OFF, NULL);
+        take_letters();
+        graf_mouse(M_ON, NULL);
+        wind_update(END_UPDATE);
+    }
     graf_mouse(ARROW, NULL);
     live_begin();
     live_measure();
@@ -1555,7 +1646,7 @@ int main(int argc, char **argv)
                     done = 1;
             }
         if ((ev & MU_BUTTON) && my >= desk.g_y)         /* a click in the lower half goes down */
-            scroll_to(my > desk.g_y + desk.g_h / 2 ? sy + desk.g_h - 1 : sy - desk.g_h + 1);
+            scroll_to(my > desk.g_y + desk.g_h * zoom / 2 ? sy + desk.g_h - 1 : sy - desk.g_h + 1);
         if (ev & MU_MESAG)
             switch (msg[0])
             {

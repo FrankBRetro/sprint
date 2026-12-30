@@ -5,8 +5,11 @@ type c
 forms 0
 multitask 1
 file "RTPLAY.C"
+file "LIST.C"
 file "SONG.C"
 file "UNPACK.C"
 file "PLAY.C"
 file "MIX.S"
+file "FAST.C"
+file "FAST.S"
 file "SOUND.C"

@@ -1,6 +1,6 @@
 /*
  * SpriNT - Sprint is Not TOS
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -46,6 +46,7 @@
 #define KSTACK_SIZE (SYSSTACK_SIZE + 4096)
 #define PATH_MAX    128
 #define NAME_MAX    PATH_MAX     /* one name can take up the whole path */
+#define OWN_MAX     48           /* the folder that SpriNT is in, when that is not C:\ */
 #define NDRIVES     32
 #define HZ          200         /* Timer C rate                          */
 #define PIPESIZ     4096
@@ -475,6 +476,8 @@ extern long maxmem_default, oldmem;
 extern ushort mint_version;
 extern short debug_level;
 extern short boot_drive;
+extern char own_root[OWN_MAX];
+void env_set(const char *name, const char *value);
 extern struct basepage *kbase;   /* our own basepage                    */
 extern char sig_tramp[];         /* user mode signal return stub        */
 
@@ -583,6 +586,7 @@ long  m_xalloc(long n, short mode);
 long  m_free(ulong addr);
 long  m_shrink(ulong addr, long newlen);
 long  m_addalt(ulong start, long len);
+void mem_frb(void);
 long  mem_fork_copy(struct proc *parent, struct proc *child);
 void  mem_swap_in(struct proc *p);
 long  mem_total_free(void);

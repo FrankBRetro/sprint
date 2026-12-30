@@ -138,12 +138,22 @@ static long command(char *cmd, char *arg)
     return STREX_UNKNOWN;
 }
 
+/* STREX is in C:\STREX, or in the folder that SpriNT was installed in */
+static char *strex(char *name)
+{
+    static char path[90];
+    char *root = getenv("SPRINTDIR");
+
+    sprintf(path, "%.60s\\STREX\\%s", root && *root ? root : "C:", name);
+    return path;
+}
+
 static void start(char *chapters)
 {
     char line[124];
-    if (!there(here) || !there("C:\\STREX\\RX.PRG") || !there("C:\\STREX\\REXXD.PRG"))
+    if (!there(here) || !there(strex("RX.PRG")) || !there(strex("REXXD.PRG")))
     {
-        app_say("I would love to, but I need TOURST.REX beside me, and STREX in C:\\STREX.");
+        app_say("I would love to, but I need TOURST.REX beside me, and STREX.");
         return;
     }
     touring = 1;
@@ -153,10 +163,10 @@ static void start(char *chapters)
     ctl_set_text(&main_l2, "");
     if (appl_find("REXXD   ") < 0)
     {
-        run("C:\\STREX\\REXXD.PRG", "");
+        run(strex("REXXD.PRG"), "");
     }
     sprintf(line, "-m 256 -q %.70s %.36s", here, chapters);
-    run("C:\\STREX\\RX.PRG", line);
+    run(strex("RX.PRG"), line);
 }
 
 void main_open(FORM *f, CONTROL *c)

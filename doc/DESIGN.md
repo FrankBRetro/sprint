@@ -1,6 +1,6 @@
 # SpriNT design notes
 
-Copyright (C) 2026 Frank C. Bullen. GNU GPL v2 or later.
+Copyright (C) 2026 Francis C Bullen. GNU GPL v2 or later.
 
 ## Boot
 

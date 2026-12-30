@@ -1,6 +1,6 @@
 /*
  * SpriNT - Sprint is Not TOS
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -55,7 +55,7 @@ extern short debug_devno, debug_fh;
 static char *envbuf;
 static long envlen, envcap;
 
-static void env_set(const char *name, const char *value)
+void env_set(const char *name, const char *value)
 {
     long nl = kstrlen(name), need;
     char *p, *q;
@@ -271,10 +271,13 @@ void read_config(void)
     long fh = -1, len;
     char *buf, *p;
 
-    for (i = 0; names[i]; i++) {
+    for (i = 0; names[i] && (!own_root[0] || !i); i++) {
         path[0] = (char)('A' + boot_drive);
         path[1] = ':';
-        kstrcpy(path + 2, names[i]);
+        path[2] = 0;
+        if (own_root[0])
+            kstrcpy(path, own_root);
+        kstrcat(path, names[i]);
         fh = tos_kopen(path, 0);
         if (fh >= 0)
             break;
@@ -282,7 +285,10 @@ void read_config(void)
     /* without a configuration file, drivers come from \SPRINT\ */
     cnf_dir[0] = (char)('A' + boot_drive);
     cnf_dir[1] = ':';
-    kstrcpy(cnf_dir + 2, "\\SPRINT\\");
+    cnf_dir[2] = 0;
+    if (own_root[0])
+        kstrcpy(cnf_dir, own_root);
+    kstrcat(cnf_dir, "\\SPRINT\\");
     if (fh < 0) {
         kdebug(1, "no MINT.CNF found");
         xfs_load_all(cnf_dir);

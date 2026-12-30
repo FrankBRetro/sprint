@@ -1,0 +1,163 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SpriNT for developers</title><link rel="stylesheet" href="manual.css"></head><body>
+<div class="cover"><h1>SpriNT for developers</h1><p>Version 1.0 &ldquo;Tyndrum&rdquo; &middot; Writing programs for SpriNT and SpriNTtoMac, and how they are built</p><img src="st/f-wsmenu.png" alt=""><div class="foot">Copyright &copy; 2026 Francis C Bullen. Free software under the GNU General Public License, version 2 or later. The headers SPRTHRD, SPRAES, SPRFULL and SPRAUDIO and the examples WORKER, FULLSCR and RTPLAY have the MIT licence: copy what you need. There is no warranty.</div></div>
+<div class="toc"><h1>What is in here</h1><ol>
+<li>What you already know</li><li>A program that always answers</li><li>Priorities</li><li>Threads</li><li>Real time</li><li>The AES</li><li>The whole machine for a while</li><li>SpriNTtoMac</li><li>Scripts</li><li>File systems and devices</li><li>SpriNT&rsquo;s own calls</li><li>Finding mistakes</li><li>How SpriNT is built</li></ol></div>
+
+<h1>1. What you already know</h1>
+<p>SpriNT understands the calls of MiNT 1.08, the kernel of MultiTOS, and our AES those of AES 4.0 with toolbars, popups and iconified windows from 4.1. What is written for them, with any compiler and library, runs here. Nothing has to be linked anew, and a program that uses what is in this guide still runs elsewhere if it asks first.</p>
+<table><tr><th>Question</th><th>How to ask</th></tr>
+<tr><td>Is it a kernel like MiNT?</td><td>the cookie <code>MiNT</code>: 0x0108</td></tr>
+<tr><td>Is it SpriNT?</td><td>the cookie <code>SprT</code></td></tr>
+<tr><td>Are there threads?</td><td><code>thr_there()</code> from <code>SPRTHRD.C</code></td></tr>
+<tr><td>Are there workspaces?</td><td><code>appl_getinfo(0x5753, &hellip;)</code> returns 1</td></tr>
+<tr><td>Is it SpriNTtoMac?</td><td><code>Fopen("U:\\DEV\\AUDIO", 1)</code> is not negative, <code>WF_GLASS</code> has an effect: ask for what you need, not for the name</td></tr></table>
+<p>This folder has:</p>
+<table><tr><th>File</th><th>What it is</th></tr>
+<tr><td>SPRTHRD.H, .C, .S</td><td>Threads, locks, conditions and semaphores, for GCC. SpIDE has them in its library.</td></tr>
+<tr><td>SPRAES.H</td><td>What our AES has beyond AES 4.0</td></tr>
+<tr><td>SPRFULL.H, FULLSCR.TXT</td><td>Full screen for a GEM program</td></tr>
+<tr><td>SPRAUDIO.H, AUDIO.TXT</td><td>Sound of several programs at once, SpriNTtoMac</td></tr>
+<tr><td>WINDOWS.TXT, SHAPES.TXT</td><td>Windows as layers, glass; smooth shapes. SpriNTtoMac</td></tr>
+<tr><td>MINTFS.H</td><td>The interface for file systems and drivers</td></tr>
+<tr><td>EXAMPLES</td><td>WORKER.C (a thread that computes), PASSBALL.C (two processes that talk), FULLSCR.C, RAMFS.C (a file system), RTPLAY (a player in real time)</td></tr>
+<tr><td>DESIGN.TXT, LOCKS.TXT, MEMPROT.TXT</td><td>How the kernels work inside; the plan for memory protection. What the AES does inside is in <code>doc</code> of fAES</td></tr>
+<tr><td>SPIDE.PDF</td><td>The manual of SpIDE, our own C compiler, assembler, form designer and debugger, which runs on the machine itself</td></tr></table>
+
+<h1>2. A program that always answers</h1>
+<p>A user forgives a program that takes long. He does not forgive one that does not answer. On an 8 MHz machine that is decided by a few habits:</p>
+<ul><li><b>Sleep.</b> Wait in <code>evnt_multi()</code>, <code>evnt_mesag()</code>, <code>Fselect()</code> or <code>thr_wait()</code>, and never ask again and again. A timer event of 0 ms, or a loop around <code>Bconstat()</code>, takes the processor from everybody else and gives nothing back. A program that sleeps costs nothing at all here.</li>
+<li><b>Compute elsewhere.</b> Whatever may take longer than a tenth of a second belongs into a thread (chapter 4) or a process of its own. The first thread keeps the window.</li>
+<li><b>Draw once.</b> Walk the rectangle list, clip, and draw only what has changed. Put news together: ten new numbers a second are as good as a hundred for whoever reads them.</li>
+<li><b>Hold the screen briefly.</b> Between <code>BEG_UPDATE</code> and <code>END_UPDATE</code> nobody else can draw. Compute before it, and give it back between two parts of a long picture.</li>
+<li><b>Never more than one message on its way.</b> A sender that waits for the last one to be read cannot fill the queue. The AES does so itself while a window is resized: the next <code>WM_SIZED</code> comes when you have read the last.</li>
+<li><b>Leave the screen to the VDI.</b> A program that writes into the screen's memory draws over others, and cannot be put into a workspace, a layer or another resolution.</li>
+<li><b>Say what you understand.</b> <code>shel_write(9, NM_APTERM, 0, "", "")</code>, and end when <code>AP_TERM</code> comes. Without it you stand in the way of a shutdown.</li>
+<li><b>Do nothing where nobody looks.</b> After <code>shel_write(9, NM_APTERM | NM_SHOWN, &hellip;)</code> the AES tells you with <code>MS_SHOWN</code> when your workspace goes and comes. Stop animations then.</li></ul>
+
+<h1>3. Priorities</h1>
+<p><code>Pnice(delta)</code> and <code>Prenice(pid, delta)</code> move the nice value, from -20 to 20; <code>Prenice()</code> takes the number of a thread, too. The scheduler, the SpriNTer, makes four classes of it:</p>
+<table class="free"><tr><th>nice</th><th>Class</th><th>What it means</th></tr>
+<tr><td>-20</td><td>Real time</td><td>Runs as soon as it has something to do, also while another program is inside the ROM. See chapter 5.</td></tr>
+<tr><td>-19 to -1</td><td>Display</td><td>Goes before the normal ones. The AES gives 5 less to the program in front, and takes it back.</td></tr>
+<tr><td>0 to 19</td><td>Normal</td><td>In turn. A higher value: shorter turns.</td></tr>
+<tr><td>20</td><td>Low</td><td>Only when nobody else wants to.</td></tr></table>
+<p>Who wakes up goes to the front of the queue. So a program that waits for the user is quick without any priority, and one that computes should ask for less, not for more. Nobody starves: whoever has waited longest, and at least 60 ms, runs next.</p>
+
+<h1>4. Threads</h1>
+<p>They work on a 68000 as on SpriNTtoMac. All threads of a program share its memory, files and folders; each has its own stack, registers, priority and signal mask.</p>
+<pre>#include "sprthrd.h"
+
+static long work(void *arg) { &hellip; return 0; }
+
+long tid = spr_thread(work, arg, 0, 4096, 0);   /* a stack of 4 KB */
+if (tid &gt; 0) Prenice((short)tid, 20);   /* Low */
+&hellip;
+spr_thread_join((short)tid, &amp;value, THR_FOREVER);</pre>
+<table><tr><th>Made of these</th><th>What for</th></tr>
+<tr><td>thr_mutex</td><td><code>thr_lock()</code>, <code>thr_unlock()</code>. As long as nobody else wants it, it never calls the kernel.</td></tr>
+<tr><td>thr_cond</td><td><code>thr_wait()</code>, <code>thr_signal()</code>, <code>thr_broadcast()</code>: wait until something is true</td></tr>
+<tr><td>thr_sem</td><td><code>thr_post()</code>, <code>thr_take()</code>: so many pieces of work are there</td></tr>
+<tr><td>spr_wait, spr_wakeup</td><td>What all these are made of: sleep as long as a long has this value</td></tr></table>
+<ul><li>The first thread has the windows and the events. Others tell it something with <code>thr_message()</code>, which comes out of its <code>evnt_multi()</code> as a message. <code>EXAMPLES\WORKER.C</code> is a whole program of this kind.</li>
+<li>The usual AES and VDI libraries keep their arrays in one place for all threads. In a second thread use calls with arrays of your own (<code>mt_&hellip;()</code> of gemlib), or a mutex around all of them.</li>
+<li>When the first thread ends, or any calls <code>Pterm()</code> or crashes, the program ends.</li>
+<li>With more than one thread <code>Pfork()</code> is refused. <code>Pvfork()</code> and <code>Pexec()</code> are not.</li>
+<li>With <code>THREAD_PARALLEL</code> several threads run at the same instant on SpriNTtoMac&rsquo;s processors. Then <code>x++</code> is not one step any more: use a mutex, or <code>TAS</code> and <code>CAS</code>, which are one step for all processors. Without that flag they take turns.</li></ul>
+
+<h1>5. Real time</h1>
+<p>A thread with nice -20 is for sound and MIDI: little work that must be done on time. When it wakes up, a program in the middle of a VDI call or of reading a floppy disk is stopped there, the thread runs on its own stack, and the ROM goes on where it was. On an STE with 8 MHz a thread that wants to run every 20 ms is 2 to 13 ms late at worst. Without this class it was between 70 ms (somebody draws a large circle) and 830 ms (somebody reads a floppy disk).</p>
+<ul><li>Keep 50 to 100 ms of sound ready. That is enough for no gap at all, and short enough for a slider to be heard at once.</li>
+<li>Only wait and compute there. A call that needs the ROM is allowed but has to wait until the ROM is free: read and unpack files in another thread with nice 5 or so.</li>
+<li>Do not touch the blitter, the sound chip (YM2149) or the disk controller: the ROM may be in the middle of using them. The registers of the DMA sound are free.</li>
+<li>After a quarter of a second without a pause, or more than nine tenths of a second, it is treated like all others until that second is over. A mistake cannot stop the machine.</li></ul>
+<p><code>EXAMPLES\RTPLAY</code> does it that way: one thread mixes, one loads, the first has the window.</p>
+
+<h1>6. The AES</h1>
+<p>Its additions go through calls that exist elsewhere, with numbers nobody else uses, so an AES that does not know them returns 0. <code>SPRAES.H</code> has them all.</p>
+<h2>Workspaces</h2>
+<pre>short n = shel_write(0x57, WSO_OPEN, WSO_MODE | 0, "", "");   /* new, in ST low */
+shel_write(0x57, WSO_NEXT, n, "", "");   /* my next one goes there */
+shel_write(1, 1, 100, "C:\\APPS\\FPAINT\\FPAINT.PRG", "");</pre>
+<table><tr><th>Number</th><th>What it does</th></tr>
+<tr><td>WSO_OPEN</td><td>Opens one, in this resolution (as for <code>Getrez()</code>, on a Falcon for <code>VsetMode()</code>)</td></tr>
+<tr><td>WSO_MOVE</td><td>A program that has no window yet goes there itself</td></tr>
+<tr><td>WSO_NAME, WSO_FIND</td><td>Gives it a name; finds it by its name</td></tr>
+<tr><td>WSO_FULL</td><td>The whole machine for a while: chapter 7</td></tr>
+<tr><td>WSO_SETTING</td><td>Reads what the user has chosen, <code>AIS_&hellip;</code>. Please do not change it</td></tr>
+<tr><td>WSO_DOCUMENT</td><td>&ldquo;The user has opened or saved this&rdquo;: it appears under <i>Recent</i></td></tr></table>
+<h2>Small things that make a difference</h2>
+<ul><li>With <code>AIS_SNAP</code> the AES puts the inside of a window on whole bytes, where the blitter is quickest. Do not round yourself as well.</li>
+<li>With <code>AIS_SIZING</code> and <code>AIS_SCROLL</code> messages come while the user still drags. Answer them quickly, or draw something coarse until the last one.</li>
+<li>With <code>NM_LONGNAME</code> the file selector returns long names. Then the path and the name need 256 bytes each. Without it they stay 8.3.</li>
+<li>Dialogs with <code>form_dial()</code> and <code>form_do()</code> do not stop other programs. You need not do anything for it.</li></ul>
+
+<h1>7. The whole machine for a while</h1>
+<p>A game, an emulator or a paint program that needs the shifter for itself can have it, and give it back:</p>
+<pre>n = shel_write(0x57, WSO_FULL, WSO_MODE | 0, "", "");   /* before anything is touched */
+/* vectors, palette, screen address, MFP: all yours */
+shel_write(0x57, WSO_FULL, 0, "", "");                  /* when all is as it was */</pre>
+<p>If the user goes to another workspace meanwhile, SpriNT puts away the vectors, the MFP, the sound chip, the palette and the STE&rsquo;s registers, and brings them back later. <code>FULLSCR.TXT</code> says what the program has to do for its part, and <code>EXAMPLES\FULLSCR.C</code> does it.</p>
+
+<h1>8. SpriNTtoMac</h1>
+<p>It runs the same programs. A few things exist only there; ask first, and go on without them if the answer is no.</p>
+<table><tr><th>What</th><th>How</th></tr>
+<tr><td>See-through windows</td><td><code>wind_set(w, WF_GLASS, 70, 1, 0x00RR, 0xGGBB)</code>: one sees through this one colour, blurred. It returns 0 if that has no effect now</td></tr>
+<tr><td>A place in the menu bar</td><td><code>WSO_PLACE</code>: some pixels of your own beside the workspace menu; a click there is <code>BAR_CLICK</code></td></tr>
+<tr><td>Themes</td><td><code>WSO_THEME</code> says which look this workspace has; <code>MS_THEME</code> that it has changed</td></tr>
+<tr><td>Sound</td><td><code>U:\DEV\AUDIO</code>: write samples, and the Mac mixes them with those of all others. The XBIOS sound calls are virtual, too</td></tr>
+<tr><td>Network</td><td>The sockets of FreeMiNT&rsquo;s library</td></tr>
+<tr><td>3D</td><td>A library like OpenGL 1 that draws into a window with the Mac&rsquo;s GPU: see <code>apps/demos</code> in its repository</td></tr></table>
+<ul><li>Up to 16 processors of the type 68030. A program that computes is sent to one of them by itself; only threads with <code>THREAD_PARALLEL</code> run at the same instant.</li>
+<li>There can be more than 1 GB of memory, so addresses need all 32 bits: do not keep flags in the upper byte.</li>
+<li>Where windows are layers the AES keeps their pictures. <code>WM_REDRAW</code> then only comes when something of yours has changed, and <code>wind_update()</code> does not make anybody else wait.</li></ul>
+
+<h1>9. Scripts</h1>
+<p>STREX is our REXX. The AES has a port of its own, <code>AES.1</code>, so a script can drive any GEM program, as a test for instance:</p>
+<pre>address 'AES.1'
+'START C:\APPS\TEXT\TEXT.PRG'
+'MENU File Open'
+'TYPE LETTER.TXT'
+'KEY 1C0D'
+'WINDOWS'; say result</pre>
+<table class="free"><tr><th>Commands</th><th>For</th></tr>
+<tr><td>VERSION, APPS, APP, START, QUIT, PROGRAMS</td><td>Programs</td></tr>
+<tr><td>WINDOWS, WINDOW n TOP FRONT BACK ICONIFY OPEN CLOSE FULL MOVE x y SIZE w h</td><td>Windows</td></tr>
+<tr><td>MENU, DIALOG, PRESS, TYPE, KEY, CLICK, MOUSE, BUTTON</td><td>What a user does</td></tr>
+<tr><td>WORKSPACES, WORKSPACE n, NEW, CLOSE</td><td>Workspaces</td></tr>
+<tr><td>SETTING name value</td><td>The control panel&rsquo;s settings</td></tr></table>
+<p>Your own program gets such a port with STREX&rsquo;s SDK, two files of C: github.com/FrankBRetro/STREX. A C program without STREX gives the same commands with <code>WSO_COMMAND</code>.</p>
+
+<h1>10. File systems and devices</h1>
+<p><code>*.XFS</code> and <code>*.XDD</code> beside <code>SPRINT.CNF</code> are loaded at the start and get the <code>struct kerinfo</code> of MiNT 1.08; drivers made for it work. <code>MINTFS.H</code> has the interface, with ints of 16 bits. <code>EXAMPLES\RAMFS.C</code> is a complete file system: a RAM disk with long names, folders and symbolic links. Its calls can overlap: whatever sleeps must first leave its structures in order.</p>
+
+<h1>11. SpriNT&rsquo;s own calls</h1>
+<p>GEMDOS numbers that no other kernel has; it answers <code>EINVFN</code> (-32).</p>
+<table><tr><th>Number</th><th>Call</th></tr>
+<tr><td>0x1f0, 0x1f1</td><td><code>spr_sleep(own, shared, keys, ms)</code>, <code>spr_wake(own)</code>: an AES waits for messages, keys and time at once</td></tr>
+<tr><td>0x1f3, 0x1ff</td><td>Addresses in the kernel for an AES: does anybody else want the processor; the words of a semaphore</td></tr>
+<tr><td>0x1f4</td><td><code>spr_vscreen(op, arg)</code>: a screen for each process, for the AES</td></tr>
+<tr><td>0x1f5</td><td>All free memory, not only the largest piece</td></tr>
+<tr><td>0x1f6</td><td><code>spr_setting(which, value)</code>: time slice, priority of the workspace that is shown, preemption; -1 only reads</td></tr>
+<tr><td>0x1f7</td><td><code>spr_joystick()</code>: port 1 in bits 0 to 7, for a program in a window</td></tr>
+<tr><td>0x1f8 to 0x1fb</td><td><code>spr_thread</code>, <code>_exit</code>, <code>_join</code>, <code>_self</code></td></tr>
+<tr><td>0x1fc, 0x1fd</td><td><code>spr_wait</code>, <code>spr_wakeup</code></td></tr>
+<tr><td>0x1fe</td><td><code>spr_list(threads, list, n)</code>: all processes and threads with their times, memory and nice values, in one call. TaskMan and Dasher use it</td></tr></table>
+<p><code>U:\PROC</code> has a file for each process and <code>U:\KERN</code> the state of the kernel as text. <code>Dcntl()</code> with <code>0x5343</code> sends all output to the console into a pipe: that is how SprWin works.</p>
+
+<h1>12. Finding mistakes</h1>
+<ul><li><code>DEBUG_LEVEL=1</code> and <code>DEBUG_FILE=C:\SPRINT\TRACE.LOG</code> in <code>SPRINT.CNF</code>: for each crash the log has the address in your program&rsquo;s text and up to six return addresses, to look up in its symbols. Level 3 lists every GEMDOS call.</li>
+<li>SpIDE has a debugger with breakpoints in the source.</li>
+<li><code>PREEMPT_KERNEL=NO</code>, or one processor on SpriNTtoMac: if a mistake goes away with it, look for something that two flows of control change at the same time.</li>
+<li><code>SPRINT\SPRTEST.TTP</code> tests the kernel. If it passes and your program does not, you may have found a gap in it: please report it.</li>
+<li>Try your program on 8 MHz, with another one computing beside it, and in ST low.</li></ul>
+
+<h1>13. How SpriNT is built</h1>
+<p>About 17,000 lines of C and assembler that do not come from MiNT, made with <code>m68k-atari-mint-gcc</code>: <code>make</code> in the repository, and nothing else. In a few sentences, with the long version in <code>DESIGN.TXT</code>:</p>
+<ul><li><b>Entry.</b> All traps go through <code>entry.S</code>, which keeps the registers on the process&rsquo;s own 4 KB system stack, and leave through <code>kernel_exit()</code>: that is where processes change and signals arrive.</li>
+<li><b>Re-entrant where it is safe.</b> Pipes, signals, memory, semaphores, messages and the console take no global lock. The ROM&rsquo;s GEMDOS, the loader and <code>Pfork()</code> share one. Who sleeps gives it back.</li>
+<li><b>The ROM is not re-entrant</b>, and most of the time on an ST is spent in it. Two tricks make up for that: the trace bit brings a program back to the scheduler at the very instant a VDI call ends, and real-time threads run in the middle of one.</li>
+<li><b>The clock</b> ticks 200 times a second. Nearly all ticks only count, with two registers and no change of stack.</li>
+<li><b>Workspaces</b> are kept by the kernel: it exchanges the ROM&rsquo;s variables about the screen when a program of another one is switched in.</li>
+<li><b>SpriNTtoMac</b> has a kernel of its own, from the same source, that runs many system calls on the processor where they are made. <code>LOCKS.TXT</code> has how, and what each step brought.</li></ul>
+<p>Sources: github.com/FrankBRetro, with <code>sprint</code>, <code>fAES</code>, <code>SpriNTtoMac</code> and a repository for each program. Problems and ideas are welcome there.</p>
+</body></html>

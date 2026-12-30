@@ -1,6 +1,6 @@
 /*
  * SprWin - TOS programs in GEM windows, for SpriNT
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -28,6 +28,7 @@ struct term {
     short total;             /* sb + rows                            */
     short top;               /* ring index of screen row 0           */
     short hist;              /* lines of history available           */
+    long lines;              /* that have gone up over the top       */
     char *text;              /* total * cols characters              */
     unsigned char *attr;     /* total * cols, bit 0 = inverse        */
     short cx, cy;            /* cursor                               */

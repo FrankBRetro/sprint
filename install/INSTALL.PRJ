@@ -1,0 +1,16 @@
+; INSTALL is a SpIDE project
+project "Install"
+version "1.0"
+type c
+forms 2
+kind form
+multitask 1
+file "MAIN.FRM"
+file "AUTOS.FRM"
+file "MAIN.C"
+file "SETUP.C"
+file "E2CHECK.C"
+file "E2IMG.C"
+menu "File"
+ item "Install\t^I" click=go_click
+ item "Quit\t^Q" click=quit_click

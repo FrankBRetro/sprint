@@ -69,6 +69,7 @@ typedef struct
 #define SET_CPU     7                   /* one of them, 2...: n: on, n | CPU_OFF: off; returns a bit for each */
 #define CPU_OFF     0x100
 #define Pkill(pid, sig)             gemdos(0x111, (int)(pid), (int)(sig))
+#define Fattrib(name, set, bits)    gemdos(0x43, (name), (int)(set), (int)(bits))
 
 /*
  * How busy each processor was in the last quarter of a second.  It is measured anew with

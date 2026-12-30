@@ -8,10 +8,11 @@
 #include <sprthrd.h>
 #include <string.h>
 #include <tos.h>
+#include "LIST.H"
 #include "TRACK.H"
 
 enum { KIND = NAME | CLOSER | MOVER | INFO, LONG_NAME = 256, NOBODY = -1 };
-enum { PLAY = 1, STOP, NEXT, LOAD, DIR, RATE, LAST = RATE };
+enum { PLAY = 1, STOP, NEXT, LOAD, DIR, LIST, RATE, LAST = RATE };
 
 static OBJECT button[LAST + 1], popup[5];
 static char rate_text[4][8] = { "  6", "  12", "  25", "  50" };
@@ -67,13 +68,14 @@ static volatile long asked, answered, leave;    /* numbers of the jobs */
 static uchar *volatile fresh;                   /* what he has brought */
 static long fresh_size;
 static const char *volatile trouble, no_memory[] = "Not enough memory";
+static volatile short stop;                     /* 1: another one is wanted, he may forget this one */
 static volatile short part;                     /* per cent unpacked */
 static volatile long gone;
 
 static int step(int percent)
 {
     part = percent;
-    return !leave;
+    return !leave && !stop;
 }
 static void fetch(void)
 {
@@ -160,89 +162,55 @@ static void ask_for(const char *name)           /* only if he is not busy */
     }
 }
 
-/* ---- a folder: nobody keeps a list of it, only the number of the one that plays ---- */
+/* ---- which one ---- */
 
-static short whole;                             /* 1: a folder is played */
-static short place, tried;                      /* the next one; how many in turn were none */
-static short want_next, ahead;                  /* ahead: the worker has been sent before the end */
-static short last;                              /* the position of the song when we looked */
+static short whole;                             /* 1: one after the other */
+static short job = NOBODY;                      /* the number in the list that the worker was sent for */
+static short goal = NOBODY;                     /* the one that shall play as soon as it is there */
+static short last, last_row;                    /* where the song was when we looked */
 static long seen;                               /* the last answer of the worker that we have dealt with */
+static const char *wrong;                       /* why the song is not played */
 
-static int entry(int n, char *name)             /* the n-th file of the folder. 0: there are not so many */
+static void fetch_number(int i)
 {
-    static char b[LONG_NAME + 4];
-    char *file = strrchr(path, '\\') + 1, was[LONG_NAME];
-    long h;
-    int found = 0;
-    strcpy(was, file);
-    *file = 0;
-    h = Dopendir(path, 0);
-    if ((h & 0xff000000) != 0xff000000)
+    static char full[LONG_NAME];
+    job = i;
+    stop = 0;
+    if (list_path(i, full, LONG_NAME))
     {
-        while (n >= 0 && !Dreaddir(sizeof b, h, b))
-        {
-            n--;
-        }
-        Dclosedir(h);
-        found = n < 0;
-        strcpy(name, b + 4);
+        ask_for(full);
     }
-    else                                        /* a TOS without it */
+    else
     {
-        char *d = Fgetdta();
-        strcpy(file, "*.*");
-        for (h = Fsfirst(path, 1); !h && n; n--)
-        {
-            h = Fsnext();
-        }
-        found = !h;
-        strcpy(name, d + 30);
+        goal = NOBODY;
     }
-    strcpy(file, was);
-    return found;
 }
-static int next_file(void)                      /* sends the worker for the next one. 0: there is none */
+static void open_folder(const char *file)       /* path: the folder, and one of it */
 {
-    static char full[2 * LONG_NAME], name[LONG_NAME];
-    int from_start = 0;
-    for (;;)
+    char b[LONG_NAME];
+    strcpy(b, path);
+    *(strrchr(b, '\\') + 1) = 0;
+    if (!list_read(b))
     {
-        if (!entry(place, name))
-        {
-            if (from_start++ || tried >= place)  /* none of them was one */
-            {
-                return 0;
-            }
-            place = 0;
-            continue;
-        }
-        place++;
-        if (++tried > 999)
-        {
-            return 0;
-        }
-        if (name[0] != '.')
-        {
-            strcpy(full, path);
-            strcpy(strrchr(full, '\\') + 1, name);
-            if (strlen(full) < LONG_NAME)
-            {
-                ask_for(full);                  /* he looks whether it is a module */
-                return 1;
-            }
-        }
+        say("Nothing there");
+        return;
+    }
+    goal = *file ? list_find(file) : list_after(NOBODY);
+    if (goal < 0)
+    {
+        say("Not a module that I know");
     }
 }
 
 /* ---- playing ---- */
 
-static int waiting(void)                        /* the worker has something to do, or something for us that is to be played now */
+static int waiting(void)                        /* the worker has something to do, or something for us */
 {
-    return busy() || (answered != seen && !(ahead && !want_next && fresh));
+    return busy() || answered != seen || goal != NOBODY;
 }
 static void begin(void)
 {
-    last = 0;
+    last = last_row = 0;
     if (ready && song.sample[1].loop)           /* there is a song */
     {
         sound_skips = 0;
@@ -259,8 +227,7 @@ static void take(void)                          /* what the worker has brought i
     fresh = NULL;
     sound_hold();
     song_take(q, fresh_size);
-    sound_speed(sound_rate);                    /* the table for so many channels */
-    tried = 0;
+    sound_speed(sound_can(rate));               /* the table for so many channels */
     *p++ = ' ';
     strncpy(p, name, 40);
     p[40] = 0;
@@ -274,64 +241,94 @@ static void take(void)                          /* what the worker has brought i
     }
     put(p, " ");
     show(WF_NAME, title, b);
+    list_mark(job, 0);
     begin();
 }
-static void arrived(void)                       /* the worker has finished, and the song may change */
+static void failed(void)                        /* he has brought nothing */
 {
-    if (fresh)
+    if (stop)
     {
-        take();
+        job = NOBODY;
         return;
     }
-    if (trouble == no_memory && on)
+    if (trouble == no_memory && job == goal && (on || song.sample[1].loop))
     {
-        on = ahead = 0;                         /* two of them do not fit: this one goes first */
+        on = 0;                                 /* two of them do not fit: the old one goes first */
         sound_hold();
         song_free();
-        ask_for(wanted);
+        fetch_number(job);
         return;
     }
-    if (!whole)
+    if (trouble != no_memory)
+    {
+        list_mark(job, 1);
+    }
+    if (job == goal)
     {
         say(trouble);
+        goal = whole ? list_after(job) : NOBODY;
     }
-    else if (!next_file())
+    else if (trouble == no_memory)
     {
-        whole = 0;
-        say("No modules there");
+        job = NOBODY - 1;                       /* it was for later: it comes when this one has ended */
+        return;
     }
+    job = NOBODY;
 }
 static void look(void)                          /* now and then */
 {
     static MOMENT m;
     char b[80], *p = b;
+    int next;
     if (!threads)
     {
         sound_pump();
     }
-    if (!busy() && waiting())
+    if (busy() && goal != NOBODY && goal != job)
     {
-        seen = answered;
-        if (fresh)
+        stop = 1;
+    }
+    if (!busy())
+    {
+        if (answered != seen)
         {
-            ahead = want_next = 0;
+            seen = answered;
+            if (!fresh)
+            {
+                failed();
+            }
         }
-        arrived();
+        if (goal != NOBODY && !busy())
+        {
+            if (fresh && job == goal)
+            {
+                goal = NOBODY;
+                take();
+            }
+            else
+            {
+                fetch_number(goal);
+            }
+        }
     }
     if (on && sound_moment(&m))
     {
-        if (whole && m.pos == song.length - 1 && !busy() && !ahead)
+        if (whole && goal == NOBODY && !busy())
         {
-            ahead = 1;                          /* the next one is unpacked while the end of this one plays */
-            next_file();
-        }
-        if (whole && m.pos < last)
-        {
-            want_next = 1;
+            next = list_after(list_at);
+            if (m.pos < last || (song.length == 1 && m.row < last_row))
+            {
+                goal = next;
+            }
+            else if (m.pos == song.length - 1 && !fresh && job != NOBODY - 1 && next >= 0 && next != list_at)
+            {
+                fetch_number(next);             /* the next one is unpacked while the end of this one plays */
+            }
         }
         last = m.pos;
+        last_row = m.row;
     }
-    if (busy() && !ahead)
+    if (busy() && goal != NOBODY)
     {
         p = put(p, part ? "Unpacking " : "Loading");
         if (part)
@@ -459,29 +456,27 @@ static void act(int n)
         say("Stopped");
         break;
     case NEXT:
-        if (whole && !ahead && !busy())
+        if (list_count)
         {
-            next_file();
+            goal = list_after(goal != NOBODY ? goal : list_at);
         }
-        want_next = whole;
         break;
     case LOAD:
-        if (!busy() && pick("Load a module") && *(strrchr(path, '\\') + 1))
+        if (pick("Load a module") && *(strrchr(path, '\\') + 1))
         {
-            whole = ahead = want_next = 0;
-            ask_for(path);
+            whole = 0;
+            open_folder(strrchr(path, '\\') + 1);
         }
         break;
     case DIR:
-        if (!busy() && pick("Any file of the folder"))
+        if (pick("Any file of the folder"))
         {
             whole = 1;
-            place = tried = ahead = want_next = 0;
-            if (!next_file())
-            {
-                say("Nothing there");
-            }
+            open_folder("");
         }
+        break;
+    case LIST:
+        list_open(char_w, char_h);
         break;
     case RATE:
         choose_rate();
@@ -492,6 +487,16 @@ static void clicked(int x, int y)
 {
     short b, k, mx, my;
     int n;
+    if (list_window >= 0 && wind_find(x, y) == list_window)
+    {
+        n = list_click(x, y);
+        if (n >= 0)
+        {
+            goal = n;
+            whole = 1;                          /* and then the ones after it */
+        }
+        return;
+    }
     if (wind_find(x, y) != window || (n = objc_find(button, 0, 8, x, y)) <= 0)
     {
         return;
@@ -524,7 +529,7 @@ static void set(OBJECT *o, int type, const char *text, int x, int y, int w, int 
 }
 static void trees(void)
 {
-    static const char *const text[] = { "Play", "Stop", "Next", "Load", "Dir" };
+    static const char *const text[] = { "Play", "Stop", "Next", "Load", "Dir", "List" };
     int i, gap = char_w / 2, w = 5 * char_w, h = char_h + 2;
     set(button, G_BOX, (const char *)0x1070L, 0, 0, gap + LAST * (w + gap), h + gap);
     set(popup, G_BOX, (const char *)0xff1070L, 0, 0, 6 * char_w, 4 * char_h);
@@ -615,21 +620,18 @@ int main(int argc, char **argv)
     if (argc > 1 && strlen(argv[1]) < LONG_NAME && strrchr(argv[1], '\\'))
     {
         strcpy(path, argv[1]);
-        if (path[strlen(path) - 1] == '\\')     /* a folder */
-        {
-            whole = 1;
-            next_file();
-        }
-        else
-        {
-            ask_for(path);
-        }
+        whole = path[strlen(path) - 1] == '\\'; /* a folder */
+        open_folder(strrchr(path, '\\') + 1);
     }
     while (!done)
     {
         e = MU_MESAG | MU_BUTTON | (on || waiting() ? MU_TIMER : 0);          /* else nothing wakes us */
-        e = evnt_multi(e, 1, 1, 1, 0, NULL, 0, NULL, msg, !threads ? 20 : waiting() || want_next ? 100 : 500, &x, &y, &b, &k, &key, &n);
-        if (e & MU_MESAG)
+        e = evnt_multi(e, 1, 1, 1, 0, NULL, 0, NULL, msg, !threads ? 20 : waiting() ? 100 : 500, &x, &y, &b, &k, &key, &n);
+        if (e & MU_MESAG && msg[0] >= WM_REDRAW && msg[0] < AP_TERM && msg[3] == list_window)
+        {
+            list_message(msg);
+        }
+        else if (e & MU_MESAG)
         {
             r.x = msg[4];
             r.y = msg[5];
@@ -669,6 +671,7 @@ int main(int argc, char **argv)
         }
     }
     sound_end();
+    list_close();
     if (window >= 0)
     {
         wind_close(window);

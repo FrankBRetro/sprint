@@ -1,5 +1,5 @@
 # SPRINT.CNF - sample configuration for SpriNT (Sprint is Not TOS)
-# Copyright (C) 2026 Frank C. Bullen - GNU GPL v2 or later
+# Copyright (C) 2026 Francis C Bullen - GNU GPL v2 or later
 #
 # Put this in \SPRINT\SPRINT.CNF on the boot drive.  SpriNT also reads
 # \MULTITOS\MINT.CNF, \MINT\MINT.CNF or \MINT.CNF, so an existing

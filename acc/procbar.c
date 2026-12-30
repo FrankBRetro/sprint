@@ -2,7 +2,8 @@
  * SpriNT - Sprint is Not TOS
  * Copyright (C) 2026 Francis C Bullen - GNU GPL v2 or later, see COPYING
  *
- * procbar.c - PROCBAR.ACC lives in the menu bar: a small meter for each processor, and
+ * procbar.c - PROCBAR.ACC lives in the menu bar: a small meter for each processor, a
+ * loudspeaker that opens the mixer, and
  * menus that go on while they are open: programs to quit, their memory, and what each
  * process and thread does.  After ProcessController of BeOS.  For SpriNTtoMac: it needs
  * places in the menu bar (WSO_PLACE of our AES) and SpriNT's spr_list().  It is seen in
@@ -42,7 +43,11 @@
 #define P_EDGE      24
 #define P_LIGHT     25
 
+#define SPEAKER     20                  /* the little loudspeaker, left of the meters: it opens the mixer */
+static const char mixer[] = "C:\\APPS\\MIXER\\MIXER.APP";
+
 static PIC bar;
+static WORD mix_w;                      /* SPEAKER, or 0 without a mixer */
 static WORD cpus, bar_h, one, gap;      /* of the meter: a bar and what is between two */
 static BUSY busy[MOST_CPUS], drawn[MOST_CPUS];
 
@@ -105,6 +110,24 @@ static long hz200(void)
 
 /* ---- the meter ---- */
 
+static void speaker(void)
+{
+    WORD i, x = 4, y = bar_h / 2;
+
+    for (i = 0; i < 5; i++)             /* the horn, 1 + 2i high */
+        pic_box(&bar, x + 3 + i, y - 1 - i, 1, 3 + 2 * i, NIGHT);
+    pic_box(&bar, x, y - 1, 3, 3, NIGHT);
+    for (i = 0; i < 2; i++)             /* and what comes out of it */
+    {
+        WORD h = 5 + 4 * i, at = x + 10 + 3 * i;
+
+        pic_box(&bar, at, y - h / 2 + 1, 1, h - 2, C_USER);
+        pic_box(&bar, at - 1, y - h / 2, 1, 1, C_USER);
+        pic_box(&bar, at - 1, y + h / 2, 1, 1, C_USER);
+    }
+}
+
+
 static WORD meter_begin(void)
 {
     WORD i;
@@ -121,9 +144,12 @@ static WORD meter_begin(void)
         return 0;
     one = (cpus <= 2) ? 9 : (cpus <= 4) ? 7 : 5;
     gap = 2;
-    if (!pic_new(&bar, cpus * (one + gap) + 6, bar_h))
+    mix_w = Fattrib(mixer, 0, 0) >= 0 ? SPEAKER : 0;
+    if (!pic_new(&bar, mix_w + cpus * (one + gap) + 6, bar_h))
         return 0;
     pic_box(&bar, 0, 0, bar.w, bar.h, WHITE);
+    if (mix_w)
+        speaker();
     for (i = 0; i < cpus; i++)
         drawn[i].user = -1;
 
@@ -146,7 +172,7 @@ static void meter(void)
         drawn[i].user = u;
         drawn[i].sys = s;
         changed = 1;
-        x = 3 + i * (one + gap);
+        x = mix_w + 3 + i * (one + gap);
         pic_box(&bar, x, 2, one, h + 2, 0x00606878UL);
         pic_box(&bar, x + 1, 3, one - 2, h, NIGHT);
         pic_box(&bar, x + 1, 3 + h - s - u, one - 2, u, C_USER);
@@ -728,20 +754,48 @@ static void end_it(void)
 }
 
 
+static void start(const char *name)
+{
+    static const char none[] = "";
+
+    aes_in[0] = 1;                      /* shel_write(): at once, with GEM, beside us */
+    aes_in[1] = 1;
+    aes_in[2] = 100;
+    aes_ain[0] = name;
+    aes_ain[1] = none;
+    aes(121, 3, 1, 2);
+}
+
+
+/* the mixer, or its window to the front if it is there */
+static void sound(void)
+{
+    static const char name[] = "MIXER   ";
+    WORD msg[8], app;
+
+    aes_ain[0] = (void *)name;
+    app = aes(13, 0, 1, 1);
+    if (app < 0)
+    {
+        start(mixer);
+        return;
+    }
+    memset(msg, 0, sizeof(msg));
+    msg[0] = 0x4711;                    /* VA_START: here you are again */
+    msg[1] = ap_id;
+    aes_in[0] = app;
+    aes_in[1] = 16;
+    aes_ain[0] = msg;
+    aes(12, 2, 1, 1);
+}
+
+
 static void chosen(WORD kind)
 {
     static const char pulse[] = "C:\\PULSE.APP";
-    static const char none[] = "";
 
     if (kind == 5)
-    {
-        aes_in[0] = 1;                  /* shel_write(): at once, with GEM, beside us */
-        aes_in[1] = 1;
-        aes_in[2] = 100;
-        aes_ain[0] = pulse;
-        aes_ain[1] = none;
-        aes(121, 3, 1, 2);
-    }
+        start(pulse);
     else if (kind == 6)
         form_alert(1, "[0][The meters in the menu bar|Blue: programs, red: the kernel| |SpriNT, (C) 2026 Francis C Bullen|GNU GPL v2 or later][ OK ]");
 }
@@ -973,7 +1027,9 @@ void gem_main(void)
         still_there();
         if (!(ev & MU_MESAG))
             continue;
-        if (msg[0] == BAR_CLICK)
+        if ((msg[0] == BAR_CLICK) && mix_w && (msg[6] < msg[4] + mix_w))
+            sound();
+        else if (msg[0] == BAR_CLICK)
             menus(msg);
         if ((msg[0] == AP_TERM) && is_app)
             break;

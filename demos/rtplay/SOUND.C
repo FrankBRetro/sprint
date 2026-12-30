@@ -17,11 +17,15 @@ short sound_thread;
 volatile long sound_asleep;
 volatile long sound_skips, sound_least = 9999;      /* RTPlay: how often it came too late; the least that was left, in ms */
 
+void mix_can_be_fast(void);
+static short slow;                              /* a 68000 */
 enum { NOTHING, DMA_BYTES, FALCON, DEVICE };    /* where it goes */
 static int out;
-static long ring_frames;                        /* a power of 2: at least 160 ms */
+static long ring_frames;                        /* a power of 2: at least 650 ms, as SpriNT cannot take the processor away from the TOS while
+                                                 * that opens the screen of a new workspace */
 #define RING ring_frames
 static char *ring;
+static long ring_bytes;
 static long frame;                              /* bytes: 2 or 4 */
 static long made, heard_at, ahead;              /* frames until now; heard; how many of them have not been heard yet */
 static long at_write, at_read;                  /* places in the ring */
@@ -31,7 +35,7 @@ static short *device_buffer;
 
 /* ---- what is heard ---- */
 
-enum { MOMENTS = 16 };
+enum { MOMENTS = 128 };                         /* more than there are in the ring */
 static MOMENT moment[MOMENTS];
 static volatile long moments;                   /* so many until now */
 static volatile long heard;
@@ -48,7 +52,7 @@ int sound_moment(MOMENT *m)
     }
     for (i = last; i < end; i++)
     {
-        MOMENT *q = &moment[i % MOMENTS];
+        MOMENT *q = &moment[i & MOMENTS - 1];
         if (q->when - now > 0)
         {
             break;
@@ -60,14 +64,14 @@ int sound_moment(MOMENT *m)
     {
         return 0;
     }
-    *m = moment[best % MOMENTS];
+    *m = moment[best & MOMENTS - 1];
     m->struck = struck;
     last = best + 1;
     return 1;
 }
 static int next_tick(void)                      /* how many frames it has */
 {
-    MOMENT *m = &moment[moments % MOMENTS];
+    MOMENT *m = &moment[(int)moments & MOMENTS - 1];
     int n = play_tick(sound_rate);
     play_moment(m);
     m->when = made;
@@ -79,7 +83,7 @@ static int next_tick(void)                      /* how many frames it has */
 
 static int ring_new(void)                       /* as big as this rate needs it */
 {
-    long n = sound_rate < 16000 ? 2048 : sound_rate < 32000 ? 4096 : 8192;
+    long n = sound_rate < 8000 ? 4096 : sound_rate < 16000 ? 8192 : sound_rate < 32000 ? 16384 : 32768;
     char *p;
     if (n == ring_frames)
     {
@@ -97,6 +101,7 @@ static int ring_new(void)                       /* as big as this rate needs it 
     memset(p, 0, n * frame);
     ring = p;
     ring_frames = n;
+    ring_bytes = n * frame;
     return 1;
 }
 
@@ -182,8 +187,8 @@ static void fill(long n)                        /* the next n frames */
     while (n)
     {
         long k = RING - at_write < n ? RING - at_write : n;
-        play_mix(ring + at_write * frame, k);
-        at_write = (at_write + k) % RING;
+        play_mix(ring + (frame == 2 ? at_write << 1 : at_write << 2), k);
+        at_write = (at_write + k) & RING - 1;
         made += k;
         ahead += k;
         n -= k;
@@ -191,11 +196,22 @@ static void fill(long n)                        /* the next n frames */
 }
 static int chip_is_ours(void)
 {
-    return chip_at >= (long)ring && chip_at <= (long)ring + RING * frame;
+    return chip_at >= (long)ring && chip_at - (long)ring <= ring_bytes;
+}
+static void chip_off(void)                      /* at once: what is in the ring is not heard any more */
+{
+    if (running)
+    {
+        out == FALCON ? falcon(2, 136, 0, 0, 0, 0, 0) : Supexec(chip_stop);
+        running = 0;
+    }
 }
 static int serve_ring(void)                     /* how many ms there are until it is needed again; -1: no more */
 {
-    long want = sound_rate / 12, k;
+    static long fewest;
+    static long silent;                         /* since this frame there is nothing to hear */
+    long enough = sound_rate >> 3, full = RING - (RING >> 3), k;
+    int ticks = 0;
     if (!running && !play_busy())
     {
         return -1;
@@ -203,7 +219,7 @@ static int serve_ring(void)                     /* how many ms there are until i
     if (running)
     {
         Supexec(chip_look);
-        if (chip_at < 0)                        /* SpriNT switches it off whenever another workspace is shown */
+        if (chip_at < 0)                        /* somebody has switched it off */
         {
             running = 0;
         }
@@ -214,19 +230,21 @@ static int serve_ring(void)                     /* how many ms there are until i
         }
         else
         {
-            long now = (chip_at - (long)ring) / frame % RING;
-            k = (now - at_read + RING) % RING;
+            long now = (chip_at - (long)ring >> (frame == 2 ? 1 : 2)) & RING - 1;
+            k = now - at_read & RING - 1;
             at_read = now;
             ahead -= k;
-            if (ahead * 1000 / sound_rate < sound_least)
-            {
-                sound_least = ahead < 0 ? 0 : ahead * 1000 / sound_rate;
-            }
             if (ahead < 0)                      /* too late: go on where the chip is */
             {
                 sound_skips++;
-                at_write = (now + 64) % RING;
-                ahead = 64;
+                sound_least = 0;
+                at_write = now + 95 & RING - 32;        /* a multiple of 32 for FAST.C */
+                ahead = at_write - now & RING - 1;
+            }
+            else if (sound_least == 9999 ? ahead > full >> 1 : ahead < fewest)       /* once it has been filled */
+            {
+                fewest = ahead;
+                sound_least = (ahead >> 3) * 1000 / (sound_rate >> 3);
             }
         }
     }
@@ -234,9 +252,10 @@ static int serve_ring(void)                     /* how many ms there are until i
     {
         at_write = at_read = ahead = 0;
     }
-    while (ahead < want)
+    while (ahead < enough || (ahead < full && ticks < 3))       /* it is filled little by little */
     {
         fill(next_tick());
+        ticks++;
     }
     heard = made - ahead;
     if (!running)
@@ -260,15 +279,17 @@ static int serve_ring(void)                     /* how many ms there are until i
             running = 1;
         }
     }
-    quiet = play_busy() ? 0 : quiet + 1;
-    if (quiet > 12)                             /* and all of it has been heard */
+    if (play_busy())
     {
-        out == FALCON ? falcon(2, 136, 0, 0, 0, 0, 0) : Supexec(chip_stop);
-        running = quiet = 0;
+        silent = made;
+    }
+    else if (heard - silent >= 0)               /* all of it has been heard */
+    {
+        chip_off();
         heard = made;
         return -1;
     }
-    return 10;
+    return ahead < full ? 20 : 60;              /* seldom: each time costs a few thousand cycles of the kernel's */
 }
 
 /* ---- or SpriNTtoMac's U:\DEV\AUDIO, for several programs at once ---- */
@@ -320,6 +341,10 @@ long sound_can(int n)
 }
 static void speed(long rate)
 {
+    if (slow && song.channels > 4 && rate > 12517)      /* FAST.C has only four */
+    {
+        rate = 12517;
+    }
     if (out == DEVICE)
     {
         Fcntl((int)device, (long)&rate, AUDIO_RATE);
@@ -349,6 +374,7 @@ static int serve(void)
         switch (c->what)
         {
         case PLAY:
+            chip_off();
             play_from(c->a, c->b, c->c, (int)c->from);
             break;
         case NOTE:
@@ -359,6 +385,7 @@ static int serve(void)
             break;
         case STOP:
         case HOLD:
+            chip_off();
             play_stop();
             break;
         }
@@ -474,12 +501,17 @@ int sound_begin(void)
     else
     {
         out = machine == 3 && snd & 4 ? FALCON : DMA_BYTES;
-        sound_rate = out == FALCON ? 24585 : cpu >= 20 ? 25033 : 12517;
+        sound_rate = out == FALCON ? 24585 : 25033;
         frame = out == FALCON ? 4 : 2;
         if (!ring_new())
         {
             return 0;
         }
+    }
+    if (out == DMA_BYTES && cpu < 20)
+    {
+        slow = 1;
+        mix_can_be_fast();
     }
     if (!mix_start(frame * 4, sound_rate))
     {

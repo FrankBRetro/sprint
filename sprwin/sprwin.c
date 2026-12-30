@@ -46,7 +46,10 @@
  *    and .TTP, or point the TOSRUN environment variable at it): if
  *    another SprWin is running, the program is handed to that one
  *  - Alternate-O run, Alternate-W close window, Control-Tab next
- *    window, Alternate-C console capture, Alternate-Q quit
+ *    window, Alternate-K console capture, Alternate-Q quit
+ *  - text is marked with the mouse (a double click: a word), and goes to
+ *    GEM's clipboard with Alternate-C or Control-C; Control-C without marked
+ *    text is for the program.  Alternate-V types what the clipboard has
  *  - 200 lines of scrollback per window (arrows / slider)
  *  - a text instead of a program: it is shown in a window, its lines wrapped
  *    to the width of that; arrows, Space, B, Home, End and Esc or Q as in less
@@ -119,6 +122,10 @@ struct win {
     char *file;              /* a text that is shown: all of it     */
     long size, *line;        /* ... and where its lines begin       */
     long nlines, first;      /* how many; the one at the top        */
+    long sel_l0, sel_l1;     /* marked text: lines as line_no() counts, */
+    short sel_c0, sel_c1;    /* ... from between two characters to there */
+    char *paste;             /* what is still to be typed           */
+    long paste_n, paste_at;
     short full;              /* fulled; 'prev' is the size before   */
     GRECT prev;
     char title[100];
@@ -149,14 +156,14 @@ static short opaque_tick = -1;      /* what the menu says */
 enum {
     M_ROOT, M_BAR, M_ACTIVE, T_DESK, T_FILE, T_WIN, T_OPT, M_SCREEN,
     B_DESK, I_ABOUT, I_SEP0, I_ACC1, I_ACC2, I_ACC3, I_ACC4, I_ACC5, I_ACC6,
-    B_FILE, I_RUN, I_RUNARGS, I_SEP1, I_CLOSE, I_QUIT,
+    B_FILE, I_RUN, I_RUNARGS, I_SEP1, I_COPY, I_PASTE, I_SEP4, I_CLOSE, I_QUIT,
     B_WIN, I_CYCLE, I_SEP2, I_SLOT0,
     B_OPT = I_SLOT0 + NSLOTS, I_CAPTURE, I_SMALL, I_SEP3, I_GLASS0,
     M_COUNT = I_GLASS0 + NGLASS
 };
 
 static OBJECT mtree[M_COUNT];
-static char cap_text[] = "  Capture console  Alt-C ";
+static char cap_text[] = "  Capture console  Alt-K ";
 static char small_text[] = "  Small font             ";
 static char slot_text[NSLOTS][SLOTW + 1];
 static struct win *slot_win[NSLOTS];
@@ -247,6 +254,8 @@ static void build_menu(void)
     };
     static char *file_items[] = {
         "  Run program...     Alt-O ", "  Run with arguments...     ",
+        "---------------------------", "  Copy               Alt-C ",
+        "  Paste              Alt-V ",
         "---------------------------", "  Close window       Alt-W ",
         "  Quit               Alt-Q "
     };
@@ -281,11 +290,11 @@ static void build_menu(void)
             mtree[I_ABOUT + i].ob_state = OS_DISABLED;
         link_child(B_DESK, I_ABOUT + i);
     }
-    mk(B_FILE, G_BOX, 0x00FF1100L, 2 + tx[1], 0, 27, 5);
+    mk(B_FILE, G_BOX, 0x00FF1100L, 2 + tx[1], 0, 27, 8);
     link_child(M_SCREEN, B_FILE);
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 8; i++) {
         mk(I_RUN + i, G_STRING, (long)file_items[i], 0, i, 27, 1);
-        if (i == 2)
+        if (i == 2 || i == 5)
             mtree[I_RUN + i].ob_state = OS_DISABLED;
         link_child(B_FILE, I_RUN + i);
     }
@@ -442,6 +451,36 @@ static short is_top(struct win *w)
     return top_handle() == w->handle;
 }
 
+/* ---- marked text ---- */
+
+/* the line at a row of the window: it keeps its number when the text scrolls */
+static long line_no(struct win *w, short r)
+{
+    return w->file ? w->first + r : w->t.lines + r - w->view;
+}
+
+static short marked(struct win *w)
+{
+    return w->sel_l0 != w->sel_l1 || w->sel_c0 != w->sel_c1;
+}
+
+/* the marked part of a line: from column a up to b, which does not belong to it */
+static short marked_part(struct win *w, long l, short *a, short *b)
+{
+    long l0 = w->sel_l0, l1 = w->sel_l1;
+    short c0 = w->sel_c0, c1 = w->sel_c1;
+
+    if (l0 > l1 || (l0 == l1 && c0 > c1)) {
+        l0 = w->sel_l1; l1 = w->sel_l0;
+        c0 = w->sel_c1; c1 = w->sel_c0;
+    }
+    if (l < l0 || l > l1)
+        return 0;
+    *a = l == l0 ? c0 : 0;
+    *b = l == l1 ? c1 : w->t.cols;
+    return *b > *a;
+}
+
 static void draw_rows(struct win *w, const GRECT *work, const GRECT *clip,
                       short r0, short r1)
 {
@@ -495,6 +534,16 @@ static void draw_rows(struct win *w, const GRECT *work, const GRECT *clip,
                 vswr_mode(vh, MD_TRANS);
                 c = e;
             }
+        }
+        if (marked(w) && marked_part(w, line_no(w, r), &n, &c)) {
+            vswr_mode(vh, MD_XOR);
+            vsf_color(vh, 1);
+            pxy[0] = work->g_x + n * cw;
+            pxy[1] = y;
+            pxy[2] = work->g_x + c * cw - 1;
+            pxy[3] = y + ch - 1;
+            vr_recfl(vh, pxy);
+            vswr_mode(vh, MD_TRANS);
         }
     }
     /* cursor */
@@ -753,6 +802,7 @@ static void sync_size(struct win *w, short snap)
     if (rows > MAX_ROWS) rows = MAX_ROWS;
     if (cols != w->t.cols || rows != w->t.rows) {
         if (term_resize(&w->t, cols, rows) == 0) {
+            w->sel_l0 = w->sel_l1 = w->sel_c0 = w->sel_c1 = 0;
             if (w->view > w->t.hist)
                 w->view = w->t.hist;
             tell_size(w);
@@ -844,6 +894,7 @@ static void close_win(struct win *w)
     term_free(&w->t);
     free(w->file);
     free(w->line);
+    free(w->paste);
     free(w);
     update_win_menu();
     if (only_text && !wins)
@@ -851,6 +902,8 @@ static void close_win(struct win *w)
 }
 
 /* does the name that ends there have the extension of a program? */
+static void pump_paste(struct win *w);
+
 static short is_program(const char *name, const char *end)
 {
     static const char *const ext[] = { ".TOS", ".TTP", ".PRG", ".APP", ".GTP", ".ACC", ".ACX", ".PRX" };
@@ -1372,6 +1425,7 @@ static void poll_output(void)
     for (w = wins; w; w = next) {
         long n;
         next = w->next;
+        pump_paste(w);
         if (w->out_r >= 0) {
             short loops = 8;          /* don't starve the GUI */
             while (loops-- > 0 && (n = Finstat(w->out_r)) > 0) {
@@ -1414,6 +1468,250 @@ static void poll_output(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* the clipboard                                                       */
+/* ------------------------------------------------------------------ */
+
+static void unmark(struct win *w)
+{
+    if (!marked(w))
+        return;
+    w->sel_l1 = w->sel_l0;
+    w->sel_c1 = w->sel_c0;
+    redraw(w, NULL, 0, w->t.rows - 1);
+}
+
+/* 'name' in the clipboard's folder; there may be none yet */
+static void scrap(char *path, const char *name)
+{
+    char *b;
+
+    path[0] = 0;
+    scrp_read(path);
+    if (!path[0]) {
+        sprintf(path, "%c:\\CLIPBRD", 'A' + (short)Supexec(boot_drive));
+        Dcreate(path);
+        scrp_write(path);
+    }
+    b = strrchr(path, '\\');
+    if (b && strchr(b, '.'))            /* some leave a file's name there */
+        b[1] = 0;
+    if (path[0] && path[strlen(path) - 1] != '\\')
+        strcat(path, "\\");
+    strcat(path, name);
+}
+
+static void copy_marked(struct win *w)
+{
+    char path[300], line[MAX_COLS + 3];
+    long l, l1, fd;
+    short a, b, n;
+    _DTA dta, *old;
+
+    if (!w || !marked(w))
+        return;
+    graf_mouse(BUSYBEE, NULL);
+    /* what is there in other formats is not this text */
+    old = Fgetdta();
+    Fsetdta(&dta);
+    scrap(path, "SCRAP.*");
+    while (Fsfirst(path, 0) == 0) {
+        scrap(path, dta.dta_name);
+        if (Fdelete(path) != 0)
+            break;
+        scrap(path, "SCRAP.*");
+    }
+    Fsetdta(old);
+    scrap(path, "SCRAP.TXT");
+    fd = Fcreate(path, 0);
+    if (fd < 0) {                       /* the AES has a name for the folder, but nobody made it */
+        scrap(path, "");
+        path[strlen(path) - 1] = 0;
+        Dcreate(path);
+        scrap(path, "SCRAP.TXT");
+        fd = Fcreate(path, 0);
+    }
+    l = w->sel_l0 < w->sel_l1 ? w->sel_l0 : w->sel_l1;
+    l1 = w->sel_l0 < w->sel_l1 ? w->sel_l1 : w->sel_l0;
+    if (!w->file && l < w->t.lines - w->t.hist)
+        l = w->t.lines - w->t.hist;     /* the rest is gone */
+    for (; fd >= 0 && l <= l1; l++) {
+        short whole = 1;                /* the line ends here in the text, too */
+
+        n = 0;
+        if (marked_part(w, l, &a, &b)) {
+            if (w->file) {
+                long next;
+
+                if (l >= w->nlines)
+                    break;
+                next = text_line(w, w->line[l], line);
+                whole = next >= w->size || w->file[next - 1] == '\n' || w->file[next - 1] == '\r';
+                memmove(line, line + a, n = b - a);
+                while (n && line[n - 1] == ' ')
+                    n--;
+                if (!whole && w->file[next - 1] == ' ' && l < l1)
+                    line[n++] = ' ';
+            } else {
+                unsigned char *attr;
+
+                memcpy(line, term_line(&w->t, (short)(l - w->t.lines), &attr) + a, n = b - a);
+                while (n && line[n - 1] == ' ')
+                    n--;
+            }
+        }
+        if (l < l1 && whole) {
+            line[n++] = '\r';
+            line[n++] = '\n';
+        }
+        if (n && Fwrite((short)fd, (long)n, line) != n) {
+            Fclose((short)fd);
+            fd = -1;
+        }
+    }
+    graf_mouse(ARROW, NULL);
+    if (fd < 0)
+        form_alert(1, "[1][The text could not be|written to the clipboard.][ OK ]");
+    else
+        Fclose((short)fd);
+    unmark(w);
+}
+
+static void paste_text(struct win *w)
+{
+    char path[300], *p;
+    long fd, n, i, j;
+
+    if (!w || w->in_w < 0 || w->pid <= 0)
+        return;
+    scrap(path, "SCRAP.TXT");
+    fd = Fopen(path, 0);
+    if (fd < 0)
+        return;
+    n = Fseek(0L, (short)fd, 2);
+    Fseek(0L, (short)fd, 0);
+    p = n > 0 ? malloc(n) : NULL;
+    n = p ? Fread((short)fd, n, p) : 0;
+    Fclose((short)fd);
+    for (i = j = 0; i < n; i++)         /* the end of a line is Return */
+        if (p[i] == '\n') {
+            if (!i || p[i - 1] != '\r')
+                p[j++] = '\r';
+        } else if (p[i] != 0x1a && p[i])
+            p[j++] = p[i];
+    free(w->paste);
+    w->paste = p;
+    w->paste_n = j;
+    w->paste_at = 0;
+}
+
+/* as much of it as the terminal takes now */
+static void pump_paste(struct win *w)
+{
+    long n, room;
+
+    if (!w->paste)
+        return;
+    n = w->paste_n - w->paste_at;
+    if (w->in_w >= 0 && w->pid > 0 && n > 0) {
+        room = Foutstat(w->in_w);
+        if (room > 128)
+            room = 128;
+        if (n > room)
+            n = room;
+        if (n > 0) {
+            n = Fwrite(w->in_w, n, w->paste + w->paste_at);
+            if (n > 0)
+                w->paste_at += n;
+        }
+        got_output = 1;                 /* come back soon */
+        if (n >= 0 && w->paste_at < w->paste_n)
+            return;
+    }
+    free(w->paste);
+    w->paste = NULL;
+}
+
+static void scroll_view(struct win *w, short delta);
+
+/* the button went down at x, y: mark text as long as it stays down */
+static void mark(short x, short y, short clicks)
+{
+    struct win *w = find_win(wind_find(x, y));
+    GRECT g;
+    short b, k, c, r;
+    long l;
+
+    if (!w)
+        return;
+    work_area(w, &g);
+    if (x < g.g_x || y < g.g_y || x >= g.g_x + g.g_w || y >= g.g_y + g.g_h)
+        return;
+    unmark(w);
+    r = (y - g.g_y) / ch;
+    if (r >= w->t.rows)
+        r = w->t.rows - 1;
+    if (clicks > 1) {                   /* a word */
+        unsigned char *a;
+        char *s;
+
+        if (!w->file && r - w->view < -w->t.hist)
+            return;
+        s = term_line(&w->t, w->file ? r : r - w->view, &a);
+        c = (x - g.g_x) / cw;
+        if (c >= w->t.cols || s[c] == ' ')
+            return;
+        for (b = c; b > 0 && s[b - 1] != ' '; b--)
+            ;
+        while (c < w->t.cols && s[c] != ' ')
+            c++;
+        w->sel_l0 = w->sel_l1 = line_no(w, r);
+        w->sel_c0 = b;
+        w->sel_c1 = c;
+        redraw(w, NULL, r, r);
+        do {
+            evnt_timer(20);
+            graf_mkstate(&x, &y, &b, &k);
+        } while (b & 1);
+        return;
+    }
+    c = (x - g.g_x + cw / 2) / cw;
+    if (c > w->t.cols)
+        c = w->t.cols;
+    w->sel_l0 = w->sel_l1 = line_no(w, r);
+    w->sel_c0 = w->sel_c1 = c;
+    wind_update(BEG_MCTRL);
+    for (;;) {
+        graf_mkstate(&x, &y, &b, &k);
+        if (!(b & 1))
+            break;
+        if (y < g.g_y)
+            scroll_view(w, 1);
+        else if (y >= g.g_y + w->t.rows * ch)
+            scroll_view(w, -1);
+        r = y < g.g_y ? 0 : (y - g.g_y) / ch;
+        if (r >= w->t.rows)
+            r = w->t.rows - 1;
+        c = x < g.g_x ? 0 : (x - g.g_x + cw / 2) / cw;
+        if (c > w->t.cols)
+            c = w->t.cols;
+        l = line_no(w, r);
+        if (l != w->sel_l1 || c != w->sel_c1) {
+            short r0 = (short)(w->sel_l1 - line_no(w, 0)), r1 = r;
+
+            w->sel_l1 = l;
+            w->sel_c1 = c;
+            if (r0 > r1) {
+                r1 = r0;
+                r0 = r;
+            }
+            redraw(w, NULL, r0 < 0 ? 0 : r0, r1 >= w->t.rows ? w->t.rows - 1 : r1);
+        }
+        evnt_timer(20);
+    }
+    wind_update(END_MCTRL);
+}
+
+/* ------------------------------------------------------------------ */
 /* input                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -1427,8 +1725,16 @@ static void key_to_window(struct win *w, short key, short kstate)
 {
     unsigned char ascii = (unsigned char)(key & 0xff);
     short scan = (key >> 8) & 0xff;
-    (void)kstate;
 
+    /* Control with C and Shift (or marked text), and with V and Shift */
+    if (ascii == 3 && ((kstate & 3) || marked(w))) {
+        copy_marked(w);
+        return;
+    }
+    if (ascii == 22 && (kstate & 3)) {
+        paste_text(w);
+        return;
+    }
     if (w->file) {
         switch (ascii) {
         case ' ': text_go(w, w->first + w->t.rows - 1); return;
@@ -1530,6 +1836,8 @@ static void menu_item(short title, short item)
         break;
     case I_RUN:     ask_and_run(0); break;
     case I_RUNARGS: ask_and_run(1); break;
+    case I_COPY:    copy_marked(top_one()); break;
+    case I_PASTE:   paste_text(top_one()); break;
     case I_CLOSE:   close_top(); break;
     case I_QUIT:    ask_quit(); break;
     case I_CYCLE:   cycle_windows(); break;
@@ -1719,14 +2027,16 @@ int main(int argc, char **argv)
     while (!quit) {
         /* poll every 20 ms while output is flowing, backing off to
          * 200 ms when all is quiet, so an idle SprWin costs little CPU */
-        ev = evnt_multi(MU_MESAG | MU_KEYBD | MU_TIMER,
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ev = evnt_multi(MU_MESAG | MU_KEYBD | MU_TIMER | MU_BUTTON,
+                        2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         msg, tmo, &mx, &my, &mb, &ks, &key, &clicks);
         if (ev & MU_MESAG)
         {
             message(msg);
             tick_glass();
         }
+        if (ev & MU_BUTTON)
+            mark(mx, my, clicks);
         if (ev & MU_KEYBD) {
             short scan = (key >> 8) & 0xff;
             if (scan == 0x0f && (ks & (K_ALT | K_CTRL))) { /* with Alternate the AES may take it: the next program */
@@ -1737,7 +2047,9 @@ int main(int argc, char **argv)
                 if (scan == 0x18) ask_and_run(0);
                 else if (scan == 0x11) close_top();
                 else if (scan == 0x10) ask_quit();
-                else if (scan == 0x2e) toggle_capture();
+                else if (scan == 0x2e) copy_marked(top_one());
+                else if (scan == 0x2f) paste_text(top_one());
+                else if (scan == 0x25) toggle_capture();
             } else {
                 struct win *w = find_win(top_handle());
                 if (w)
@@ -1747,7 +2059,7 @@ int main(int argc, char **argv)
         got_output = 0;
         poll_output();
         tosrun_poll();
-        if (got_output || (ev & (MU_KEYBD | MU_MESAG)))
+        if (got_output || (ev & (MU_KEYBD | MU_MESAG | MU_BUTTON)))
             tmo = 20;
         else if (tmo < 200)
             tmo += tmo;

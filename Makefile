@@ -1,5 +1,5 @@
 # SpriNT - Sprint is Not TOS
-# Copyright (C) 2026 Frank C. Bullen
+# Copyright (C) 2026 Francis C Bullen
 #
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -100,6 +100,11 @@ ext2/ext2.xfs: ext2/ext2xfs.c ext2/e2check.c ext2/e2check.h ext2/e2core.c \
 	$(CC) $(XFSFLAGS) -nostdlib -nostartfiles -o $@ ext2/ext2xfs.c -lgcc
 	$(STRIP) $@
 
+# the ST's installer: SPRBOOT.PRG for AUTO, and INSTALL.PRG (made with SpIDE, ../spasm)
+installer:
+	$(MAKE) -C boot CC=$(CC)
+	$(MAKE) -C install
+
 # Boot drive layout, all names 8.3
 dist: all
 	mkdir -p dist/AUTO dist/SPRINT
@@ -131,7 +136,9 @@ dist: all
 
 clean:
 	$(MAKE) -C acc clean
+	$(MAKE) -C boot clean
+	$(MAKE) -C install clean
 	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
-.PHONY: all accs dist clean
+.PHONY: all accs dist installer clean

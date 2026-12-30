@@ -32,9 +32,9 @@ typedef struct
 static CPX *cpx[MAXCPX];        /* one Malloc each */
 static CPX *shown[MAXCPX];      /* those in the window, in this order */
 static WORD ncpx, nshown;
-static char cpxpath[] = "C:\\CPX\\*.CPX";
-#define DIRLEN 7                /* "C:\CPX\" */
-static char filename[24];
+static char cpxpath[60] = "C:"; /* D:\SPRINT\CPX\*.CPX */
+#define DIRLEN (strlen(cpxpath) - 5)
+static char filename[70];
 
 static WORD win = -1;           /* our window */
 static GRECT work;
@@ -2454,8 +2454,9 @@ void gem_main(void)
      * some draw with it: not the AES's, that would upset its own drawing
      */
     look_around();
-    cpxpath[0] += Dgetdrv();
-    cpxpath[0] -= 2;            /* it says C: */
+    cpxpath[0] = 'A' + Dgetdrv();
+    root_env(cpxpath);
+    strcat(cpxpath, "\\CPX\\*.CPX");
 
     find_all();
     if (is_app)

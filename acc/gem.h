@@ -163,6 +163,7 @@ WORD evnt_timer(long ms);
 WORD evnt_multi(WORD mask, WORD clicks, const MOBLK *m1, const MOBLK *m2, WORD *msg, long ms,
                 MRETS *m, WORD *key, WORD *nclicks);
 WORD form_alert(WORD def, const char *str);
+void root_env(char *path);              /* path stays as it is without one; 48 bytes */
 WORD form_keybd(OBJECT *tree, WORD obj, WORD nxt, WORD key, WORD *newobj, WORD *newkey);
 WORD form_button(OBJECT *tree, WORD obj, WORD clicks, WORD *newobj);
 WORD objc_draw(OBJECT *tree, WORD start, WORD depth, const GRECT *clip);

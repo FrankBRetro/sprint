@@ -1,6 +1,6 @@
 /*
  * SpriNT - Sprint is Not TOS
- * Copyright (C) 2026 Frank C. Bullen
+ * Copyright (C) 2026 Francis C Bullen
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -60,7 +60,11 @@ static long env_len(const char *e)
     return (p - e) + 2;
 }
 
-/* Is a program still starting?  It owns nearly all the free memory until
+/* Who is just loading a program: the block for it is taken already, but the file is still read,
+ * for seconds from a floppy disk.  NULL: nobody.  One at a time, by the big lock and make_bp(). */
+static struct proc *loader;
+
+/* Is a program still starting, or being loaded?  It owns nearly all the free memory until
  * its startup code gives back what it does not need.  One second at most,
  * for programs that never do.  ('starting' is ticks | 1, so it can be one
  * tick ahead: the difference is signed.) */
@@ -68,10 +72,14 @@ short someone_starting(void)
 {
     struct proc *p;
 
-    for (p = proclist; p; p = p->gnext)
-        if (p != curproc && p->starting && p->state != S_ZOMBIE &&
-            p->state != S_STOP && (long)(ticks - p->starting) < HZ)
+    for (p = proclist; p; p = p->gnext) {
+        if (p == curproc || p->state == S_ZOMBIE || p->state == S_STOP)
+            continue;
+        if (p == loader)
             return 1;
+        if (p->starting && (long)(ticks - p->starting) < HZ)
+            return 1;
+    }
     return 0;
 }
 
@@ -194,7 +202,8 @@ static void prg_close(struct prgfile *pf)
         rom_dos("ww", 0x3e, pf->h);
 }
 
-/* Load a program file into a fresh TPA.  Caller holds the big lock. */
+/* Load a program file into a fresh TPA.  Caller holds the big lock, and clears loader when it has
+ * said who owns that memory. */
 static long load_prg(const char *name, const char *cmd, const char *env,
                      struct basepage **bpout, struct mregion **tpa,
                      struct mregion **envr)
@@ -222,6 +231,7 @@ static long load_prg(const char *name, const char *cmd, const char *env,
         prg_close(&fh);
         return ENSMEM;
     }
+    loader = curproc;
     tb = (uchar *)bp->p_tbase;
     bp->p_tlen = h.tlen;
     bp->p_dbase = (char *)tb + h.tlen;
@@ -287,6 +297,7 @@ relocated:
     *bpout = bp;
     return E_OK;
 fail:
+    loader = NULL;
     prg_close(&fh);
     mem_free_region(*tpa);
     mem_free_region(*envr);
@@ -312,6 +323,7 @@ long load_module(const char *path, struct basepage **bpout)
     mem_attach(curproc, envr);
     m_shrink((ulong)bp, 256 + bp->p_tlen + bp->p_dlen + bp->p_blen);
     bp->p_hitpa = (char *)bp + tpa->len;
+    loader = NULL;
     *bpout = bp;
     return E_OK;
 }
@@ -437,11 +449,13 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
             return r;
         c = spawn(bp, tpa, envr, 0, name);
         if (!c) {
+            loader = NULL;
             mem_free_region(tpa);
             mem_free_region(envr);
             return ENSMEM;
         }
         c->starting = ticks | 1;
+        loader = NULL;
         c->state = S_STOP;
         make_ready(c);
         if (mode == 100)
@@ -454,6 +468,7 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
             return r;
         mem_attach(curproc, tpa);
         mem_attach(curproc, envr);
+        loader = NULL;
         return (long)bp;
 
     case 5:
@@ -528,6 +543,7 @@ long p_exec(short mode, const char *name, const char *cmd, const char *env)
         bp->p_parent = curproc->tk->base ? curproc->tk->base->p_parent : NULL;
         curproc->tk->base = bp;
         curproc->starting = ticks | 1;  /* shells: vfork + exec */
+        loader = NULL;
         if (p_run)
             *p_run = bp;
         set_name(curproc, name);
@@ -574,10 +590,13 @@ struct proc *spawn_file(const char *path, const char *args);
 
 /* Run the programs that come after us in the AUTO folder, as MiNT does: a
  * GDOS, for example, that wants to know that it is not alone.  Called by
- * process 0 before the AES starts, with the big lock. */
+ * process 0 before the AES starts, with the big lock.
+ * In a folder of our own (SPRBOOT.PRG) there is an AUTO for SpriNT alone, and all
+ * that is in it is run. */
 void run_auto(void)
 {
-    char path[32];
+    char path[OWN_MAX + 24];
+    char *name;
     struct {
         char reserved[21], attr;
         ushort time, date;
@@ -585,12 +604,19 @@ void run_auto(void)
         char name[14];
     } dta;
     long old = rom_dos("w", 0x2f), r;
-    short us = 0, skip, i, pid;
+    short us = own_root[0] != 0, skip, i, pid;
+
+    path[0] = (char)('A' + boot_drive);
+    path[1] = ':';
+    path[2] = 0;
+    if (us)
+        kstrcpy(path, own_root);
+    kstrcat(path, "\\AUTO\\");
+    name = path + kstrlen(path);
 
     /* Fsfirst afresh each time: the programs search, too */
     for (skip = 0; skip < 100; skip++) {
-        kstrcpy(path, "A:\\AUTO\\*.PRG");
-        path[0] += boot_drive;
+        kstrcpy(name, "*.PRG");
         rom_dos("wl", 0x1a, &dta);
         r = rom_dos("wlw", 0x4e, path, 0x07);
         for (i = 0; r == 0 && i < skip; i++)
@@ -598,10 +624,12 @@ void run_auto(void)
         rom_dos("wl", 0x1a, old);
         if (r != 0)
             break;
-        if (us) {
+        if (!kstricmp(dta.name, "SPRINT.PRG")) {
+            us = 1;
+        } else if (us) {
             struct proc *c;
 
-            kstrcpy(path + 8, dta.name);
+            kstrcpy(name, dta.name);
             c = spawn_file(path, NULL);
             if (!c) {
                 kprintf("SpriNT: cannot run %s\r\n", path);
@@ -615,8 +643,6 @@ void run_auto(void)
                 sleep_timeout(&boot_drive, 4);
             if (c)
                 proc_free(c);
-        } else if (!kstricmp(dta.name, "SPRINT.PRG")) {
-            us = 1;
         }
     }
 }
@@ -639,6 +665,7 @@ struct proc *spawn_file(const char *path, const char *args)
     if (load_prg(path, cmd, NULL, &bp, &tpa, &envr) < 0)
         return NULL;
     c = spawn(bp, tpa, envr, 0, path);
+    loader = NULL;
     if (c)
         c->state = S_STOP;
     return c;

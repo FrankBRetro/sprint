@@ -19,3 +19,4 @@ acc/*.prg
 acc/*.app
 demos/*.app
 build/
+install/INSTALL.PRG

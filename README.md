@@ -116,7 +116,48 @@ carry over.
 If neither `GEM=` nor `INIT=` is set, SpriNT starts the ROM desktop as
 process 1.
 
+## Source of everything in the packages
+
+| Program | What it is | Repository |
+|---|---|---|
+| SpriNT, Dasher, demos | kernel, SprWin, control panel, installer | [sprint](https://github.com/FrankBRetro/sprint) |
+| AES and desktop | based on EmuTOS | [fAES](https://github.com/FrankBRetro/fAES) |
+| XGDOS | outline fonts and printing | [xgdos](https://github.com/FrankBRetro/xgdos) |
+| LINES | lines: processor and blitter | [BlitBench2](https://github.com/FrankBRetro/BlitBench2) |
+| STREX | scripts | [STREX](https://github.com/FrankBRetro/STREX) |
+| Backer | backups | [backer](https://github.com/FrankBRetro/backer) |
+| Debase | database | [debase](https://github.com/FrankBRetro/debase) |
+| EdCounts | home accounts | [edcounts](https://github.com/FrankBRetro/edcounts) |
+| EdWord | word processor | [edword](https://github.com/FrankBRetro/edword) |
+| FArchive | archives | [farchive](https://github.com/FrankBRetro/farchive) |
+| Fbench | benchmark | [fbench](https://github.com/FrankBRetro/fbench) |
+| FCal | calendar | [fcal](https://github.com/FrankBRetro/fcal) |
+| FCap | pictures of the screen | [fcap](https://github.com/FrankBRetro/fcap) |
+| FContact | address book | [fcontact](https://github.com/FrankBRetro/fcontact) |
+| FDiff | compares files | [fdiff](https://github.com/FrankBRetro/fdiff) |
+| FDraw | drawing | [fdraw](https://github.com/FrankBRetro/fdraw) |
+| FFract | fractals | [ffract](https://github.com/FrankBRetro/ffract) |
+| FPaint | painting | [fpaint](https://github.com/FrankBRetro/fpaint) |
+| FSheet | spreadsheet | [fsheet](https://github.com/FrankBRetro/fsheet) |
+| FSound | sound editor | [fsound](https://github.com/FrankBRetro/fsound) |
+| FView | viewer and converter | [fview](https://github.com/FrankBRetro/fview) |
+| GEORGE | Dragon 32 emulator | [george](https://github.com/FrankBRetro/george) |
+| MShell | console, shells, commands | [mshell](https://github.com/FrankBRetro/mshell) |
+| SPECS | ZX Spectrum emulator | [SpeX](https://github.com/FrankBRetro/SpeX) |
+| SpIDE | programming: C and assembler | [spasm](https://github.com/FrankBRetro/spasm) |
+| STopus | file manager | [STopus](https://github.com/FrankBRetro/STopus) |
+| TaskMan | task manager | [taskman](https://github.com/FrankBRetro/taskman) |
+| TeXT | text editor | [TeXT](https://github.com/FrankBRetro/TeXT) |
+| YCopy | copies floppy disks | [ycopy](https://github.com/FrankBRetro/ycopy) |
+
+Only for the Mac: [SpriNTtoMac](https://github.com/FrankBRetro/SpriNTtoMac), and with it [A-UAE](https://github.com/FrankBRetro/a-uae) and
+[FMUSE](https://github.com/FrankBRetro/fmuse).
+
 ## Testing in Hatari
+
+The installer: `tools/test-installer.sh` makes two drives in `drives/installer`, C as a
+machine was before and D with the package from `build/`, and starts Hatari. `fresh` begins
+again, `usual FOLDER` takes a copy of a drive of yours as C; `--help` tells the rest.
 
 On a Mac, `tools/test-st.sh` and `tools/test-falcon.sh` build SpriNT, install
 it on a test drive (`drives/st`, `drives/falcon`: make your own, they are not
