@@ -165,6 +165,8 @@ static void ask_for(const char *name)           /* only if he is not busy */
 static short whole;                             /* 1: a folder is played */
 static short place, tried;                      /* the next one; how many in turn were none */
 static short want_next, ahead;                  /* ahead: the worker has been sent before the end */
+static short last;                              /* the position of the song when we looked */
+static long seen;                               /* the last answer of the worker that we have dealt with */
 
 static int entry(int n, char *name)             /* the n-th file of the folder. 0: there are not so many */
 {
@@ -207,7 +209,7 @@ static int next_file(void)                      /* sends the worker for the next
     {
         if (!entry(place, name))
         {
-            if (from_start++ || !place)
+            if (from_start++ || tried >= place)  /* none of them was one */
             {
                 return 0;
             }
@@ -234,8 +236,13 @@ static int next_file(void)                      /* sends the worker for the next
 
 /* ---- playing ---- */
 
+static int waiting(void)                        /* the worker has something to do, or something for us that is to be played now */
+{
+    return busy() || (answered != seen && !(ahead && !want_next && fresh));
+}
 static void begin(void)
 {
+    last = 0;
     if (ready && song.sample[1].loop)           /* there is a song */
     {
         sound_skips = 0;
@@ -297,14 +304,12 @@ static void arrived(void)                       /* the worker has finished, and 
 static void look(void)                          /* now and then */
 {
     static MOMENT m;
-    static short last;
     char b[80], *p = b;
-    static long seen;
     if (!threads)
     {
         sound_pump();
     }
-    if (answered != seen && !busy() && !(ahead && !want_next && fresh))
+    if (!busy() && waiting())
     {
         seen = answered;
         if (fresh)
@@ -463,7 +468,7 @@ static void act(int n)
     case LOAD:
         if (!busy() && pick("Load a module") && *(strrchr(path, '\\') + 1))
         {
-            whole = ahead = 0;
+            whole = ahead = want_next = 0;
             ask_for(path);
         }
         break;
@@ -471,7 +476,7 @@ static void act(int n)
         if (!busy() && pick("Any file of the folder"))
         {
             whole = 1;
-            place = tried = ahead = 0;
+            place = tried = ahead = want_next = 0;
             if (!next_file())
             {
                 say("Nothing there");
@@ -573,6 +578,10 @@ int main(int argc, char **argv)
     }
     graf_handle(&char_w, &char_h, &x, &y);
     long_names();
+    if (aes_version >= 0x400)                   /* the file selector may show and give long names (0x100); we know AP_TERM (1) */
+    {
+        shel_write(9, 0x101, 0, "", "");
+    }
     song_free();
     ready = sound_begin();
     if (thr_there())
@@ -618,8 +627,8 @@ int main(int argc, char **argv)
     }
     while (!done)
     {
-        e = MU_MESAG | MU_BUTTON | (on || busy() || want_next ? MU_TIMER : 0);          /* else nothing wakes us */
-        e = evnt_multi(e, 1, 1, 1, 0, NULL, 0, NULL, msg, !threads ? 20 : busy() || want_next ? 100 : 500, &x, &y, &b, &k, &key, &n);
+        e = MU_MESAG | MU_BUTTON | (on || waiting() ? MU_TIMER : 0);          /* else nothing wakes us */
+        e = evnt_multi(e, 1, 1, 1, 0, NULL, 0, NULL, msg, !threads ? 20 : waiting() || want_next ? 100 : 500, &x, &y, &b, &k, &key, &n);
         if (e & MU_MESAG)
         {
             r.x = msg[4];

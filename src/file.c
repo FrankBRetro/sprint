@@ -583,6 +583,13 @@ static long drive_ok(short drv)
 
 static struct fdesc *dev_by_name(const char *n)
 {
+    if (!kstricmp(n, "TTY") && curproc->tk->fd[IDX(-1)]) {
+        /* the terminal of the process, not the keyboard and the screen:
+         * in a window it is a pseudo terminal with settings of its own */
+        struct fdesc *f = curproc->tk->fd[IDX(-1)];
+        fdesc_get(f);
+        return f;
+    }
     if (!kstricmp(n, "CON:") || !kstricmp(n, "CON") || !kstricmp(n, "TTY"))
         return con_fdesc(2);
     if (!kstricmp(n, "AUX:") || !kstricmp(n, "AUX") || !kstricmp(n, "MODEM1"))
@@ -731,7 +738,8 @@ static long open_common(const char *name, short mode, short create, short attr)
     if (!name)
         return EFILNF;
     if ((f = dev_by_name(name)) != NULL) {
-        f->flags = mode;
+        if (f != curproc->tk->fd[IDX(-1)])      /* shared */
+            f->flags = mode;
         return install(f);
     }
     drv = make_abs(name, abs);
@@ -747,7 +755,8 @@ static long open_common(const char *name, short mode, short create, short attr)
         }
         if (!f)
             return EFILNF;
-        f->flags = mode;
+        if (f != curproc->tk->fd[IDX(-1)])      /* shared */
+            f->flags = mode;
         return install(f);
     }
     if (u_is(abs, "KERN")) {
