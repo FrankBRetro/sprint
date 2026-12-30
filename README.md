@@ -16,6 +16,13 @@ Copyright (C) 2026 Francis C Bullen. Free software under the GNU General
 Public License, version 2 or (at your option) any later version — see
 `COPYING`. Every source file carries the GPL notice.
 
+The AES and the desktop that come with it in the packages are from [fAES](https://github.com/FrankBRetro/fAES),
+which is based on EmuTOS by the EmuTOS development team. The kernel is not made from MiNT's sources, but follows what
+Eric Smith's MiNT does. These are separate projects, whose people did not make or approve SpriNT: please report
+problems at https://github.com/FrankBRetro/sprint/issues and not to them.
+
+The new code was written with an AI model, Anthropic's Claude, directed and tested by Francis C Bullen.
+
 ## Status: version 1.0 "Tyndrum"
 
 * Processes, signals, memory with TT RAM, pipes, shared memory, messages, locks,
