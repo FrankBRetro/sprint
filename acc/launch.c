@@ -1500,6 +1500,13 @@ static WORD st_mode(WORD which)
 
 static void no_room(void)
 {
+    /* the last word: the lowest number that is free */
+    aes_in[0] = MS_WORKSPACE;
+    if ((aes(130, 1, 5, 0) == 1) && !aes_out[4])
+    {
+        form_alert(1, "[1][There can be no more|workspaces than these.][ OK ]");
+        return;
+    }
     form_alert(1, "[1][There is not enough memory|for another workspace.][ OK ]");
 }
 

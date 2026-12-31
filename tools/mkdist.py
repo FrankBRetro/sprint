@@ -41,6 +41,8 @@ ONLY = 'BACKER DEBASE FCAL FCONTACT FDIFF FDRAW FFRACT FSHEET FSOUND TEXT'.split
 SPIDE030 = {'EDWORD': 'EDWRD030', 'FARCHIVE': 'FAR030', 'FBENCH': 'FBNCH030', 'FVIEW': 'FVIEW030', 'MSHELL': 'MSH030', 'TASKMAN': 'TASKM030'}
 # only for SpriNTtoMac: from its own drive (folder: the files)
 MACAPPS = {'ATARI': 'ATARI.PRG', 'FMUSE': '*', 'FTRACKER': '*', 'MIXER': 'MIXER.APP', 'MIDI': '*', 'QUICKRT': '*', 'MARSHAL': 'MARSHAL.PRG', 'DASHER': 'DASHER.APP'}
+TUNES = [n + '.MOD' for n in 'EFFECTS ELISE ENTERTNR GREENSLV GYMNOPED INVENT13 TOCCATA TURKISH'.split()]
+UAECNF = ('GAMES.UAE', 'WB13.UAE', 'WB204.UAE', 'WB31.UAE')
 MACACCS = ('PROCBAR.ACC', 'PULSE.APP', 'GPUPULSE.APP')          # what is in the menu bar
 MACDEMOS = 'FIRE FLIGHT GALAXY LINES LOUPE PLANET PLASMA PROCS SCENES SHAPES SHAPEUI TEAPOT TEAPOTS WATER'.split()
 XGDOSHI = os.path.join(top, '..', 'xgdos', 'XGDOSHI.PRG')
@@ -64,12 +66,24 @@ if MAC:
     for a, p in MACAPPS.items():
         for n in sorted(os.listdir(os.path.join(M, 'APPS', a))):
             if fnmatch.fnmatch(n.upper(), p) and not bad(n): put(os.path.join(M, 'APPS', a, n), os.path.join(out, 'APPS', a, n.upper()))
+    # the Amiga, by name: no Kickstart, Workbench, disk or setting of somebody's own. The settings are those of its repository
+    for n in ('UAE.TTP', 'AMIGA.PRG', 'COPYING', 'README.TXT'): put(os.path.join(M, 'APPS', 'A-UAE', n), os.path.join(out, 'APPS', 'A-UAE', n))
+    for n in UAECNF: put(os.path.join(top, '..', 'a-uae', 'configs', n), os.path.join(out, 'APPS', 'A-UAE', n))
+    for n, t in (('KICK', 'Your Kickstart files (.ROM) go here: see README.TXT, one folder up.'), ('DISKS', 'The images of your disks (.ADF) go here: see README.TXT, one folder up.')):
+        os.makedirs(os.path.join(out, 'APPS', 'A-UAE', n)); open(os.path.join(out, 'APPS', 'A-UAE', n, 'HERE.TXT'), 'w', newline='').write(t + '\r\n')
+    # the PC and its disk: FreeDOS and OpenGEM (their sources: README.TXT there), and our own programs for it.  And fMIDI with its own piece
+    for n in ('DOZE.PRG', 'C.IMG', 'LICENSE.TXT', 'README.TXT'): put(os.path.join(M, 'APPS', 'DOZE', n), os.path.join(out, 'APPS', 'DOZE', n))
+    for n in ('FMIDI.PRG', 'FMID030.PRG', 'CPUS.TXT', 'DEMO.MID'): put(os.path.join(M, 'APPS', 'FMIDI', n), os.path.join(out, 'APPS', 'FMIDI', n))
+    shutil.copyfile(os.path.join(top, '..', 'fMIDI', 'LICENSE'), os.path.join(out, 'APPS', 'FMIDI', 'LICENSE.TXT'))
+    # FTracker's own tunes, by name: they are CC0 (its MUSIC/README.md); no other module gets into it
+    for n in TUNES: shutil.copyfile(os.path.join(M, 'APPS', 'FTRACKER', 'MUSIC', n), os.path.join(os.makedirs(os.path.join(out, 'APPS', 'FTRACKER', 'MUSIC'), exist_ok=True) or out, 'APPS', 'FTRACKER', 'MUSIC', n))
     for n in MACACCS: put(os.path.join(M, n), os.path.join(out, n))
     for n in MACDEMOS: put(os.path.join(M, 'DEMOS', n + '.APP'), os.path.join(out, 'DEMOS', n + '.APP'))
 if MAC:                                 # Stapley and the tour: what is in the repository, no game of anybody's
     T = os.path.join(top, '..', 'SpriNTtoMac', 'apps', 'tour')
     for n in sorted(os.listdir(T)):
-        if n.upper() == n and n.split('.')[-1] in ('REX', 'WAV', 'ICS', 'RTF', 'TXT', 'VCF', 'CSV'): put(os.path.join(T, n), os.path.join(out, 'TOUR', n))
+        if n.upper() == n and n.split('.')[-1] in ('REX', 'WAV', 'ICS', 'RTF', 'TXT', 'VCF', 'CSV', 'XM'): put(os.path.join(T, n), os.path.join(out, 'TOUR', n))
+    for n in ('MAIN.FRM', 'MARSHAL.C', 'MARSHAL.PRJ'): put(os.path.join(T, '..', 'marshal', n), os.path.join(out, 'APPS', 'MARSHAL', 'SRC', n))    # the tour builds it with SpIDE
     put(os.path.join(M, 'TOUR', 'TOUR.PRG'), os.path.join(out, 'TOUR', 'TOUR.PRG'))
     for n in ('STAPLEY.APP', 'STAPLEY.TXT'): put(os.path.join(M, 'STAPLEY', n), os.path.join(out, 'STAPLEY', n))
 def app(a, n): return os.path.join(out, 'APPS', a, n)
@@ -99,11 +113,16 @@ for n in ('STAPLEY.PRG', 'ART.BIN', 'TOURST.REX', 'OHNO.WAV', 'BANG.WAV', 'FONTS
 put(os.path.join(S, 'LONG.E2F'), os.path.join(out, 'IMAGES', 'LONG.E2F'))
 put(os.path.join(D, 'APPS', 'TASKMAN', 'SPIDE', ('TASKM030' if TT else 'TASKMAN') + '.PRG'), app('TASKMAN', 'SPIDE/TASKMAN.PRG'))
 for d in EMPTY: os.makedirs(os.path.join(out, d), exist_ok=True)
+# Window Movement (acc/motion.c) as it is at first, whatever was last saved on the drive that this is made from:
+# whole windows while they are moved and sized, sliders that scroll, whole bytes, growing boxes, flying windows
+f = os.path.join(out, 'CPX', 'MOTION.CPX'); b = bytearray(open(f, 'rb').read()); i = 540 + int.from_bytes(b[514:518], 'big')
+if b[512:514] != b'\x60\x1a' or b[i:i + 2] not in (b'SM', b'\0\0'): sys.exit('MOTION.CPX is not as mkdist.py knows it')
+b[i:i + 14] = b'SM' + b''.join(n.to_bytes(2, 'big') for n in ((1, 1, 1, 0, 0, 1) if MAC else (0, 0, 0, 1, 0, 1))); open(f, 'wb').write(b)
 # the desktop as it is at first: our programs, no drives of somebody's own
 keep = []
 for l in open(os.path.join(D, 'EMUDESK.INF'), encoding='latin-1', newline=''):
-    m = re.search(r'C:\\APPS\\(\w+)', l)
-    if m and m.group(1) not in APPS + (['FDESK'] + list(MACAPPS) if MAC else []) or 'FSELTEST' in l or l.startswith('#Z'): continue
+    m = re.search(r'C:\\APPS\\([\w-]+)', l)
+    if m and m.group(1) not in APPS + (['FDESK', 'A-UAE', 'DOZE', 'FMIDI'] + list(MACAPPS) if MAC else []) or 'FSELTEST' in l or l.startswith('#Z'): continue
     keep.append(l)
     if '*.TXT@' in l: keep[-1] = l.replace('*.TXT@ 200', '@ 300')        # texts: SprWin, as long as nobody else is chosen for them
 open(os.path.join(out, 'EMUDESK.INF'), 'w', encoding='latin-1', newline='').write(apps.add(''.join(keep), out)[0])
@@ -124,7 +143,7 @@ for f, n in (('doc/manual/SpriNT-Dev.pdf', 'DEVELOP.PDF'), ('develop/SPIDE.PDF',
     b = open(os.path.join(top, f), 'rb').read()
     open(q, 'wb').write(b if n.endswith('.PDF') else b.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))      # the lines of an Atari's text
 if MAC:                                 # bundle.sh takes it from here; no installer
-    bad_ones = [os.path.join(a, x) for a, ds, fs in os.walk(out) for x in ds + fs if any(fnmatch.fnmatch(x.upper(), p) for p in ('*DOZE*', '*UAE*', 'AMIGA*', '*FMIDI*', '*MYBROWSE*', '*FMAIL*', '*JABBER*', 'LTR*', '*.MOD', '*.SNDH'))]
+    bad_ones = [os.path.join(a, x) for a, ds, fs in os.walk(out) for x in ds + fs if x not in TUNES and any(fnmatch.fnmatch(x.upper(), p) for p in ('*MYBROWSE*', '*FMAIL*', '*JABBER*', 'LTR*', '*.MOD', '*.SNDH', '*.ROM', '*.ADF', '*.HDF'))]
     if bad_ones: sys.exit('must not be in the app: ' + ', '.join(bad_ones[:9]))
     print('drive C for SpriNTtoMac.app:', out); sys.exit()
 # the installer, and what it puts into the AUTO folder: make installer

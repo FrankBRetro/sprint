@@ -759,7 +759,9 @@ struct vscreen *vs_vbl_in(void)
     if (v == vs_front || !vs_table)
         return NULL;
     vs_vblraw = 1;
-    if (!*vs_table->curflag)
+    /* and what the TOS copies there: the colours that wait at colorptr.  Those of ST modes are in the Falcon's
+     * variables that are exchanged: with those of another screen all became black */
+    if (!*vs_table->curflag && !*(volatile ulong *)0x45a)
         return NULL;
     vs_vblraw = 0;
     sr = spl7();
