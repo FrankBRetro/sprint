@@ -17,6 +17,8 @@ short sound_thread;
 volatile long sound_asleep;
 volatile long sound_skips, sound_least = 9999;      /* RTPlay: how often it came too late; the least that was left, in ms */
 
+volatile short sound_taken;                     /* RTPlay: another program has the sound chip */
+
 void mix_can_be_fast(void);
 static short slow;                              /* a 68000 */
 enum { NOTHING, DMA_BYTES, FALCON, DEVICE };    /* where it goes */
@@ -180,6 +182,62 @@ static int falcon_start(void)
     return 1;
 }
 
+/* ---- RTPlay: nobody else may be left without time ---- */
+
+enum { WATCHED = 400, TOO_MUCH = 70 };          /* two seconds, in ticks of 5 ms; per cent */
+static long many_rate = 12517;                  /* more than four channels: not above this on a 68000, FAST.C has only four */
+static void speed(long rate);
+long sound_can(int n);
+
+static long now_200(void)
+{
+    return *(volatile long *)0x4ba;
+}
+static int too_much(long from, long to, int late)       /* the mixer has worked from - to. 1: it takes too much of the machine, or cannot keep up */
+{
+    static long since, work;
+    static short lates, bad;
+    if (late < 0 || to - since > 2 * WATCHED)   /* it has only just begun: filling the ring takes more */
+    {
+        since = to;
+        work = lates = bad = 0;
+        return 0;
+    }
+    work += to - from;
+    lates += late;
+    if (to - since < WATCHED)
+    {
+        return 0;
+    }
+    bad = lates || work * 100 / (to - since) > TOO_MUCH ? bad + 1 : 0;
+    since = to;
+    work = lates = 0;
+    if (bad < 2)                                /* a short passage does not matter: it has to be so twice */
+    {
+        return 0;
+    }
+    bad = 0;
+    return 1;
+}
+static void slower(void)                        /* the next lower rate, if there is one */
+{
+    int i;
+    for (i = 3; i > 0; i--)
+    {
+        if (sound_can(i) == sound_rate)
+        {
+            if (song.channels > 4)
+            {
+                many_rate = sound_can(i - 1);
+            }
+            speed(sound_can(i - 1));
+            sound_skips = 0;
+            sound_least = 9999;
+            return;
+        }
+    }
+}
+
 /* ---- a ring in memory that the chip plays over and over ---- */
 
 static void fill(long n)                        /* the next n frames */
@@ -210,10 +268,11 @@ static int serve_ring(void)                     /* how many ms there are until i
 {
     static long fewest;
     static long silent;                         /* since this frame there is nothing to hear */
-    long enough = sound_rate >> 3, full = RING - (RING >> 3), k;
-    int ticks = 0;
+    long enough = sound_rate >> 3, full = RING - (RING >> 3), k, from;
+    int ticks = 0, late = running ? 0 : -1;
     if (!running && !play_busy())
     {
+        sound_taken = 0;
         return -1;
     }
     if (running)
@@ -226,6 +285,7 @@ static int serve_ring(void)                     /* how many ms there are until i
         else if (!chip_is_ours())
         {
             running = 0;                        /* somebody else's: he may have it. We try again when he has finished */
+            sound_taken = 1;
             return 200;
         }
         else
@@ -238,6 +298,7 @@ static int serve_ring(void)                     /* how many ms there are until i
             {
                 sound_skips++;
                 sound_least = 0;
+                late = 1;
                 at_write = now + 95 & RING - 32;        /* a multiple of 32 for FAST.C */
                 ahead = at_write - now & RING - 1;
             }
@@ -252,10 +313,16 @@ static int serve_ring(void)                     /* how many ms there are until i
     {
         at_write = at_read = ahead = 0;
     }
+    from = Supexec(now_200);
     while (ahead < enough || (ahead < full && ticks < 3))       /* it is filled little by little */
     {
         fill(next_tick());
         ticks++;
+    }
+    if (too_much(from, Supexec(now_200), late))
+    {
+        slower();                               /* it begins anew */
+        return 20;
     }
     heard = made - ahead;
     if (!running)
@@ -265,6 +332,7 @@ static int serve_ring(void)                     /* how many ms there are until i
             running = falcon_start();
             if (!running)
             {
+                sound_taken = 1;
                 return 200;
             }
         }
@@ -273,11 +341,13 @@ static int serve_ring(void)                     /* how many ms there are until i
             Supexec(chip_look);
             if (chip_at >= 0 && !chip_is_ours())
             {
+                sound_taken = 1;
                 return 200;
             }
             Supexec(chip_start);
             running = 1;
         }
+        sound_taken = 0;
     }
     if (play_busy())
     {
@@ -341,9 +411,9 @@ long sound_can(int n)
 }
 static void speed(long rate)
 {
-    if (slow && song.channels > 4 && rate > 12517)      /* FAST.C has only four */
+    if (slow && song.channels > 4 && rate > many_rate)
     {
-        rate = 12517;
+        rate = many_rate;
     }
     if (out == DEVICE)
     {
@@ -364,6 +434,11 @@ static void speed(long rate)
     }
     mix_start(frame * 4, sound_rate);
     play_speed_changed();
+}
+
+long sound_now(void)                            /* the rate; 0: a command is on its way */
+{
+    return taken == sent ? sound_rate : 0;
 }
 
 static int serve(void)

@@ -77,7 +77,7 @@ spr_thread_join((short)tid, &amp;value, THR_FOREVER);</pre>
 <h2>Workspaces</h2>
 <pre>short n = shel_write(0x57, WSO_OPEN, WSO_MODE | 0, "", "");   /* new, in ST low */
 shel_write(0x57, WSO_NEXT, n, "", "");   /* my next one goes there */
-shel_write(1, 1, 100, "C:\\APPS\\FPAINT\\FPAINT.PRG", "");</pre>
+shel_write(1, 1, 100, "C:\\APPS\\FDRAW\\FDRAW.PRG", "");</pre>
 <table><tr><th>Number</th><th>What it does</th></tr>
 <tr><td>WSO_OPEN</td><td>Opens one, in this resolution (as for <code>Getrez()</code>, on a Falcon for <code>VsetMode()</code>)</td></tr>
 <tr><td>WSO_MOVE</td><td>A program that has no window yet goes there itself</td></tr>

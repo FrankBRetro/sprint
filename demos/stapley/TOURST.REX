@@ -165,7 +165,7 @@ THEMES:
   call caption 'These programs are made with SpIDE.', 'In 16 colours they like to dress up.'
   call delay 150
   if ~space(0) then signal next
-  p = '\APPS\FCAL\SPIDE\FCAL.PRG'; if ~exists('C:'p) then p = '\APPS\FCAL\FCAL.PRG'
+  p = '\APPS\FCAL\FCAL.PRG'
   w1 = open_(p)
   if w1 > 0 then do
     call put w1, 0, 12, 316, 184
@@ -187,7 +187,10 @@ wear:
   if ~show('P', port_) then return
   do i_ = 1 to words(looks_)
     address value port_
-    'THEME' word(looks_, i_)
+    'THEME' word(looks_, i_); worn_ = rc    /* the small ones for an ST have none */
+    if worn_ > 0 then do
+      address 'AES.1'; return
+    end
     address 'AES.1'
     call delay 160
   end

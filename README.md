@@ -127,7 +127,6 @@ process 1.
 | STREX | scripts | [STREX](https://github.com/FrankBRetro/STREX) |
 | Backer | backups | [backer](https://github.com/FrankBRetro/backer) |
 | Debase | database | [debase](https://github.com/FrankBRetro/debase) |
-| EdCounts | home accounts | [edcounts](https://github.com/FrankBRetro/edcounts) |
 | EdWord | word processor | [edword](https://github.com/FrankBRetro/edword) |
 | FArchive | archives | [farchive](https://github.com/FrankBRetro/farchive) |
 | Fbench | benchmark | [fbench](https://github.com/FrankBRetro/fbench) |
@@ -137,7 +136,6 @@ process 1.
 | FDiff | compares files | [fdiff](https://github.com/FrankBRetro/fdiff) |
 | FDraw | drawing | [fdraw](https://github.com/FrankBRetro/fdraw) |
 | FFract | fractals | [ffract](https://github.com/FrankBRetro/ffract) |
-| FPaint | painting | [fpaint](https://github.com/FrankBRetro/fpaint) |
 | FSheet | spreadsheet | [fsheet](https://github.com/FrankBRetro/fsheet) |
 | FSound | sound editor | [fsound](https://github.com/FrankBRetro/fsound) |
 | FView | viewer and converter | [fview](https://github.com/FrankBRetro/fview) |

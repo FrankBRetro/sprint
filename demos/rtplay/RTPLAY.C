@@ -17,7 +17,7 @@ enum { PLAY = 1, STOP, NEXT, LOAD, DIR, LIST, RATE, LAST = RATE };
 static OBJECT button[LAST + 1], popup[5];
 static char rate_text[4][8] = { "  6", "  12", "  25", "  50" };
 static const char rates[2][4][4] = { { "6", "12", "25", "50" }, { "8", "12", "25", "50" } };
-static short window = NOBODY, char_w, char_h, on, ready, threads, rate;
+static short window = NOBODY, char_w, char_h, on, ready, threads, rate, shown;
 static char title[80], line[80];
 
 /* ---- a few words, without printf ---- */
@@ -275,6 +275,23 @@ static void failed(void)                        /* he has brought nothing */
     }
     job = NOBODY;
 }
+static void draw(int from, const GRECT *area);
+static void show_rate(void)                     /* the sound may have taken a lower one, if the machine cannot do more */
+{
+    GRECT r;
+    long now = sound_now();
+    int i;
+    for (i = 0; i < 4; i++)
+    {
+        if (now == sound_can(i) && i != shown)
+        {
+            shown = i;
+            button[RATE].ob_spec = (long)(rate_text[i] + 2);
+            wind_rect(window, WF_WORKXYWH, &r);
+            draw(RATE, &r);
+        }
+    }
+}
 static void look(void)                          /* now and then */
 {
     static MOMENT m;
@@ -311,6 +328,7 @@ static void look(void)                          /* now and then */
             }
         }
     }
+    show_rate();
     if (on && sound_moment(&m))
     {
         if (whole && goal == NOBODY && !busy())
@@ -337,6 +355,10 @@ static void look(void)                          /* now and then */
             put(p, "%");
         }
         say(b);
+    }
+    else if (on && sound_taken)
+    {
+        say("Another program has the sound");
     }
     else if (on)
     {
@@ -391,29 +413,32 @@ static void push(int n, int down)
 static void choose_rate(void)
 {
     short at[2], out[1];
-    void *tree[1];
+    struct { void *tree; short menu, item, scroll, key; } from, to;     /* the AES's MENU */
+    void *addr[2];
     int i;
     objc_offset(button, RATE, &at[0], &at[1]);
-    popup[0].ob_x = at[0];
-    popup[0].ob_y = at[1];
     for (i = 0; i < 4; i++)
     {
-        popup[i + 1].ob_state = i == rate ? OS_CHECKED : 0;
+        popup[i + 1].ob_state = i == shown ? OS_CHECKED : 0;
     }
     if (aes_version >= 0x330)
     {
-        at[0] = at[1] = 0;                      /* where the tree says */
-        tree[0] = popup;
-        i = aes_call(135, at, 2, tree, 1, out, 1) - 1;
+        from.tree = popup;                      /* menu_popup: form_popup is only in MagiC */
+        from.menu = 0;
+        from.item = 1;
+        from.scroll = from.key = 0;
+        to = from;
+        addr[0] = &from;
+        addr[1] = &to;
+        i = aes_call(36, at, 2, addr, 2, out, 1) ? to.item - 1 : -1;
     }
     else
     {
-        i = (rate + 1) & 3;
+        i = (shown + 1) & 3;
     }
-    if (i >= 0 && i != rate)
+    if (i >= 0 && i != shown)
     {
         rate = i;
-        button[RATE].ob_spec = (long)(rate_text[i] + 2);
         sound_speed(sound_can(i));
         sound_skips = 0;
         sound_least = 9999;
@@ -604,7 +629,7 @@ int main(int argc, char **argv)
         strcpy(rate_text[i] + 2, rates[sound_can(0) > 7000][i]);
         if (sound_can(i) == sound_rate)
         {
-            rate = i;
+            rate = shown = i;
         }
     }
     trees();

@@ -163,13 +163,13 @@ void dock_suck(WORD w, WORD out, const GRECT *p)
 
 static void measure(const GRECT *desk)
 {
-    static const WORD size[] = { 48, 40, 32 };
+    static const WORD size[] = { 48, 40, 32, 28, 24 };      /* rather smaller than a second column */
     WORD i, w;
 
     font_h = vd_nicefont(vh, 9);
     for (cols = 1; ; cols++)
     {
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < 5; i++)
         {
             icon = size[i];
             cell_h = icon + font_h + 6;
@@ -177,7 +177,7 @@ static void measure(const GRECT *desk)
             if (TOP + rows * cell_h + END <= desk->g_h - 12)
                 break;
         }
-        if ((i < 3) || (cols == 4))
+        if ((i < 5) || (cols == 4))
             break;
     }
     cell_w = icon + 20;

@@ -94,7 +94,9 @@ void sound_note(int channel, int sample, int period, long from, long length);
 void sound_stop(void);
 void sound_speed(long rate);
 long sound_can(int n);                                  /* the four rates of this machine */
+long sound_now(void);                                   /* the rate that is played. 0: a command is on its way */
 extern volatile long sound_skips, sound_least;
+extern volatile short sound_taken;                      /* 1: another program has the sound chip */
 void sound_hold(void);                                  /* silence, and nobody looks at the song until the next of these calls */
 int  sound_moment(MOMENT *m);                           /* what is heard now. 0: nothing new since the last time */
 extern volatile long sound_asleep;                      /* 1: the thread waits, and takes no time */

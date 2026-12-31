@@ -27,15 +27,18 @@ FILES = {
     'AUTO': ['SPRINT.PRG', 'XGDOS.PRG'], 'GEM': ['GEMAES.SYS', 'TYNDRUM.PIC'], 'GEMSYS': ['*'], 'DRIVERS': ['*'], 'CPX': ['*.CPX'], 'DEMOS': ['*'],
     'SPRINT': ['EXT2.CNF', 'SPRINT.CNF', 'SPRWIN.PRG', 'ext2.xfs', 'ramfs.xfs'], 'STREX': ['*'],
 }
-APPS = 'BACKER DEBASE EDCOUNTS EDWORD FARCHIVE FBENCH FCAL FCAP FCONTACT FDIFF FDRAW FFRACT FPAINT FSHEET FSOUND FVIEW GEORGE MSHELL SPECS SPIDE STOPUS TASKMAN TEXT XGDOS YCOPY'.split()
+APPS = 'BACKER DEBASE EDWORD FARCHIVE FBENCH FCAL FCAP FCONTACT FDIFF FDRAW FFRACT FSHEET FSOUND FVIEW GEORGE MSHELL SPECS SPIDE STOPUS TASKMAN TEXT XGDOS YCOPY'.split()
 # never in these packages: only for SpriNTtoMac, or not ready
-NEVER = ('*DOZE*', '*UAE*', 'AMIGA*', '*FMIDI*', '*FMUSE*', 'FMUS030*', '*MYBROWSE*', '*FMAIL*', '*JABBER*', 'XGDOSHI*', 'XGDOSMAC*', '*DASHER*', '*MARSHAL*')
+NEVER = ('*DOZE*', '*UAE*', 'AMIGA*', '*FMIDI*', '*FMUSE*', 'FMUS030*', '*MYBROWSE*', '*FMAIL*', '*JABBER*', 'XGDOSHI*', 'XGDOSMAC*', '*DASHER*', '*MARSHAL*', '*EDCOUNTS*', '*FPAINT*')
 # TT and Falcon: what is there for a 68030, under the name that the 68000's has
 P030 = {
-    'BACKER': 'SPIDE/BACKR030', 'DEBASE': 'SPIDE/DEBAS030', 'EDCOUNTS': 'SPIDE/EDCNT030', 'EDWORD': 'EDW030', 'FARCHIVE': 'FAR030', 'FBENCH': 'SPIDE/FBNCH030',
-    'FCAL': 'SPIDE/FCAL030', 'FCONTACT': 'SPIDE/FCON030', 'FDIFF': 'SPIDE/FDIFF030', 'FDRAW': 'SPIDE/FDRAW030', 'FFRACT': 'SPIDE/FFRAC030', 'FPAINT': 'FPT030',
-    'FSHEET': 'SPIDE/FSHT030', 'FSOUND': 'SPIDE/FSND030', 'FVIEW': 'FVW030', 'STOPUS': 'STO030', 'TEXT': 'SPIDE/TXT030',
+    'BACKER': 'BACKR030', 'DEBASE': 'DEBAS030', 'EDWORD': 'EDW030', 'FARCHIVE': 'FAR030',
+    'FCAL': 'FCAL030', 'FCONTACT': 'FCON030', 'FDIFF': 'FDIFF030', 'FDRAW': 'FDRAW030', 'FFRACT': 'FFRAC030',
+    'FSHEET': 'FSHT030', 'FSOUND': 'FSND030', 'FVIEW': 'FVW030', 'STOPUS': 'STO030', 'TEXT': 'TXT030',
 }
+ONLY = 'BACKER DEBASE FCAL FCONTACT FDIFF FDRAW FFRACT FSHEET FSOUND TEXT'.split()    # they only exist as SpIDE programs
+# the SpIDE versions of the others, in their folder SPIDE: the one for a 68030
+SPIDE030 = {'EDWORD': 'EDWRD030', 'FARCHIVE': 'FAR030', 'FBENCH': 'FBNCH030', 'FVIEW': 'FVIEW030', 'MSHELL': 'MSH030', 'TASKMAN': 'TASKM030'}
 # only for SpriNTtoMac: from its own drive (folder: the files)
 MACAPPS = {'ATARI': 'ATARI.PRG', 'FMUSE': '*', 'FTRACKER': '*', 'MIXER': 'MIXER.APP', 'MIDI': '*', 'QUICKRT': '*', 'MARSHAL': 'MARSHAL.PRG', 'DASHER': 'DASHER.APP'}
 MACACCS = ('PROCBAR.ACC', 'PULSE.APP', 'GPUPULSE.APP')          # what is in the menu bar
@@ -70,6 +73,10 @@ if MAC:                                 # Stapley and the tour: what is in the r
     put(os.path.join(M, 'TOUR', 'TOUR.PRG'), os.path.join(out, 'TOUR', 'TOUR.PRG'))
     for n in ('STAPLEY.APP', 'STAPLEY.TXT'): put(os.path.join(M, 'STAPLEY', n), os.path.join(out, 'STAPLEY', n))
 def app(a, n): return os.path.join(out, 'APPS', a, n)
+if MAC:                                 # its processors are 68030s: what the usual name starts is made for them
+    for a, n in [(a, P030[a]) for a in ONLY] + [('FDESK', 'FDESK030')] + [(a + '/SPIDE', n) for a, n in SPIDE030.items()]:
+        f = app(a, n + '.PRG')
+        if os.path.exists(f): shutil.copyfile(f, app(a, a.split('/')[0] + '.PRG'))
 if TT:
     for a, n in P030.items():
         if not os.path.exists(app(a, a + '.PRG')): sys.exit('no ' + a + '.PRG to replace')
@@ -81,16 +88,16 @@ if TT:
     shutil.copyfile(XGDOSHI, os.path.join(out, 'AUTO', 'XGDOS.PRG'))
 elif not MAC:                           # with XGDOS and 4 MB it is the one for an ST
     shutil.copyfile(os.path.join(D, 'APPS', 'EDWORD', 'EDWLITE.PRG'), app('EDWORD', 'EDWORD.PRG'))
-    for n in ['SPIDE/SPIDE', 'TEXT/TEXT'] + [a + '/' + a for a, f in P030.items() if f.startswith('SPIDE/') and a not in ('FBENCH', 'TEXT')]:
+    for n in ['SPIDE/SPIDE', 'TEXT/TEXT'] + [a + '/' + a for a in ONLY if a != 'TEXT']:
         if b'\\THEME.INF' in open(os.path.join(out, 'APPS', n + '.PRG'), 'rb').read(): print('has themes, built before build-all.sh left them out:', n)
 # the small Dasher; the one with the GPU's graphs is only for SpriNTtoMac
 if not MAC: put(os.path.join(top, 'dasher', 'DASHER.PRG'), app('DASHER', 'DASHER.PRG'))
 for n in ('e2tool.ttp', 'sprtest.ttp'): put(os.path.join(D, n), os.path.join(out, 'SPRINT', n.upper()))
-# Staple-y's tour, and what he shows: a disk with long names, two programs with their themes
+# Staple-y's tour, and what he shows: a disk with long names, a program with its themes
 S = os.path.join(top, 'demos', 'stapley')
 for n in ('STAPLEY.PRG', 'ART.BIN', 'TOURST.REX', 'OHNO.WAV', 'BANG.WAV', 'FONTS.RTF'): put(os.path.join(S, n), os.path.join(out, 'DEMOS', 'STAPLEY', n))
 put(os.path.join(S, 'LONG.E2F'), os.path.join(out, 'IMAGES', 'LONG.E2F'))
-for a, n in (('TASKMAN', 'TASKM030'), ('FCAL', 'FCAL030')): put(os.path.join(D, 'APPS', a, 'SPIDE', (n if TT else a) + '.PRG'), os.path.join(out, 'APPS', a, 'SPIDE', a + '.PRG'))
+put(os.path.join(D, 'APPS', 'TASKMAN', 'SPIDE', ('TASKM030' if TT else 'TASKMAN') + '.PRG'), app('TASKMAN', 'SPIDE/TASKMAN.PRG'))
 for d in EMPTY: os.makedirs(os.path.join(out, d), exist_ok=True)
 # the desktop as it is at first: our programs, no drives of somebody's own
 keep = []
@@ -129,10 +136,10 @@ GH = 'https://github.com/FrankBRetro/'
 REPOS = (
     ('SpriNT, Dasher, demos', 'sprint', 'kernel, SprWin, control panel, installer'), ('AES and desktop', 'fAES', 'based on EmuTOS'),
     ('XGDOS', 'xgdos', 'outline fonts and printing'), ('LINES', 'BlitBench2', 'lines: processor and blitter'), ('STREX', 'STREX', 'scripts'),
-    ('Backer', 'backer', 'backups'), ('Debase', 'debase', 'database'), ('EdCounts', 'edcounts', 'home accounts'), ('EdWord', 'edword', 'word processor'),
+    ('Backer', 'backer', 'backups'), ('Debase', 'debase', 'database'), ('EdWord', 'edword', 'word processor'),
     ('FArchive', 'farchive', 'archives'), ('Fbench', 'fbench', 'benchmark'), ('FCal', 'fcal', 'calendar'), ('FCap', 'fcap', 'pictures of the screen'),
     ('FContact', 'fcontact', 'address book'), ('FDiff', 'fdiff', 'compares files'), ('FDraw', 'fdraw', 'drawing'), ('FFract', 'ffract', 'fractals'),
-    ('FPaint', 'fpaint', 'painting'), ('FSheet', 'fsheet', 'spreadsheet'), ('FSound', 'fsound', 'sound editor'), ('FView', 'fview', 'viewer and converter'),
+    ('FSheet', 'fsheet', 'spreadsheet'), ('FSound', 'fsound', 'sound editor'), ('FView', 'fview', 'viewer and converter'),
     ('GEORGE', 'george', 'Dragon 32 emulator'), ('MShell', 'mshell', 'console, shells, commands'), ('SPECS', 'SpeX', 'ZX Spectrum emulator'),
     ('SpIDE', 'spasm', 'programming: C and assembler'), ('STopus', 'STopus', 'file manager'), ('TaskMan', 'taskman', 'task manager'), ('TeXT', 'TeXT', 'text editor'),
     ('YCopy', 'ycopy', 'copies floppy disks'))

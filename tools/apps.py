@@ -6,9 +6,9 @@ SpriNT. Copyright (C) 2026 Francis C Bullen - GNU GPL v2 or later, see COPYING""
 import os, re, sys
 APPS = [        # group, name in the launcher, file; the last ones with the same name only if the first is not there
     ('Office', 'EdWord', 'APPS/EDWORD/EDWORD.PRG'), ('Office', 'FSheet', 'APPS/FSHEET/FSHEET.PRG'), ('Office', 'FCal', 'APPS/FCAL/FCAL.PRG'),
-    ('Office', 'FContact', 'APPS/FCONTACT/FCONTACT.PRG'), ('Office', 'Debase', 'APPS/DEBASE/DEBASE.PRG'), ('Office', 'EdCounts', 'APPS/EDCOUNTS/EDCOUNTS.PRG'),
+    ('Office', 'FContact', 'APPS/FCONTACT/FCONTACT.PRG'), ('Office', 'Debase', 'APPS/DEBASE/DEBASE.PRG'),
     ('Writing', 'TeXT', 'APPS/TEXT/TEXT.PRG'),
-    ('Pictures', 'FView', 'APPS/FVIEW/FVIEW.PRG'), ('Pictures', 'FPaint', 'APPS/FPAINT/FPAINT.PRG'), ('Pictures', 'FDraw', 'APPS/FDRAW/FDRAW.PRG'),
+    ('Pictures', 'FView', 'APPS/FVIEW/FVIEW.PRG'), ('Pictures', 'FDraw', 'APPS/FDRAW/FDRAW.PRG'),
     ('Pictures', 'FFract', 'APPS/FFRACT/FFRACT.PRG'), ('Pictures', 'QuickRT', 'APPS/QUICKRT/QUICKRT.PRG'),
     ('Music', 'FMUSE', 'APPS/FMUSE/FMUSE.PRG'), ('Music', 'FTracker', 'APPS/FTRACKER/FTRACKER.PRG'), ('Music', 'FSound', 'APPS/FSOUND/FSOUND.PRG'),
     ('Music', 'Mixer', 'APPS/MIXER/MIXER.APP'), ('Music', 'MIDI Player', 'APPS/MIDI/MIDIPLAY.APP'), ('Music', 'RTPlay', 'APPS/RTPLAY/RTPLAY.PRG'), ('Music', 'RTPlay', 'DEMOS/RTPLAY.PRG'),
@@ -25,6 +25,7 @@ APPS = [        # group, name in the launcher, file; the last ones with the same
     ('Demos', 'Planet', 'DEMOS/PLANET.APP'), ('Demos', 'Galaxy', 'DEMOS/GALAXY.APP'), ('Demos', 'Scenes', 'DEMOS/SCENES.APP'), ('Demos', 'Processes', 'DEMOS/PROCS.APP'), ('Demos', 'Loupe', 'DEMOS/LOUPE.APP'),
 ]
 NOT_YET = [     # not in a package: only on drives of our own
+    ('Pictures', 'FPaint', 'APPS/FPAINT/FPAINT.PRG'),
     ('Emulators', 'Doze', 'APPS/DOZE/DOZE.PRG'), ('Emulators', 'Amiga', 'APPS/A-UAE/AMIGA.PRG'), ('Music', 'fMIDI', 'APPS/FMIDI/FMIDI.PRG'),
     ('Internet', 'MyBrowse', 'APPS/MYBROWSE/MYBROWSE.PRG'), ('Internet', 'FMail', 'APPS/FMAIL/FMAIL.PRG'), ('Internet', 'STJabber', 'APPS/STJABBER/STJABBER.PRG'),
 ]
