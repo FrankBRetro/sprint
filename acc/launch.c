@@ -25,6 +25,12 @@
 
 #define MOST        96          /* programs, */
 #define GROUPS      12          /* groups */
+#ifdef MAC
+#define MOST_SPACES 10000       /* the numbers of workspaces are less */
+#else
+#define MOST_SPACES 1000
+#endif
+#define SPACE_BIT   (1 << (me & 7))
 #define LEN         12          /* of the name of a group, and of a program */
 #define CELL_W      78          /* one icon with its name */
 #ifdef MAC
@@ -1956,7 +1962,7 @@ typedef struct
 {
     WORD win;                   /* -1: it is not open */
     WORD top, sel;              /* the first line that one sees, and what is selected, or -1 */
-    WORD open;                  /* a bit for each workspace where it shall be open */
+    unsigned char open[MOST_SPACES / 8 + 1];    /* a bit for each workspace where it shall be open */
     GRECT last;                 /* in thousandths of the screen: where it was, g_w 0: nowhere yet */
     GRECT work;
     char name[LEN + 1];         /* of the group; empty: not used */
@@ -2333,7 +2339,7 @@ static void wall_get(void)
             break;
         }
     other[0] = '\0';
-    own = space_call(WSO_WALL, 0, other, NULL) & 0xff;
+    own = space_call(WSO_WALL, 0, other, NULL) & 0x3fff;
     if (other[0])                       /* this workspace has one of its own */
     {
         copy(name, other, 63);
@@ -2627,7 +2633,7 @@ static void open_group(WINDOW *w)
 
     if (!w)
         return;
-    w->open |= 1 << me;
+    w->open[me >> 3] |= SPACE_BIT;
     if (w->win >= 0)
     {
         wind_set(w->win, WF_TOP, w->win, 0, 0, 0);
@@ -2880,7 +2886,7 @@ static void show_all(void)
     quiet = 1;
     if (has_desk && dock_there())
         for (i = 0; i < GROUPS + 2; i++)
-            if (wins[i].name[0] && (wins[i].open & (1 << me)))
+            if (wins[i].name[0] && (wins[i].open[me >> 3] & SPACE_BIT))
                 open_group(&wins[i]);
 #endif
     if (!has_desk)
@@ -2891,7 +2897,7 @@ static void show_all(void)
         back_set(1);
         back_draw(NULL);
         for (i = 0; i < GROUPS + 2; i++)
-            if (wins[i].name[0] && (wins[i].open & (1 << me)))
+            if (wins[i].name[0] && (wins[i].open[me >> 3] & SPACE_BIT))
                 open_group(&wins[i]);
     }
 #ifdef MAC
@@ -3012,7 +3018,8 @@ static void four_workspaces(void)
     static const char *const line[2] = { "Above:", "Below:" };
     static const char *const names[] = { "", "", "Two screens", "Three screens", "Four screens" };
     WORD many = 0;
-    WORD i, n, ok, parts = 0, first = 0;
+    WORD i, n, ok, first = 0;
+    WORD parts[4] = { 0, 0, 0, 0 };
 #ifndef MAC
     static WORD asked;
     WORD box;
@@ -3053,8 +3060,7 @@ static void four_workspaces(void)
                 no_room();
             break;
         }
-        parts |= 1 << (n - 1);
-        many++;
+        parts[many++] = n;
         if (!first)
             first = n;
         if (what[i] == W_APPS)          /* we are there, and it stays */
@@ -3065,7 +3071,7 @@ static void four_workspaces(void)
         }
     }
     if (many > 1)
-        space_call(WSO_GROUP, parts, names[many], NULL);    /* one line in the menu, with all their programs */
+        space_call(WSO_GROUP, 0, names[many], (char *)parts);    /* one line in the menu, with all their programs */
     if (first)
         space_call(WSO_SHOW, first, NULL, NULL);
 }
@@ -3625,7 +3631,7 @@ static void menu(WORD title, WORD entry)
         for (i = 0; i < GROUPS + 2; i++)
         {
             put_away(&wins[i]);
-            wins[i].open &= ~(1 << me);
+            wins[i].open[me >> 3] &= ~SPACE_BIT;
         }
         home();
         break;
@@ -3796,7 +3802,7 @@ static void message(WORD *msg)
             if (w && (w->win >= 0) && (on_top() == w))
             {
                 put_away(w);
-                w->open &= ~(1 << me);
+                w->open[me >> 3] &= ~SPACE_BIT;
                 home();
             }
             else
@@ -3815,7 +3821,7 @@ static void message(WORD *msg)
         if (!w)
             break;
         put_away(w);
-        w->open &= ~(1 << me);
+        w->open[me >> 3] &= ~SPACE_BIT;
         state_file(1);
         home();
         break;
@@ -3903,7 +3909,7 @@ static void typed(WINDOW *w, WORD key)
     else if (c == 27)
     {
         put_away(w);
-        w->open &= ~(1 << me);
+        w->open[me >> 3] &= ~SPACE_BIT;
         home();
         return;
     }
@@ -3978,7 +3984,13 @@ void gem_main(void)
     for (i = 0; i < GROUPS + 2; i++)
     {
         wins[i].win = wins[i].sel = -1;
-        wins[i].open &= is_app ? 2 : 0; /* only the first workspace is there again */
+        {                                   /* only the first workspace is there again */
+            WORD k, first = is_app ? wins[i].open[0] & 2 : 0;
+
+            for (k = 0; k < (WORD)sizeof(wins[i].open); k++)
+                wins[i].open[k] = 0;
+            wins[i].open[0] = first;
+        }
     }
 #ifdef MAC
     dock_init(inf_name[0]);

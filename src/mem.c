@@ -275,6 +275,34 @@ static struct mregion *arena_alloc_small(struct mregion *arena, ulong len)
     return arena_alloc_top(arena, len);
 }
 
+/* Without a record for what is left over, whoever asked for a few bytes would get all of the free
+ * block, and nobody else anything.  So there are always some; their memory is never given back.
+ * At spl7. */
+#define FEW_REGS  16
+#define MORE_REGS 256
+static void keep_regs(void)
+{
+    static short busy;
+    struct mregion *r, *m;
+    short i;
+
+    for (r = regfree, i = 0; r && i < FEW_REGS; r = r->next)
+        i++;
+    if (i == FEW_REGS || busy)
+        return;
+    busy = 1;
+    m = tt_arena ? arena_alloc_top(tt_arena, MORE_REGS * sizeof(*m)) : NULL;
+    if (!m)
+        m = arena_alloc_top(st_arena, MORE_REGS * sizeof(*m));
+    busy = 0;
+    if (!m)
+        return;
+    m->flags |= M_KERNEL;
+    r = (struct mregion *)m->base;
+    for (i = 0; i < MORE_REGS; i++)
+        dropreg(r++);
+}
+
 /* mode: 0 ST only, 1 TT only, 2 ST preferred, 3 TT preferred */
 struct mregion *mem_alloc(ulong len, short mode, short flags)
 {
@@ -284,6 +312,7 @@ struct mregion *mem_alloc(ulong len, short mode, short flags)
     if (len == 0)
         return NULL;
     sr = spl7();
+    keep_regs();
     if (flags & M_KERNEL) {
         /* kernel blocks (heap, Pfork copies) from the top of memory */
         r = (mode & 3) == 0 ? NULL : arena_alloc_top(tt_arena, len);
@@ -317,6 +346,7 @@ static struct mregion *mem_alloc_small(ulong len, short mode)
     struct mregion *r = NULL;
     ushort sr = spl7();
 
+    keep_regs();
     if (mode == 3 || mode == 1)
         r = arena_alloc_small(tt_arena, len);
     if (!r && mode != 1)
