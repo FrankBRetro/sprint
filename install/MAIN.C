@@ -26,6 +26,8 @@
 #include "FORMS.H"
 #include "SETUP.H"
 
+extern int app_ch, app_colours;          /* how high a letter of the system is; how many colours */
+
 static SETUP s;
 static short busy, halt;
 static short drives[26];                /* the drives that the list has */
@@ -123,7 +125,7 @@ int show_step(const char *what, long part)
     static long last = -1;
 
     if (what)
-        ctl_set_text(&main_what, what);
+        ctl_set_text(&main_room, what);
     if (part != last)
         ctl_set(&main_bar, last = part);
     if (!app_poll())
@@ -186,7 +188,7 @@ void go_click(FORM *f, CONTROL *c)
     ctl_set_text(&main_quit, "Quit");
     if (e)
     {
-        ctl_set_text(&main_what, "Not finished.");
+        ctl_set_text(&main_room, "Not finished.");
         app_say(e);
         return;
     }
@@ -217,12 +219,22 @@ static long bootdev(void)
     return *(short *)0x446;
 }
 
+static int screen_width(void)
+{
+    return (Getrez() == 0) ? 320 : 640;
+}
+
 void main_open(FORM *f, CONTROL *c)
 {
     char list[110], *p = list;
     long map = drive_map();
     int i, n = 0, d = (int)Supexec(bootdev), at = 0;
 
+    /* the sprinter: dots of the screen's shape */
+    if (app_ch < 16)
+        ctl_set(&main_sprinter, screen_width() < 640 ? 2 : 1);
+    else if (app_colours <= 2)
+        ctl_set(&main_sprinter, 3);
     if (d < 2 && (map & 4))
         d = 2;                          /* C: is there: that is where a hard disk starts from */
     for (i = 0; i < 26; i++)

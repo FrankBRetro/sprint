@@ -3,7 +3,7 @@
 SPASM  ?= ../../spasm
 BIN     = $(abspath $(SPASM))/bin
 LIB     = $(abspath $(SPASM))/lib
-SRC     = $(wildcard *.C *.H *.FRM *.PRJ) $(wildcard ../ext2/e2core.* ../ext2/e2check.* ../ext2/e2img.*)
+SRC     = $(wildcard *.C *.H *.FRM *.PRJ *.IMG) $(wildcard ../ext2/e2core.* ../ext2/e2check.* ../ext2/e2img.*)
 
 INSTALL.PRG: $(SRC) $(wildcard $(LIB)/*.c $(LIB)/*.h)
 	@$(MAKE) -s -C $(SPASM) tools library

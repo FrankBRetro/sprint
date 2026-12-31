@@ -165,6 +165,12 @@ g = Icon('ATARI', LGREY).box(6, 1, 25, 16).box(9, 4, 22, 13).box(1, 19, 30, 29)
 for x in range(4, 27, 4): g.solid(x, 21, x + 2, 22)
 g.solid(4, 25, 27, 26)
 
+# a sprinter with a band around his head, as on SpriNTtoMac's icon
+g = Icon('INSTALL', YELLOW); g.solid(0, 29, 31, 30).line(1, 9, 7, 9).line(0, 13, 5, 13).line(2, 17, 6, 17)
+g.oval(19, 1, 26, 9).solid(20, 1, 25, 3).line(17, 4, 26, 4, w=1).line(15, 3, 17, 4).line(14, 6, 17, 5)
+g.poly(17, 10, 22, 11, 18, 20, 12, 19).line(21, 13, 25, 16, w=3).line(25, 16, 30, 11, w=3).line(16, 12, 11, 15, w=3).line(11, 15, 9, 20, w=3)
+g.poly(12, 19, 18, 20, 22, 19, 25, 21, 24, 24, 17, 24, 14, 26, 10, 24, fill=0).line(23, 23, 25, 28, w=3).line(25, 28, 29, 28, w=3).line(12, 25, 5, 24, w=3).line(5, 24, 3, 21, w=3)
+
 if __name__ == '__main__':
     with open(sys.argv[1], 'wb') as f:
         f.write(b'ICN1' + struct.pack('>H', len(icons)))

@@ -14,6 +14,7 @@
 #define WF_TAB      0x5755
 #define FLOATS      8
 #define EVERYWHERE  16                  /* also over a workspace with an ST's screen */
+#define KEEP_CLEAR  64                  /* windows are not opened below it */
 #define BLUR        1
 #define WSO_LAYERS  7
 #define WSO_PLACE   14
@@ -35,9 +36,9 @@
 static struct
 {
     long magic;
-    WORD x, y;                          /* thousandths; x < 0: at the right, in the middle */
-    WORD folded;
-} state = { 0x444f4b31L, -1, -1, 0 };
+    WORD x, y;                          /* thousandths; x below -1: so far from the right edge, */
+    WORD folded;                        /* -2 is at the edge; y below 0: in the middle */
+} state = { 0x444f4b32L, -10, -1, 0 };
 static char file[] = "C:\\DOCK.INF";
 
 static DOCKED item[DOCK_MOST];
@@ -91,11 +92,16 @@ void dock_init(WORD drive)
     h = (WORD)Fopen(file, 0);
     if (h < 0)
         return;
-    if ((Fread(h, sizeof(was), &was) == sizeof(was)) && (was.magic == state.magic))
+    if (Fread(h, sizeof(was), &was) == sizeof(was))
     {
-        state.x = was.x;
-        state.y = was.y;
-        state.folded = was.folded;
+        if (was.magic == state.magic)
+        {
+            state.x = was.x;
+            state.y = was.y;
+        }
+        /* an older version kept the left edge: it was wider then, and stayed away from the right */
+        if ((was.magic == state.magic) || (was.magic == 0x444f4b31L))
+            state.folded = was.folded;
     }
     Fclose(h);
 }
@@ -189,15 +195,13 @@ static void measure(const GRECT *desk)
     r.g_w = cols * cell_w + 6;
     r.g_h = TOP + rows * cell_h + END;
     if (state.x < 0)
-    {
-        r.g_x = desk->g_x + desk->g_w - r.g_w - 8;
-        r.g_y = desk->g_y + (desk->g_h - r.g_h) / 2;
-    }
+        r.g_x = desk->g_x + desk->g_w - r.g_w + state.x + 2;
     else
-    {
         r.g_x = desk->g_x + (WORD)((long)state.x * desk->g_w / 1000);
+    if (state.y < 0)
+        r.g_y = desk->g_y + (desk->g_h - r.g_h) / 2;
+    else
         r.g_y = desk->g_y + (WORD)((long)state.y * desk->g_h / 1000);
-    }
     r.g_x = max(min(r.g_x, desk->g_x + desk->g_w - r.g_w), desk->g_x);
     r.g_y = max(min(r.g_y, desk->g_y + desk->g_h - r.g_h), desk->g_y);
 }
@@ -367,7 +371,7 @@ static void open_it(WORD genie)
     win = wind_create(0, &r);
     if (win < 0)
         return;
-    wind_set(win, WF_TAB, FLOATS | EVERYWHERE, 0, 0, 0);
+    wind_set(win, WF_TAB, FLOATS | EVERYWHERE | KEEP_CLEAR, 0, 0, 0);
     dock_glass(solid);
     from.g_x = -1;
     if (genie)
@@ -597,7 +601,12 @@ WORD dock_clicked(void)
     graf_mouse(0, NULL);
     if (moved)
     {
-        state.x = (WORD)((1000L * (r.g_x - desk.g_x) + desk.g_w - 1) / desk.g_w);
+        /* in the right half it is the right edge that it stays at, however wide it is */
+        x = desk.g_x + desk.g_w - r.g_x - r.g_w;
+        if (x < r.g_x - desk.g_x)
+            state.x = -2 - x;
+        else
+            state.x = (WORD)((1000L * (r.g_x - desk.g_x) + desk.g_w - 1) / desk.g_w);
         state.y = (WORD)((1000L * (r.g_y - desk.g_y) + desk.g_h - 1) / desk.g_h);
         keep();
     }
