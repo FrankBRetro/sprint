@@ -3009,21 +3009,18 @@ static WORD console(WORD mode, WORD which)
 }
 
 /* Four of them, like one screen that is twice as wide and as high, or a row of two: on an STE it slides
- * from one to the other */
+ * from one to the other.  Not on SpriNTtoMac: there the screens lie one on top of the other */
+#ifndef MAC
 static void four_workspaces(void)
 {
-#ifndef MAC
     static const char *const mouse[] = { "The mouse goes from one to the next" };
-#endif
     static const char *const line[2] = { "Above:", "Below:" };
     static const char *const names[] = { "", "", "Two screens", "Three screens", "Four screens" };
     WORD many = 0;
     WORD i, n, ok, first = 0;
     WORD parts[4] = { 0, 0, 0, 0 };
-#ifndef MAC
     static WORD asked;
     WORD box;
-#endif
 
     dia_begin("Several screens", dia_wide(), QUARTERS / 2 + 4);
     what_first = 0;
@@ -3033,21 +3030,17 @@ static void four_workspaces(void)
             dia_line(line[i / 2]);
         what_pick(9 + (i & 1) * 15, 13);        /* as they lie: 1 and 2, below them 3 and 4 */
     }
-#ifndef MAC
     dia_line(NULL);
     box = dia_choice(mouse, 1, 2, (asked && (space_call(WSO_PUSH, 0xff, NULL, NULL) == 0x100)) ? -1 : 0);
     dia[box + 1].ob_flags &= ~RBUTTON;
-#endif
     dia_line(NULL);
     dia_y += dia_step / 2;
     ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
     dia_button("Cancel", dia_wide() - 11, 9, 0);
     if (dia_do(0) != ok)
         return;
-#ifndef MAC
     space_call(WSO_PUSH, (dia[box + 1].ob_state & SELECTED) != 0, NULL, NULL);
     asked = 1;
-#endif
     /* a block of its own on the map: one workspace of two or four screens */
     for (i = 0; i < QUARTERS; i++)
     {
@@ -3075,12 +3068,16 @@ static void four_workspaces(void)
     if (first)
         space_call(WSO_SHOW, first, NULL, NULL);
 }
+#endif
 
 static void new_workspace(void)
 {
     static char name[16];
     static WORD one = W_APPS;           /* what was chosen last time */
-    WORD f, i, ok, all, n, with_what, mode;
+    WORD f, i, ok, n, with_what, mode;
+#ifndef MAC
+    WORD all;
+#endif
 
     if (!here)
         return;
@@ -3101,12 +3098,16 @@ static void new_workspace(void)
     dia_y += dia_step / 2;
     ok = dia_button("OK", dia_wide() - 23, 9, DEFAULT);
     dia_button("Cancel", dia_wide() - 11, 9, 0);
+#ifndef MAC
     all = dia_button("Several...", 2, 12, 0);
+#endif
     n = dia_do(f);
     with_what = what[0];
     what[0] = i;
+#ifndef MAC
     if (n == all)
         four_workspaces();
+#endif
     if (n != ok)
         return;
     one = with_what;
