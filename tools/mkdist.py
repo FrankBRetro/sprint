@@ -111,7 +111,7 @@ for n in ('e2tool.ttp', 'sprtest.ttp'): put(os.path.join(D, n), os.path.join(out
 S = os.path.join(top, 'demos', 'stapley')
 for n in ('STAPLEY.PRG', 'ART.BIN', 'TOURST.REX', 'OHNO.WAV', 'BANG.WAV', 'FONTS.RTF'): put(os.path.join(S, n), os.path.join(out, 'DEMOS', 'STAPLEY', n))
 put(os.path.join(S, 'LONG.E2F'), os.path.join(out, 'IMAGES', 'LONG.E2F'))
-put(os.path.join(D, 'APPS', 'TASKMAN', 'SPIDE', ('TASKM030' if TT else 'TASKMAN') + '.PRG'), app('TASKMAN', 'SPIDE/TASKMAN.PRG'))
+put(os.path.join(D, 'APPS', 'TASKMAN', 'SPIDE', ('TASKM030' if TT or MAC else 'TASKMAN') + '.PRG'), app('TASKMAN', 'SPIDE/TASKMAN.PRG'))
 for d in EMPTY: os.makedirs(os.path.join(out, d), exist_ok=True)
 # Window Movement (acc/motion.c) as it is at first, whatever was last saved on the drive that this is made from:
 # whole windows while they are moved and sized, sliders that scroll, whole bytes, growing boxes, flying windows
