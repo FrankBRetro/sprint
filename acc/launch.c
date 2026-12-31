@@ -3399,10 +3399,16 @@ static void clicked(WINDOW *w, WORD x, WORD y, WORD clicks)
     WORD o, nx, ny;
 
     build(w);
-    o = (x - w->work.g_x - EDGE) / CELL_W;
-    nx = (y - w->work.g_y - EDGE) / CELL_H;
-    o = ((x >= w->work.g_x + EDGE) && (o < across(w))) ? o + (nx + w->top) * across(w) : -1;
+    nx = x - w->work.g_x - EDGE;
+    ny = y - w->work.g_y - EDGE;
+    o = nx / CELL_W;
+    o = ((nx >= 0) && (ny >= 0) && (o < across(w))) ? o + (ny / CELL_H + w->top) * across(w) : -1;
     if (o >= items)
+        o = -1;
+    /* only the icon and its name: what is between them is free */
+    nx = nx % CELL_W - CELL_W / 2;
+    ny %= CELL_H;
+    if ((ny < ICON_H) ? ((nx < -20) || (nx > 20)) : ((nx < -31) || (nx > 31) || (ny >= CELL_H - 2)))
         o = -1;
     select(w, o);
     if (o < 0)
@@ -3411,6 +3417,7 @@ static void clicked(WINDOW *w, WORD x, WORD y, WORD clicks)
     if (clicks > 1)
     {
         open_item(w, o);
+        select(w, -1);
         return;
     }
     if (!held())
@@ -3461,6 +3468,7 @@ static void back_clicked(WORD x, WORD y, WORD clicks)
     if (clicks > 1)
     {
         open_place(p);
+        back_select(-1);
         return;
     }
     place_at(p, &px, &py);

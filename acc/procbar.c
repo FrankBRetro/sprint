@@ -651,7 +651,7 @@ static void open(MENU *m, WORD right, WORD top, WORD other)
         m->r.g_y = 0;
     wind_open(m->win, &m->r);
     /* one sees a little of what is below, blurred, as with the menus of the AES */
-    wind_set(m->win, WF_GLASS, 82, 1, 0xe4, (0xe6 << 8) | 0xea);
+    wind_set(m->win, WF_GLASS, 58, 1, 0xe4, (0xe6 << 8) | 0xea);
     draw(m, -1, 1);
 }
 
