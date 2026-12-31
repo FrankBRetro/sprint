@@ -19,10 +19,19 @@
 
 <h1>2. Installing</h1>
 <h2>With the installer</h2>
-<p>Unpack the package into a folder of its own on a hard disk, <code>C:\SPR10ST</code> for example, and start <b>INSTALL.PRG</b> from your usual desktop. SpriNT gets a folder of its own, and your usual system stays as it is.</p>
+<p>Copy <b>SPR10ST.PRG</b> (for a TT or Falcon <b>SPR10TT.PRG</b>) to a hard disk and start it from your usual desktop. It unpacks itself into a folder, the installer starts, and at the end it deletes what it unpacked, if you like. SpriNT gets a folder of its own, and your usual system stays as it is.</p>
+<p>That is the system: the kernel, the desktop, windows for TOS programs, the control panel, the launcher, XGDOS with its fonts, STREX, TaskMan, TeXT, and MShell with two shells and a few commands. It needs some 5 MB.</p>
+<h2>The extras</h2>
+<p>All others have a package each, so that you only take what you want: <b>EDWORDST.PRG</b>, <b>FVIEWST.PRG</b>, <b>RTPLAYST.PRG</b>, <b>SPIDEST.PRG</b> and so on (with <code>TT</code> at the end for a TT or Falcon). Start one, with SpriNT or without it: it finds SpriNT&rsquo;s folder, unpacks itself there, and puts the program into the launcher. Then it can be deleted.</p>
+<ul><li><b>MSHELLST.PRG</b> has the other shells, all commands and their manual pages.</li>
+<li><b>GERMAN.PRG</b>, <b>FRENCH.PRG</b>, <b>SPANISH.PRG</b>, <b>ITALIAN.PRG</b> and <b>CZECH.PRG</b>: all that the programs have in that language, such as EdWord&rsquo;s menus and dictionary. One is enough.</li>
+<li><b>DEVELST.PRG</b> is for those who write programs, <b>DEMOSST.PRG</b> has the demos.</li>
+<li><b>ALL10ST.ZIP</b> is everything in one. Unpack it into a folder and start <b>INSTALL.PRG</b> there. It needs some 32 MB, and as much again until the folder is deleted.</li>
+<li><b>PDF10.ZIP</b> has the manuals with pictures, for a Mac or PC.</li></ul>
+<h2>The installer</h2>
 <figure><img src="st/install.png" alt="The installer"><figcaption>INSTALL.PRG of version 1.0, "Tyndrum".</figcaption></figure>
 <table><tr><th>Choice</th><th>What it means</th></tr>
-<tr><td>Folder</td><td>Where SpriNT goes: any drive and folder, but not the root of a drive. All of the package needs some 40 MB.</td></tr>
+<tr><td>Folder</td><td>Where SpriNT goes: any drive and folder, but not the root of a drive. The installer shows how much room it needs.</td></tr>
 <tr><td>Disk for long names</td><td>A file that SpriNT shows as a drive of its own, on which names can be long, with small and capital letters. The next free letter is taken.</td></tr>
 <tr><td>RAM disk</td><td>Drive R:, up to 2 MB, that grows and shrinks. It takes a little memory also when it is empty.</td></tr>
 <tr><td>XGDOS</td><td>Smooth letters of any size. It needs an <code>ASSIGN.SYS</code> of its own in the root of the drive. If there is one already, you are asked first, and it is called <code>ASSIGN.BAK</code> then. Your usual GDOS would read the new one, too; to go back, give the old one its name again.</td></tr>
@@ -30,7 +39,8 @@
 <tr><td>From AUTO&hellip;</td><td>Programs of your own AUTO folder that SpriNT is to have as well: another VDI or GDOS, for example. They are copied into SpriNT&rsquo;s <code>AUTO</code>. You can also do that yourself, at any time.</td></tr></table>
 <p>Your AUTO folder gets two files: <code>SPRBOOT.PRG</code>, which asks and starts SpriNT, and <code>SPRBOOT.INF</code>, which says where it is. If there is a <code>MINT.PRG</code> or another kernel, SPRBOOT has to come before it; the installer offers to put it there.</p>
 <ul><li>Programs that come after SPRBOOT in AUTO only start with your usual system.</li>
-<li>For a new version start its INSTALL.PRG with the same folder. The settings stay.</li>
+<li>The desktop shows the drives A, B and C at first. If you have more, choose <b>Options &gt; Install devices</b> once, and then <b>Save desktop</b>.</li>
+<li>For a new version do the same, with the same folder. The settings stay.</li>
 <li>To take SpriNT away, delete <code>SPRBOOT.PRG</code> and SpriNT&rsquo;s folder.</li></ul>
 <h2>By hand</h2>
 <p>SpriNT can also be the only system: unpack the package onto your boot drive, C, so that <code>AUTO</code>, <code>GEM</code> and the others lie in its root. If there are an <code>AUTO</code> folder, an <code>ASSIGN.SYS</code> or accessories already, keep a copy of them first. Then start the machine again.</p>
@@ -49,13 +59,14 @@
 <tr><td>LAUNCH.ACC, LAUNCH.ICN</td><td>The launcher <i>Apps</i>: programs in groups, and the documents used last.</td></tr>
 <tr><td>STREX</td><td>REXX for the Atari, for scripts that drive programs.</td></tr>
 <tr><td>APPS</td><td>The programs: the next section.</td></tr>
-<tr><td>DEMOS</td><td><b>LINES.PRG</b> draws lines in a window. <b>PASSBALL.APP</b> is two programs that pass a ball to each other, wherever their windows are. <b>STAPLEY</b> takes you round the system.</td></tr>
+<tr><td>DEMOS</td><td><b>LINES.PRG</b> draws lines in a window. <b>PASSBALL.APP</b> is two programs that pass a ball to each other, wherever their windows are.</td></tr>
 <tr><td>CLIPBRD, HOME, PRINTS</td><td>Empty at first: the clipboard, MShell&rsquo;s home folder, and what is printed.</td></tr></table>
 <ul><li>If there is a <code>MINT.PRG</code> or <code>MINTNP.PRG</code> in AUTO, rename it to <code>.PRX</code>. A <code>\MULTITOS\MINT.CNF</code> is read if there is no <code>\SPRINT\SPRINT.CNF</code>.</li>
 <li>Programs that change GEM&rsquo;s calls, such as a GDOS, go into the AUTO folder after <code>SPRINT.PRG</code>. XGDOS works with several programs at once.</li>
 <li>To start without SpriNT rename <code>AUTO\SPRINT.PRG</code>, or start from a floppy disk.</li></ul>
 
 <h2>The programs</h2>
+<p>TaskMan, TeXT, XGDOSCFG and MShell come with the system; the others are extras.</p>
 <table><tr><th>For</th><th>Programs</th></tr>
 <tr><td>Office</td><td>EdWord (writing), FSheet (tables), FCal (calendar), FContact (addresses), Debase (databases), TeXT (plain text)</td></tr>
 <tr><td>Pictures</td><td>FDraw, FFract, FView (shows pictures, texts and PDF)</td></tr>
@@ -64,7 +75,7 @@
 <tr><td>Tools</td><td>FArchive, FDiff, FConv (converts files), Backer, YCopy, ST-Opus, Fbench</td></tr>
 <tr><td>Programming</td><td>SpIDE, with an assembler and a C compiler</td></tr>
 <tr><td>Emulators</td><td>SPECS (Spectrum), GEORGE (Dragon 32). Their ROMs are not in the package.</td></tr>
-<tr><td>Demos</td><td>Lines, Passball, and Staple-y, who shows you around</td></tr></table>
+<tr><td>Demos</td><td>Lines and Passball</td></tr></table>
 <p>All of them run on a 68000. Each folder has a text about its program.</p>
 <h1>3. The desktop and its windows</h1>
 <figure class="pix"><img src="st/screens.png" alt="The desktop on an STE"><figcaption>The desktop with two folders and the control panel, on a monochrome monitor.</figcaption></figure>
@@ -85,16 +96,20 @@
 <p><b>Shutdown</b> in the menu <b>File</b> asks all programs to end. One that has something to save can ask you first, and if it stays, so does the system. STREX&rsquo;s REXXD is ended last, by itself.</p>
 <h1>4. Workspaces</h1>
 <p>A workspace is a screen of its own, with a desktop, programs and a menu bar. <b>New workspace&hellip;</b> in the menu at the top right makes one, the gadget in the corner goes to the next, and <kbd>Control Alternate 1</kbd>, <kbd>2</kbd>&hellip; go to one directly.</p>
-<p><kbd>Alternate Tab</kbd> goes to the program that was in front before. Hold Alternate and a list of this workspace's programs appears: Tab moves down it, with Shift up, and Esc leaves all as it was.</p><p><b>New workspace&hellip;</b> opens one with a desktop, the programs, or a shell over the whole screen, without a menu bar. <b>Several&hellip;</b> there opens one that has four screens, two above and two below, or with <b>None</b> in the second row only two side by side. You choose what each of them starts with. In the menu they are one entry, <b>Four screens</b>, with what runs in them below.</p>
-<p>All workspaces lie one below the other, like this, where the second has four screens:</p>
+<p><kbd>Alternate Tab</kbd> goes to the program that was in front before. Hold Alternate and a list of this workspace's programs appears: Tab moves down it, with Shift up, and Esc leaves all as it was.</p><p><b>New workspace&hellip;</b> opens one with a desktop, the programs, or a shell: MSH, ASH, VSH, CP/M or DOS. The shell fills the screen below the menu bar. At the left of that are MShell&rsquo;s own menus, with the programs of this workspace and of the others below the first title, and at the right the menu for workspaces. In MShell the command <b>vcon</b> does the same: <b>vcon ash</b>, for instance. The workspace is closed when its shell ends.</p>
+<h2>Two or four screens in one</h2>
+<p><b>Several&hellip;</b> in the same dialog opens a workspace that has four screens, two above and two below, or with <b>None</b> in the second row only two side by side. You choose what each of them starts with. In the menu they are one entry, <b>Four screens</b>, with what runs in them below. <b>Close workspace</b> closes all of them.</p>
+<h2>Where they lie</h2>
+<p>All workspaces lie one below the other, in the order in which you made them. Like this, where the second has four screens:</p>
 <pre>1
 1 2
 3 4
 3</pre>
-<table><tr><td><kbd>Control Alternate</kbd> and an arrow key</td><td>One screen up, down, to the left or right on this map</td></tr>
-<tr><td><kbd>Control Alternate</kbd> 1 to 4</td><td>These screens, in a workspace that has several; else the workspace with that number</td></tr>
-<tr><td><kbd>Control Alternate Tab</kbd></td><td>The next workspace. One with several screens shows the one where you were last</td></tr></table>
-<p>On an STE the picture slides from one to the other. If you wish, the mouse goes along when you push on at the edge of the screen; it stays within the screens that belong together. <b>Close workspace</b> closes all screens that belong together. In MShell the command <b>vcon</b> opens a shell in a workspace of its own: <b>vcon ash</b>, for instance.</p>
+<table><tr><td>The gadget in the corner, or <kbd>Control Alternate Tab</kbd></td><td>The next workspace, and after the last one the first. One with several screens shows the one where you were last</td></tr>
+<tr><td><kbd>Control Alternate</kbd> and an arrow key</td><td>One screen up, down, to the left or right on this map</td></tr>
+<tr><td><kbd>Control Alternate</kbd> 1 to 4</td><td>These screens, in a workspace that has several; else the workspace with that number</td></tr></table>
+<p>On an STE the picture slides from one to the other. If you wish, the mouse goes along when you push on at the edge of the screen; it stays within the screens that belong together.</p>
+<p>SpriNTtoMac has the same workspaces, order and keys, and one thing more: there a long press on the gadget shows all of them, one behind the other.</p>
 <ul><li>Each can have a resolution of its own: medium for writing, low for a paint program.</li>
 <li>Fewer colours leave more memory: 640 &times; 200 with 2 colours, or 320 &times; 200 with 2 or 4, are possible on an ST with a colour monitor.</li>
 <li>Programs in the background go on working. The workspace in front gets more of the processor; how much says the panel <b>Screens</b>, <i>Shown first</i>.</li>
@@ -148,7 +163,7 @@
 <pre>E: C:\IMAGES\WORK.E2F
 F: C:\IMAGES\OLD.E2F RO</pre>
 <ul><li>Each line is a drive letter that is not in use, the image, and <code>RO</code> for reading only. Up to four images.</li>
-<li>On a machine without SpriNT <code>SPRINT\E2TOOL.TTP</code> makes, fills and checks such images.</li>
+<li>On a machine without SpriNT <code>SPRINT\E2TOOL.TTP</code>, from the package MShell, makes, fills and checks such images.</li>
 <li>Everything is written two seconds after the last change, ten at most. Then the machine can be switched off. After a crash the image is checked and repaired at the next start.</li>
 <li>Programs that only know short names see a short one, always the same.</li></ul>
 <p><code>RAMFS.XFS</code> in the same folder makes a RAM disk of 2 MB with long names, drive R.</p>
@@ -232,8 +247,8 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <li>The AES reports version 4.0. Say <code>shel_write(9, 1, 0, 0, 0)</code> if your program understands <code>AP_TERM</code>, or it is in the way when the user changes the resolution.</li>
 <li>Threads, waiting for several things at once, and priorities between programs that show something and programs that compute: <code>src/sprint.h</code> has the calls.</li>
 <li>With STREX, scripts can drive any program through the AES&rsquo;s port <code>AES.1</code>: <code>MENU File Open</code>, <code>TYPE</code>, <code>WINDOW n MOVE x y</code>.</li>
-<li>The folder <code>DEVELOP</code> has a guide for developers (<code>DEVELOP.PDF</code>), headers, examples, and texts about how it works inside.</li>
-<li><code>SPRINT\SPRTEST.TTP</code> checks more than fifty calls of the kernel.</li></ul>
+<li>The package <b>DEVELST.PRG</b> has headers, examples, and texts about how it works inside. The guide for developers is <code>DEVELOP.PDF</code> in <code>PDF10.ZIP</code>.</li>
+<li><code>SPRINT\SPRTEST.TTP</code>, in the same package, checks more than fifty calls of the kernel.</li></ul>
 <p>The sources are at github.com/FrankBRetro. README.TXT in the package has the address for each program.</p>
 
 <h1>14. Licence and thanks</h1>

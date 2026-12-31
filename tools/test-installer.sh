@@ -4,9 +4,10 @@
 #
 # test-installer.sh - try INSTALL.PRG in Hatari, on two drives of its own:
 #   drives/installer/C   somebody's usual system, as it was before
-#   drives/installer/D   the package as it is unpacked: D:\SPR10ST (or SPR10TT)
+#   drives/installer/D   the packages that unpack themselves: D:\SPR10ST.PRG (or SPR10TT) is the system, the others are
+#                        the extras, for afterwards.  Or D:\SPR10ST, all of it, with "folder"
 #
-#   tools/test-installer.sh [st|ste|falcon|tt] [alt MB] [fresh] [usual FOLDER] [make] [-- extra Hatari options]
+#   tools/test-installer.sh [st|ste|falcon|tt] [alt MB] [fresh] [usual FOLDER] [folder] [make] [-- extra Hatari options]
 #
 #   ste          STE, 4 MB, TOS 2.06, with the ST package (default); st: a plain ST
 #   falcon       Falcon, 14 MB, TOS 4.04, with the TT and Falcon package
@@ -16,12 +17,13 @@
 #   alt MB       so much alternative RAM: TT and Falcon.  0: none
 #   fresh        begin again: both drives as before the installation
 #   usual FOLDER as fresh, with a copy of that drive as C (one with MultiTOS, for example)
+#   folder       the package as a folder that is unpacked already, not the one that unpacks itself
 #   make         only make the drives, do not start Hatari
 #
-# The first time INSTALL.PRG starts by itself.  Once it has put SPRBOOT.PRG into AUTO, the
-# machine starts as a real one would.  The packages come from build/ (tools/mkdist.py st, tt);
+# The first time the package starts by itself, and then INSTALL.PRG.  Once it has put SPRBOOT.PRG into AUTO, the
+# machine starts as a real one would.  The packages come from build/ST and build/TT (tools/mkdist.py st, tt);
 # a newer one replaces the one on D, and C stays: that is how to test an update.  For an
-# update start D:\SPR10ST\INSTALL.PRG yourself, from the desktop.
+# update start D:\SPR10ST.PRG yourself, from the desktop.
 #
 # Hatari starts what is in AUTO in the order of the alphabet, not of the directory, so
 # there a MINT.PRG comes before SPRBOOT.PRG whatever the installer does.  With "usual"
@@ -34,7 +36,7 @@ top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 ROMS=${ROMS:-$HOME/bin/emulator/Atari/ROMS}
 die() { echo "test-installer.sh: $*" >&2; exit 1; }
 
-machine=ste fresh=0 usual= only=0 alt=
+machine=ste fresh=0 usual= only=0 alt= sfx=1
 while [ $# -gt 0 ]; do
     case $1 in
     st|ste|falcon|tt) machine=$1 ;;
@@ -42,6 +44,7 @@ while [ $# -gt 0 ]; do
     fresh)  fresh=1 ;;
     usual)  shift; usual=$1; fresh=1; [ -d "$usual" ] || die "no such folder: $usual" ;;
     make)   only=1 ;;
+    folder) sfx=0 ;;
     --)     shift; break ;;
     -h|--help|help) sed -n '/^#   tools/,/^# HATARI/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)      die "unknown option '$1' (try --help)" ;;
@@ -49,9 +52,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 case $machine in
-falcon) pack=SPR10TT; name=instfalc; alt=${alt:-0} ;;
-tt)     pack=SPR10TT; name=insttt; alt=${alt:-16} ;;
-*)      pack=SPR10ST; name=installer
+falcon) pack=SPR10TT; kind=TT; name=instfalc; alt=${alt:-0} ;;
+tt)     pack=SPR10TT; kind=TT; name=insttt; alt=${alt:-16} ;;
+*)      pack=SPR10ST; kind=ST; name=installer
         [ -z "$alt" ] || die "alt is for the TT and Falcon: Hatari has none for a 68000" ;;
 esac
 here=$top/drives/$name
@@ -75,7 +78,13 @@ if [ ! -d "$here/C" ]; then
     fi
 fi
 # the package, when there is a newer one
-if [ ! -f "$here/D/$pack/INSTALL.PRG" ] || [ "$top/build/$pack.ZIP" -nt "$here/D/.$pack" ]; then
+if [ $sfx = 1 ]; then
+    [ -f "$top/build/$kind/$pack.PRG" ] || die "no build/$kind/$pack.PRG: python3 tools/mkdist.py (st or tt), or use: folder"
+    if [ ! -f "$here/D/$pack.PRG" ] || [ "$top/build/$kind/$pack.PRG" -nt "$here/D/$pack.PRG" ]; then
+        echo "Copying the packages in build/$kind to drives/$name/D"
+        cp "$top/build/$kind"/*.PRG "$here/D/" || die "cannot copy the packages"
+    fi
+elif [ ! -f "$here/D/$pack/INSTALL.PRG" ] || [ "$top/build/$kind/ALL10$kind.ZIP" -nt "$here/D/.$pack" ]; then
     echo "Copying build/$pack to drives/$name/D"
     [ ! -d "$here/D/$pack" ] || rm -rf "$top/drives/${name:?}/D/$pack"
     cp -R "$top/build/$pack" "$here/D/" && touch "$here/D/.$pack" || die "cannot copy the package"
@@ -103,7 +112,11 @@ else
 fi
 [ -f "$rom" ] || die "no ROM image: $rom"
 if [ ! -f "$here/C/AUTO/SPRBOOT.PRG" ]; then
-    set -- --auto "D:\\$pack\\INSTALL.PRG" "$@"
+    if [ $sfx = 1 ]; then
+        set -- --auto "D:\\$pack.PRG" "$@"
+    else
+        set -- --auto "D:\\$pack\\INSTALL.PRG" "$@"
+    fi
 fi
 mkdir -p "$top/logs"
 exec "$HATARI" --tos "$rom" --harddrive "$here" --gemdos-drive C --fast-boot on \

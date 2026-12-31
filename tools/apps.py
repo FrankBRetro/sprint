@@ -29,7 +29,8 @@ NOT_YET = [     # not in a package: only on drives of our own
     ('Internet', 'MyBrowse', 'APPS/MYBROWSE/MYBROWSE.PRG'), ('Internet', 'FMail', 'APPS/FMAIL/FMAIL.PRG'), ('Internet', 'STJabber', 'APPS/STJABBER/STJABBER.PRG'),
 ]
 TYPES = [       # which documents open with which program; a type that somebody has already stays with that one
-    ('APPS/FVIEW/FVIEW.PRG', 'PDF PNG JPG GIF BMP IMG IFF LBM GEM NEO PI1 PI2 PI3 PC1 PC2 PC3 SPU SPC PCS MD TXT'),
+    # (not TXT: without a program for it the desktop shows a text in SprWin)
+    ('APPS/FVIEW/FVIEW.PRG', 'PDF PNG JPG GIF BMP IMG IFF LBM GEM NEO PI1 PI2 PI3 PC1 PC2 PC3 SPU SPC PCS MD'),
     ('APPS/EDWORD/EDWORD.PRG', 'RTF'), ('APPS/TEXT/TEXT.PRG', 'C H S REX INF CNF'), ('APPS/FSHEET/FSHEET.PRG', 'FSH CSV'), ('APPS/FCAL/FCAL.PRG', 'ICS'), ('APPS/FCONTACT/FCONTACT.PRG', 'VCF'),
     ('APPS/DEBASE/DEBASE.PRG', 'DEB'), ('APPS/FDRAW/FDRAW.PRG', 'FDR'), ('APPS/FFRACT/FFRACT.PRG', 'FFR'), ('APPS/QUICKRT/QUICKRT.PRG', 'QRT'), ('APPS/FSOUND/FSOUND.PRG', 'WAV'),
     ('APPS/FMUSE/FMUSE.PRG', 'MP3 MOD XM S3M IT SND M3U'), ('APPS/FTRACKER/FTRACKER.PRG', 'MOD XM S3M'), ('APPS/MIDI/MIDIPLAY.APP', 'MID'), ('APPS/FARCHIVE/FARCHIVE.PRG', 'ZIP LZH TGZ GZ TAR ARC ZOO LZX'),
