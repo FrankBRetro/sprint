@@ -372,7 +372,9 @@ static WORD draw_one(OBJECT *tree, WORD i, WORD x, WORD y)
         {
             if (h > w)
             {
-                if (!part(PT_TRACK, x, y, w, h, 0))
+                WORD more = (look == _looks[0]) ? 2 : 0;        /* BeOS: up to the arrows, without a gap */
+
+                if (!part(PT_TRACK, x, y - more, w, h + 2 * more, 0))
                     box(x, y, w, h, _look_pen[MARGIN]);
             }
             else

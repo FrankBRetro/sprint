@@ -139,6 +139,26 @@ static void slope(int x, int y, int w, int h, int down)
     fill(x, y + h - a, w, a, PEN(down ? A : B));
 }
 
+/* the knob of a slider and its arrows: square, and nowhere as dark as the track that they lie on */
+static void knob(int x, int y, int w, int h, int on)
+{
+    fill(x, y, w, h, PEN(DARK_));
+    fill(x + 1, y + 1, w - 2, h - 2, PEN(on ? B : FACE));
+    if (on)
+    {
+        return;
+    }
+    if (h > w)
+    {
+        fill(x + 2, y + 2, (w - 4) / 2, h - 4, PEN(A));
+    }
+    else
+    {
+        fill(x + 2, y + 2, w - 4, (h - 4) / 2, PEN(A));
+    }
+    frame(x + 1, y + 1, w - 2, h - 2, PEN(LIGHT_), PEN(B));
+}
+
 static int haiku(int part, int x, int y, int w, int h, int state)
 {
     int on = state & PS_ON;
@@ -152,9 +172,7 @@ static int haiku(int part, int x, int y, int w, int h, int state)
             {
                 rounded(x - 2, y - 2, w + 4, h + 4, 0, PEN(DARK_), PEN(B));
             }
-        case PT_KNOB:
         case PT_TOOL:
-        case PT_THUMB:
             if (part == PT_TOOL && !on)         /* the bar behind it is there already */
             {
                 return 1;
@@ -162,6 +180,10 @@ static int haiku(int part, int x, int y, int w, int h, int state)
             rounded(x, y, w, h, 0, state & PS_OFF ? PEN(B) : PEN(DARK_), PEN(FACE));
             slope(x + 1, y + 1, w - 2, h - 2, on);
             fill(x + 2, y + 1, w - 4, 1, on ? PEN(DARK_) : PEN(LIGHT_));
+            return 1;
+        case PT_KNOB:
+        case PT_THUMB:
+            knob(x, y, w, h, on);
             return 1;
         case PT_FIELD:
             fill(x, y, w, h, app_paper);
