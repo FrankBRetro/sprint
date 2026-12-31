@@ -217,7 +217,7 @@ LANG = {'DE': ('GERMAN', 'German'), 'FR': ('FRENCH', 'French'), 'ES': ('SPANISH'
 SHELL = ('MSHELL.PRG', 'MSHELL.RSC', 'MSTERM.RSC', 'MSH.TTP', 'ASH.TTP', 'MSH.RC', 'LICENSE', 'README.TXT') + tuple('BIN/%s.TTP' % x for x in 'LS CP MV RM CAT MKDIR LESS'.split())
 NAMES = {'FARCHIVE': 'FARCH', 'FCONTACT': 'FCONT'}              # with ST or TT behind it: eight letters
 TITLES = {'EDWORD': 'EdWord', 'FARCHIVE': 'FArchive', 'FBENCH': 'Fbench', 'FCAL': 'FCal', 'FCAP': 'FCap', 'FCONTACT': 'FContact', 'FDIFF': 'FDiff', 'FDRAW': 'FDraw', 'FFRACT': 'FFract', 'FSHEET': 'FSheet',
-          'FSOUND': 'FSound', 'FVIEW': 'FView', 'MSHELL': 'MShell: all of it', 'STOPUS': 'STopus', 'YCOPY': 'YCopy', 'SPIDE': 'SpIDE', 'SPECS': 'SPECS', 'GEORGE': 'GEORGE'}
+          'FSOUND': 'FSound', 'FVIEW': 'FView', 'MSHELL': 'MShell: VMS, CP/M, DOS, manuals', 'STOPUS': 'STopus', 'YCOPY': 'YCopy', 'SPIDE': 'SpIDE', 'SPECS': 'SPECS', 'GEORGE': 'GEORGE'}
 def package(f):                         # its file (without .PRG), and what it is called
     a = f.split('/'); m = re.match(r'APPS/EDWORD/LANG/(\w\w)/', f) or re.match(r'APPS/EDWORD/EDWORD(\w\w)\.\w+$', f) or re.match(r'APPS/\w+/\w+?(DE|FR|ES|IT|CS|CZ)\.RSC$', f)
     if m and m.group(1) in LANG: return LANG[m.group(1)][0], LANG[m.group(1)][1] + ' for the programs'
@@ -225,6 +225,9 @@ def package(f):                         # its file (without .PRG), and what it i
     if a[-1] == 'RTPLAY.PRG': return 'RTPLAY' + X, 'RTPlay: MOD files'
     if a[0] == 'DEMOS': return 'DEMOS' + X, 'Demos'
     if f == 'SPRINT/E2TOOL.TTP': return 'MSHELL' + X, TITLES['MSHELL']
+    # MShell: the shells with the commands of VMS, CP/M and DOS; those of Unix and of the Amiga, which are most of it, by themselves
+    if f.startswith('APPS/MSHELL/BIN/') and '/'.join(a[2:]) not in SHELL: return 'UNIX' + X, 'MShell: the Unix commands'
+    if f.startswith('APPS/MSHELL/C/'): return 'AMIGA' + X, 'MShell: the Amiga commands'
     if a[0] == 'APPS' and a[1] not in ('XGDOS', 'TASKMAN', 'TEXT') and not (a[1] == 'MSHELL' and '/'.join(a[2:]) in SHELL): return NAMES.get(a[1], a[1]) + X, TITLES.get(a[1], a[1].capitalize())
     return 'SPR10' + X, 'SpriNT 1.0 for the ' + X
 def sums(b):
