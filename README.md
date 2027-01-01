@@ -151,6 +151,23 @@ process 1.
 Only for the Mac: [SpriNTtoMac](https://github.com/FrankBRetro/SpriNTtoMac), and with it [A-UAE](https://github.com/FrankBRetro/a-uae) and
 [FMUSE](https://github.com/FrankBRetro/fmuse).
 
+## Does it damage a disk?
+
+`make disktests`, then `tools/disk-tests.py`: several programs at once create, overwrite, rename and delete files on a disk
+image in Hatari, some are killed while they write, and one partition is filled. Afterwards the script reads the image itself,
+every byte of it. `tools/disk-tests.py self` damages images in 16 ways to see whether that is noticed.
+
+## The clock
+
+An ST or STE without a clock chip keeps the time in the keyboard, and TOS cannot write a year after 1999 there. SpriNT
+does it right (`src/clock.c`), and it takes the time from an UltraSatan's clock if there is one and sets that too.
+`boot/satclock.prg` does the same for plain TOS: see `boot/satclock.txt`. `acc/clock.c` is its page in the control panel,
+SpriNT's or Atari's.
+
+## Screen blanker
+
+`boot/blanker.prg` in the AUTO folder, and its page in the control panel, `acc/blanker.c`: for the ST and STE.
+
 ## Testing in Hatari
 
 The installer: `tools/test-installer.sh` makes two drives in `drives/installer`, C as a

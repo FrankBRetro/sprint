@@ -1,0 +1,25 @@
+SATCLOCK - the right date on an ST or STE, and UltraSatan's clock
+
+TOS cannot keep a year after 1999 in the keyboard's clock: every such
+date comes back as 2028. SpriNT puts that right by itself. For your usual
+system there is SATCLOCK.PRG.
+
+SATCLOCK.PRG goes into the AUTO folder. At the start it takes the time from
+the UltraSatan or, without one, from the keyboard. It then stays in memory
+(7 KB): the year is right, and whoever sets the clock, a control panel for
+example, sets the UltraSatan too. Put it in after SPRBOOT.PRG. Other
+programs that read UltraSatan's clock are not needed any more.
+
+SATCLOCK.TOS is the same program. Start it from the desktop: it shows the
+clocks and sets them all. Return alone leaves date or time as it is.
+
+CLOCK.CPX has the program in it: in the control panel, SpriNT's or Atari's, a
+tick puts it into the AUTO folder, and there you set the clocks as well.
+
+In SpriNT, set the clock in the control panel. SpriNT sets the UltraSatan
+with it.
+
+An UltraSatan keeps its time only with a battery in it. Machines with a
+clock chip (Mega ST, Mega STE, TT, Falcon) are left alone.
+
+GPL v2 or later. UltraSatan's commands are as in EmuTOS. Thank you!

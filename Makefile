@@ -45,6 +45,7 @@ accs:
 src/%.o: src/%.S src/asm.h
 	$(CC) $(KCFLAGS) -c $< -o $@
 
+src/clock.o: src/usclock.h
 src/%.o: src/%.c src/sprint.h src/types.h src/mintfs.h
 	$(CC) $(KCFLAGS) -c $< -o $@
 
@@ -138,6 +139,8 @@ dist: all
 	cp acc/motion.cpx dist/CPX/MOTION.CPX
 	cp acc/programs.cpx dist/CPX/PROGRAMS.CPX
 	cp acc/themes.cpx dist/CPX/THEMES.CPX
+	cp acc/clock.cpx dist/CPX/CLOCK.CPX
+	cp acc/blanker.cpx dist/CPX/BLANKER.CPX
 
 clean:
 	$(MAKE) -C acc clean
@@ -146,4 +149,11 @@ clean:
 	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg tests/uptest.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
-.PHONY: all accs dist installer clean
+# for tools/disk-tests.py: a disk driver that knows only its images, and the program that works on them
+disktests: tests/acsidrv.prg tests/disktest.prg src/sprint.prg ext2/ext2.xfs
+tests/acsidrv.prg: tests/acsidrv.c src/usclock.h
+	$(CC) -m68000 -Os -Wall -Wno-unused-function -fomit-frame-pointer -fno-strict-aliasing -nostdlib -nostartfiles -ffreestanding -s -o $@ tests/acsidrv.c -lgcc
+tests/disktest.prg: tests/disktest.c
+	$(CC) $(UCFLAGS) -fno-strict-aliasing -s -o $@ tests/disktest.c
+
+.PHONY: disktests all accs dist installer clean

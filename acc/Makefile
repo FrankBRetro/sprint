@@ -7,7 +7,7 @@ CFLAGS  := -mshort -m68000 -O2 -fomit-frame-pointer -ffreestanding -fno-builtin 
            -fno-tree-loop-distribute-patterns -fno-strict-aliasing -ffixed-d2 -ffixed-a2 -Wall
 LINK     = $(CC) $(CFLAGS) -nostdlib -nostartfiles
 
-CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx programs.cpx themes.cpx
+CPX      = general.cpx sound.cpx serial.cpx window.cpx sprint.cpx screens.cpx motion.cpx programs.cpx themes.cpx clock.cpx blanker.cpx
 
 all: alert.acc launch.acc maclaunch.acc sprpanel.acc macpanel.acc procbar.acc pulse.app gpupulse.app $(CPX)
 
@@ -71,6 +71,16 @@ programs.cpx: SAVESIZE = 4
 programs.cpx: CPXHEAD = SPRO Programs "Programs"
 themes.cpx: SAVESIZE = 10
 themes.cpx: CPXHEAD = STHM Themes "Themes"
+blanker.cpx: SAVESIZE = 6
+blanker.cpx: CPXHEAD = SBLK Blanker "Screen Blanker"
+blanker.cpx: ../boot/blanker.h ../boot/blanker.prg
+../boot/blanker.prg: ../boot/blanker.c ../boot/blanker.h
+	$(MAKE) -C ../boot CC=$(CC) blanker.prg
+clock.cpx: SAVESIZE = 2
+clock.cpx: CPXHEAD = SCLK Clock "Clock"
+clock.cpx: ../src/usclock.h ../boot/satclock.prg
+../boot/satclock.prg: ../boot/satclock.c ../src/usclock.h
+	$(MAKE) -C ../boot CC=$(CC) satclock.prg
 
 %.cpx: %.c %.txt $(CPXDEP)
 	$(LINK) -DSAVESIZE=$(SAVESIZE) -o $*.prg $(CPXSRC) $*.c -lgcc
