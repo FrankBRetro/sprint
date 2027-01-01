@@ -56,49 +56,119 @@ static OBJECT dia[] =
 	{ 3, -1, -1, G_BOX, OF_NONE, OS_NORMAL, { 0x00001171L }, 0, 0, 0, 1 },
 	{ 0, -1, -1, G_STRING, OF_LASTOB, OS_NORMAL, { 0 }, 2, 6, 34, 1 }
 };
-static short dx, dy, dw, dh;
+static short win = -1, stop;            /* stop: Esc, the close box, or the system ends */
+
+/* an ordinary window: other programs, and the menus, can be used meanwhile */
+static void redraw(short from, short gx, short gy, short gw, short gh)
+{
+	GRECT r, all = { gx, gy, gw, gh };
+
+	if (win < 0)
+		return;
+	wind_update(BEG_UPDATE);
+	graf_mouse(M_OFF, NULL);
+	wind_get(win, WF_FIRSTXYWH, &r.g_x, &r.g_y, &r.g_w, &r.g_h);
+	while (r.g_w && r.g_h)
+	{
+		if (rc_intersect(&all, &r))
+			objc_draw(dia, from, 8, r.g_x, r.g_y, r.g_w, r.g_h);
+		wind_get(win, WF_NEXTXYWH, &r.g_x, &r.g_y, &r.g_w, &r.g_h);
+	}
+	graf_mouse(M_ON, NULL);
+	wind_update(END_UPDATE);
+}
+
+static void redraw_object(short i)
+{
+	short x, y;
+
+	objc_offset(dia, i, &x, &y);
+	redraw(D_BOX, x, y, dia[i].ob_width, dia[i].ob_height);
+}
 
 static void show(void)
 {
-	short i;
+	static const short kind = NAME | MOVER | CLOSER;
+	short i, x, y, w, h, d;
 
 	dia[D_TITLE].ob_spec.free_string = title;
 	dia[D_NAME].ob_spec.free_string = what;
 	dia[D_HINT].ob_spec.free_string = "Esc: stop";
 	for (i = 0; i < 6; i++)
 		rsrc_obfix(dia, i);
-	form_center(dia, &dx, &dy, &dw, &dh);
-	form_dial(FMD_START, 0, 0, 0, 0, dx, dy, dw, dh);
-	objc_draw(dia, D_BOX, 8, dx, dy, dw, dh);
+	dia[D_BOX].ob_state = OS_NORMAL;
+	form_center(dia, &d, &d, &d, &d);
+	wind_calc(WC_BORDER, kind, dia[D_BOX].ob_x, dia[D_BOX].ob_y, dia[D_BOX].ob_width, dia[D_BOX].ob_height, &x, &y, &w, &h);
+	win = wind_create(kind, x, y, w, h);
+	if (win < 0)                            /* then without one */
+		return;
+	wind_set_str(win, WF_NAME, title);
+	wind_open(win, x, y, w, h);
 }
 
 static void hide(void)
 {
-	form_dial(FMD_FINISH, 0, 0, 0, 0, dx, dy, dw, dh);
+	if (win < 0)
+		return;
+	wind_close(win);
+	wind_delete(win);
+	win = -1;
+}
+
+/* what has happened meanwhile, without waiting */
+static void events(void)
+{
+	short msg[8], d, key, ev, x, y, w, h;
+
+	do
+	{
+		ev = evnt_multi(MU_KEYBD | MU_MESAG | MU_TIMER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, msg, 0, &d, &d, &d, &d, &key, &d);
+		if ((ev & MU_KEYBD) && (key & 0xff) == 27)
+			stop = 1;
+		if (!(ev & MU_MESAG))
+			continue;
+		if (msg[0] == AP_TERM)
+			stop = 1;
+		else if (msg[3] != win)
+			continue;
+		else if (msg[0] == WM_REDRAW)
+			redraw(D_BOX, msg[4], msg[5], msg[6], msg[7]);
+		else if (msg[0] == WM_TOPPED)
+			wind_set(win, WF_TOP, 0, 0, 0, 0);
+		else if (msg[0] == WM_CLOSED)
+			stop = 1;
+		else if (msg[0] == WM_MOVED)
+		{
+			wind_set(win, WF_CURRXYWH, msg[4], msg[5], msg[6], msg[7]);
+			wind_get(win, WF_WORKXYWH, &x, &y, &w, &h);
+			dia[D_BOX].ob_x = x;
+			dia[D_BOX].ob_y = y;
+		}
+	}
+	while (ev & (MU_KEYBD | MU_MESAG));
 }
 
 static void progress(void)
 {
-	short w = (short)((written >> 8) * dia[D_FRAME].ob_width / ((all >> 8) + 1)), x, y;
+	short w = (short)((written >> 8) * dia[D_FRAME].ob_width / ((all >> 8) + 1));
 
+	events();
 	if (w - dia[D_BAR].ob_width < 2)
 		return;
 	dia[D_BAR].ob_width = w;
-	objc_offset(dia, D_BAR, &x, &y);
-	objc_draw(dia, D_BAR, 0, x, y, w, dia[D_BAR].ob_height);
+	redraw_object(D_BAR);
 }
 
-/* the name of the file that comes next.  FALSE: Esc */
+/* the name of the file that comes next.  FALSE: stop */
 static short next_name(const char *name)
 {
-	short x, y, n = (short)strlen(name), d, key, ev;
+	short n = (short)strlen(name);
 
 	memset(what, ' ', sizeof(what) - 1);
 	memcpy(what, n > 34 ? name + n - 34 : name, n > 34 ? 34 : n);
-	objc_offset(dia, D_NAME, &x, &y);
-	objc_draw(dia, D_BOX, 1, x, y, dia[D_NAME].ob_width, dia[D_NAME].ob_height);
-	ev = evnt_multi(MU_KEYBD | MU_TIMER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, 0, &d, &d, &d, &d, &key, &d);
-	return !((ev & MU_KEYBD) && (key & 0xff) == 27);
+	redraw_object(D_NAME);
+	events();
+	return !stop;
 }
 
 /* ---- in and out ---- */
@@ -155,7 +225,7 @@ static void give(uint8_t *p, long n)
 	if (n > 0 && !broken && Fwrite(out, n, p) != n)
 		broken = 1;
 	written += n;
-	if (written - shown > 100000)
+	if (written - shown > 40000)
 	{
 		shown = written;
 		progress();
@@ -929,15 +999,15 @@ int main(void)
 		}
 		else if (where())
 		{
-			wind_update(BEG_UPDATE);
 			show();
-			graf_mouse(BUSYBEE, NULL);
+			events();
+			if (_AESnumapps == 1)              /* with others, the pointer is theirs as well */
+				graf_mouse(BUSYBEE, NULL);
 			ok = unpack();
 			if (ok == 1 && !*folder && !programs())
 				ok = 0;
 			graf_mouse(ARROW, NULL);
 			hide();
-			wind_update(END_UPDATE);
 			if (ok == 0)
 				form_alert(1, broken == 1 ? "[3][The disk is full, or it cannot|be written to.][Cancel]"
 				                          : "[3][This package is damaged:|please copy it again.][Cancel]");
