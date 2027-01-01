@@ -38,10 +38,10 @@ The new code was written with an AI model, Anthropic's Claude, directed and test
 * **Still to come:** memory protection for the 68030 (`MEMPROT=`); the plan is in
   `doc/MEMORY-PROTECTION.txt`.
 
-Tested on 27 December 2026 in Hatari as an ST and STE (68000, 4 MB), TT and
-Falcon (68030), with the AES and desktop from
-[fAES](https://github.com/FrankBRetro/fAES): `SPRTEST` passes on all four, and so
-do the AES's own tests on the STE and Falcon.  Not yet tested on real hardware.
+Tested on 1 January 2027 on a real STE (4 MB, TOS 1.62, UltraSatan), and in Hatari as an
+ST and STE (68000, 4 MB), TT and Falcon (68030), with the AES and desktop from
+[fAES](https://github.com/FrankBRetro/fAES).  A real ST, Mega STE, TT and Falcon have not been
+tried yet: reports are welcome.
 
 This is the kernel for Atari's machines.  SpriNTtoMac has one of its own, for
 several processors, in its folder `kernel/`.
