@@ -117,12 +117,13 @@ SPACES_:
   end
   /* with a program that has colours of its own: that was a fault once */
   if exists(path_('MSHELL\MSHELL.PRG')) then do
-    call next 'MShell with the colours of VSH'
+    kind = word('ASH VSH', 1 + exists(path_('MSHELL\VSH.TTP')))
+    call next 'MShell with the colours of' kind
     sh = start('MSHELL\MSHELL.PRG'); shi = id
     if sh > 0 & port('MSHELL.1') then do
-      address 'MSHELL.1' 'NEWTAB SHELL VSH'; r_ = rc
+      address 'MSHELL.1' 'NEWTAB SHELL' kind; r_ = rc
       address 'AES.1'
-      if r_ ~= 0 then call skip 'VSH'
+      if r_ ~= 0 then call skip kind
       else do
         call settle
         own = colours()
@@ -179,6 +180,7 @@ CLOSING_:
 DESK_:
   'WORKSPACE' home
   if ~port('DESK.1') then do; call check 0, 'the desktop answers'; return; end
+  address 'DESK.1' 'CLOSE ALL'; address 'AES.1'; call settle       /* those that were open, too */
   before = lines(windows())
   do k = 1 to 3
     f_ = word(root'\ 'root'\APPS\ C:\', k)
