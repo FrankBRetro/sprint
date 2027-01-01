@@ -15,7 +15,7 @@
 <tr><td>TT</td><td>TOS 3.06</td></tr>
 <tr><td>Falcon</td><td>4 MB, better 14; TOS 4.04</td></tr></table>
 <p>And a hard disk, or something that behaves like one. On a machine with 4 MB about 3.2 MB are left for programs with the system alone, and 2 MB with everything in the package: XGDOS, the accessories and the launcher.</p>
-<div class="note">Version 1.0 has been tested in emulators: Hatari as an ST, STE, TT and Falcon. If you try it on the real thing, keep a way to start without it.</div>
+<div class="note">Version 1.0 has been tested on a real STE with 4 MB and an UltraSatan, and in Hatari as an ST, STE, TT and Falcon. Keep a way to start without it, above all on a real TT or Falcon.</div>
 
 <h1>2. Installing</h1>
 <h2>With the installer</h2>
@@ -156,7 +156,9 @@
 <tr><td>Serial Ports</td><td>Speed, parity, bits, stop bits and flow control, for each port that the machine has.</td></tr>
 <tr><td>Sound</td><td>Volume, balance, bass and treble of the STE and TT; levels, input and speaker of the Falcon.</td></tr>
 <tr><td>SpriNT</td><td>The time slice, whether system calls can be interrupted, and what goes into the log file.</td></tr>
-<tr><td>Window Colours</td><td>The colours of the parts of windows.</td></tr></table>
+<tr><td>Window Colours</td><td>The colours of the parts of windows.</td></tr>
+<tr><td>Clock (ST, STE)</td><td>Date and time, and the clock of an UltraSatan. A tick puts SATCLOCK.PRG into the AUTO folder: with it your usual TOS has the right year after 1999, too.</td></tr>
+<tr><td>Blanker (ST, STE)</td><td>A dark screen when nobody touches the keyboard or the mouse for some minutes. A tick puts BLANKER.PRG into the AUTO folder; it works from the next start on.</td></tr></table>
 <p><b>Save</b> keeps the settings for the next start, <b>OK</b> uses them now, <b>Cancel</b> puts back what was. Click on the time or the date to set it. Extensions made for XControl work too: put them into <code>\CPX</code> and choose <b>Options &gt; Reload CPXs</b>. One with the ending <code>.CPZ</code> is left out.</p>
 
 <h1>8. Long file names</h1>
@@ -240,6 +242,8 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <tr><td>A program does nothing any more</td><td>End it with TaskMan, or with <code>killall</code> in MShell.</td></tr>
 <tr><td>It does not start any more</td><td>Start from a floppy disk. With TOS 2.06 and later you can also hold <b>Control</b> while the machine starts: then nothing in AUTO runs. Then rename <code>AUTO\SPRINT.PRG</code>.</td></tr>
 <tr><td>Something goes wrong now and then</td><td>Set <code>PREEMPT_KERNEL=NO</code> and see whether it still does.</td></tr>
+<tr><td>A hard disk partition on a Falcon is nearly full</td><td>Leave some room on it. When a partition gets completely full, TOS 4.0 can use a cluster behind its end; it does that without SpriNT, too.</td></tr>
+<tr><td>In the emulator Hatari, white turns to magenta</td><td>That happens when Hatari is set to an ST with a colour monitor. Choose the STE as the machine there.</td></tr>
 <tr><td>You want to know more</td><td>Set <code>DEBUG_FILE</code> and <code>DEBUG_LEVEL=2</code>, and read the file.</td></tr></table>
 <div class="note">There is no memory protection in version 1.0: a program with a bad error can still damage others, as on any ST. For the TT and Falcon it is planned for the next version.</div>
 
@@ -254,7 +258,7 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 
 <h1>14. Licence and thanks</h1>
 <p>SpriNT is free software. You may use, copy, change and pass it on under the terms of the GNU General Public License, version 2 or, at your option, any later version. It comes without any warranty. The file <code>COPYING</code> has the whole text.</p>
-<p>The AES and the desktop are based on EmuTOS, by the EmuTOS development team, which is based on GEM by Digital Research, Caldera and Lineo. SpriNT is not made from the sources of MiNT, but would not exist without Eric Smith&rsquo;s idea. Testing was only possible with Hatari.</p>
+<p>The AES and the desktop are based on EmuTOS, by the EmuTOS development team, which is based on GEM by Digital Research, Caldera and Lineo. SpriNT is not made from the sources of MiNT, but would not exist without Eric Smith&rsquo;s idea. Most of the testing was done with Hatari.</p>
 <p>SpriNT is a separate project. The people named here did not make or approve it and are not to blame for its faults: please report problems at <code>github.com/FrankBRetro/sprint</code> and not to them. The new code was written with an AI model, Anthropic&rsquo;s Claude, directed and tested by Francis C Bullen.</p>
 <p>Atari, ST, TT and Falcon are names of their owners, who have nothing to do with this program.</p>
 </body></html>

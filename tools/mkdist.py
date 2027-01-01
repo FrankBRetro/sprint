@@ -26,6 +26,7 @@ NOT = ('*.LOG', '*.HIS', '*.INF', '*.TMP', '.*', 'output.txt', '*.BAK', '*030*.*
 if MAC:                                 # it has the ones for a 68030 beside the others, and SpIDE's versions
     NOT = tuple(x for x in NOT if x not in ('*030*.*', 'CPUS.TXT', 'SPIDEMAC.PRG')) + ('EXPORTS', 'TUNEZ', 'MUSIC', 'SRC', '*.ST', '*.MSA', '*.$$$', '*.KEY', '*.MOD', '*.XM', '*.S3M', '*.IT', '*.M3U', '*.MP3', '*.SNDH')
 else: NOT += ('STAPLEY', 'EXT2.CNF')    # Staple-y's tour and its disk with long names: not before version 2
+if TT or MAC: NOT += ('CLOCK.CPX', 'BLANKER.CPX')       # for the ST and STE: the others have a clock chip, and the blanker is not made for them
 FILES = {
     '': ['EMUDESK.PRG', 'SPRPANEL.ACC', 'ALERT.ACC', 'LAUNCH.ACC', 'LAUNCH.ICN', 'ASSIGN.SYS'],
     'AUTO': ['SPRINT.PRG', 'XGDOS.PRG'], 'GEM': ['GEMAES.SYS', 'TYNDRUM.PIC'], 'GEMSYS': ['*'], 'DRIVERS': ['*'], 'CPX': ['*.CPX'], 'DEMOS': ['*'],
