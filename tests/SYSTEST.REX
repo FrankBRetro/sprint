@@ -275,11 +275,14 @@ work_shell:
   call check contents(work'\B.TXT') = 'one two three', '  and the right one'
   call type i_, 'ls "'work'" | cat > "'work'\C.TXT"'
   call check wait_file(work'\C.TXT') & pos('B.TXT', upper(contents(work'\C.TXT'))) > 0, '  two programs with a pipe'
+  tab_ = ''
   do k = 1 to 4
     kind = word('ASH VSH DOS CPM', k)
     call next 'MShell:' kind
     if ~exists(path_('MSHELL\'kind'.TTP')) then do; call skip kind; iterate; end
+    if tab_ ~= '' then do; address 'MSHELL.1' 'CLOSE' tab_; tab_ = ''; call delay 50; end      /* one at a time, for the memory */
     address 'MSHELL.1' 'NEWTAB SHELL' kind; r_ = rc
+    if r_ = 0 then tab_ = result
     if r_ ~= 0 then do; address 'AES.1'; call skip kind; iterate; end
     call delay 150
     address 'MSHELL.1' 'TABS'; l_ = result; address 'AES.1'
