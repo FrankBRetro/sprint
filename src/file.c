@@ -1763,6 +1763,16 @@ static long synth_next(uchar *dta)
     return ENMFIL;
 }
 
+/* Windows and the Mac keep long names on a FAT disk in directory entries of
+ * their own.  Atari's ROMs take them for files: "A..", with sizes that are
+ * none (EmuTOS does not).  This goes on to the next real one. */
+static long no_lfn(long r, const uchar *dta)
+{
+    while (r == 0 && (dta[21] & 0x3f) == 0x0f)
+        r = rom_dos("w", 0x4f);
+    return r;
+}
+
 static long sfirst_into(const char *spec, short attr, uchar *dta)
 {
     char abs[PATH_MAX];
@@ -1810,7 +1820,7 @@ static long sfirst_into(const char *spec, short attr, uchar *dta)
         r = xfs_sfirst(abs, attr, dta);
     } else {
         kbase->p_dta = (char *)dta;
-        r = rom_dos("wlw", 0x4e, abs, attr);
+        r = no_lfn(rom_dos("wlw", 0x4e, abs, attr), dta);
     }
     kunlock();
     return r;
@@ -1829,7 +1839,7 @@ static long snext_into(uchar *dta)
     }
     klock();
     kbase->p_dta = (char *)dta;
-    r = rom_dos("w", 0x4f);
+    r = no_lfn(rom_dos("w", 0x4f), dta);
     kunlock();
     return r;
 }
