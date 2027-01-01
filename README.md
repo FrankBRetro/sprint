@@ -17,7 +17,8 @@ Public License, version 2 or (at your option) any later version — see
 `COPYING`. Every source file carries the GPL notice.
 
 The AES and the desktop that come with it in the packages are from [fAES](https://github.com/FrankBRetro/fAES),
-which is based on EmuTOS by the EmuTOS development team. The kernel is not made from MiNT's sources, but follows what
+which is based on EmuTOS by the EmuTOS development team. EmuTOS in turn is based on GEM by the original team at
+Digital Research, whose sources Caldera and Lineo made free. Thank you all! The kernel is not made from MiNT's sources, but follows what
 Eric Smith's MiNT does. These are separate projects, whose people did not make or approve SpriNT: please report
 problems at https://github.com/FrankBRetro/sprint/issues and not to them.
 
