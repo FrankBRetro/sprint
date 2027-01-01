@@ -5,6 +5,7 @@ type c
 forms 2
 kind form
 multitask 1
+with keyboard
 file "MAIN.FRM"
 file "AUTOS.FRM"
 file "MAIN.C"

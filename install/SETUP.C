@@ -663,6 +663,68 @@ static const char *autofolder(SETUP *s)
     return e;
 }
 
+/*
+ * The desktop's menu, EMUDESK.INF, names XGDOS's settings, and that program only comes with XGDOS.  Without it those
+ * lines go; and when it comes later, to an installation whose settings stay, they come from the package.
+ */
+static const char *menu(SETUP *s, int had)
+{
+    static const char ours[] = "\\APPS\\XGDOS\\";
+    char a[140], *t, *from = NULL, *p, *q, *z, *u;
+    const char *e = NULL;
+    long n, m = 0;
+    int is, any = 0;
+
+    sprintf(a, "%s\\APPS\\XGDOS\\XGDOSCFG.PRG", s->to);
+    is = there(a) == 1;
+    sprintf(a, "%s\\EMUDESK.INF", s->to);
+    if ((is && had) || !(t = load(a, &n)))
+        return NULL;
+    for (p = q = t; *p; p = z)
+    {
+        z = strchr(p, '\n');
+        z = z ? z + 1 : p + strlen(p);
+        u = strstr(p, ours);
+        if (u && u < z)
+        {
+            any = 1;
+            if (!is)
+                continue;
+        }
+        memmove(q, p, z - p);
+        q += z - p;
+    }
+    n = q - t;
+    if (!is && any)
+        e = save(a, t, n);
+    else if (is && !any)
+    {
+        sprintf(a, "%s\\EMUDESK.INF", s->from);
+        if ((from = load(a, &m)) != NULL && (u = malloc(n + m + 1)) != NULL)
+        {
+            memcpy(u, t, n);
+            for (p = from; *p; p = z)
+            {
+                z = strchr(p, '\n');
+                z = z ? z + 1 : p + strlen(p);
+                q = strstr(p, ours);
+                if (q && q < z)
+                {
+                    memcpy(u + n, p, z - p);
+                    n += z - p;
+                }
+            }
+            sprintf(a, "%s\\EMUDESK.INF", s->to);
+            if (!(e = save(a, u, n)))
+                e = relocate(a, s->to);
+            free(u);
+        }
+    }
+    free(from);
+    free(t);
+    return e;
+}
+
 /* ---- all of it ---- */
 
 /* a file that is not wanted now gets another name, or its own again */
@@ -747,7 +809,8 @@ const char *setup_check(SETUP *s)
 const char *setup_run(SETUP *s)
 {
     const char *e;
-    int here;
+    char p[90];
+    int here, had;
 
     s->letter = 0;
     s->backup[0] = 0;
@@ -756,6 +819,8 @@ const char *setup_run(SETUP *s)
     if ((e = setup_check(s)) != NULL)
         return e;
     here = same(s->from, s->to);
+    sprintf(p, "%s\\APPS\\XGDOS\\XGDOSCFG.PRG", s->to);
+    had = there(p) == 1;
     total = 0;
     if (!here)
         tree(s, "", COUNT);
@@ -772,6 +837,8 @@ const char *setup_run(SETUP *s)
         aside(s, "SPRINT\\RAMFS.XFS", "SPRINT\\RAMFS.OFF", !s->ramdisk);
         e = own_autos(s);
     }
+    if (!e)
+        e = menu(s, had);
     if (!e && s->xgdos)
         e = assign(s);
     if (!e)

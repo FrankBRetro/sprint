@@ -35,7 +35,7 @@ KC      := clock main proc sched lock exec signal mem kmalloc file pipe con \
 KOBJS   := $(addprefix src/,$(addsuffix .o,$(KASM) fpu)) \
            $(addprefix src/,$(addsuffix .o,$(KC)))
 
-all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp \
+all: src/sprint.prg sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg tests/uptest.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp \
      ext2/ext2.xfs accs
 
 # ALERT.ACC, the control panel and its extensions
@@ -84,6 +84,11 @@ tests/thrtest.tos: tests/thrtest.c $(THREADS) include/sprthrd.h
 
 tests/thraes.prg: tests/thraes.c $(THREADS) include/sprthrd.h
 	$(CC) -m68000 -O2 -Wall -s -o $@ tests/thraes.c $(THREADS)
+
+# for tools/installer-tests.py
+tests/uptest.prg: tests/uptest.c
+	$(CC) $(UCFLAGS) -o $@ tests/uptest.c -lgem
+	$(STRIP) $@
 
 tests/sprtest.ttp: tests/sprtest.c
 	$(CC) $(UCFLAGS) -o $@ tests/sprtest.c
@@ -138,7 +143,7 @@ clean:
 	$(MAKE) -C acc clean
 	$(MAKE) -C boot clean
 	$(MAKE) -C install clean
-	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
+	rm -f src/*.o src/sprint.prg sprwin/*.o sprwin/sprwin.prg tests/sprtest.ttp tests/vectest.tos tests/thrtest.tos tests/thraes.prg tests/uptest.prg fullscr/fullscr.prg demos/lines.prg demos/passball.app xfs/ramfs.xfs ext2/e2tool.ttp ext2/ext2.xfs
 	rm -rf dist
 
 .PHONY: all accs dist installer clean

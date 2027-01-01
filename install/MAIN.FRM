@@ -5,7 +5,7 @@ label l1 56 8 240 16 "SpriNT gets its own folder."
 label l2 56 26 240 16 "Your system stays as it is."
 label l3 8 58 56 16 "Folder:"
 edit folder 72 58 168 16 "" max=40 change=folder_change
-button pick 260 56 32 20 "..." click=pick_click
+button pick 260 54 32 20 "..." click=pick_click
 label room 8 82 288 16 ""
 check image 8 106 184 16 "Disk for long names:" click=folder_change
 spin megs 208 104 56 18 "2 200 1" change=folder_change

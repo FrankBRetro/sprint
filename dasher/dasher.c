@@ -19,7 +19,7 @@
  * process and thread, in ticks of 5 ms; and from U:\KERN.  Only what has changed is drawn; the
  * graphs move by a blit, too.
  *
- * The last part is live: a line for each process, with the time of each of its threads in a colour
+ * The last part is live, and it is the one that is seen first: a line for each process, with the time of each of its threads in a colour
  * of its own, twice a second, and only while it is on the screen.  The bars are made in a
  * picture in memory by blit.h of SpIDE's library (with the blitter, where there is one), and go to
  * the screen in one piece.
@@ -1323,9 +1323,9 @@ static void paint(short y, short h)
     vs_clip(vh, 1, xy);
 }
 
-/* a picture of the page, of its first so many lines: the others have not been seen yet */
+/* a picture of the page, from line 'above' to before line 'known': the others have not been seen yet */
 static MFDB page;
-static short known;
+static short above, known;
 
 /* lines y to y + h - 1 of the page: from the screen into memory, or back */
 static void keep(short y, short h, short back)
@@ -1370,12 +1370,14 @@ static void slide(short d)
     sy += d;
     top += d;
     bottom += d;
-    if (page.fd_addr && sy + desk.g_h <= known)
+    if (page.fd_addr && (d > 0 ? sy + desk.g_h <= known : sy >= above))
         keep(d > 0 ? sy + desk.g_h - d : sy, d > 0 ? d : -d, 1);
     else
         paint(d > 0 ? sy + desk.g_h - d : sy, d > 0 ? d : -d);
     if (sy + desk.g_h > known)
         known = sy + desk.g_h;
+    if (sy < above)
+        above = sy;
 }
 
 /* line 'to' of the page goes to the top of the window: some lines at a time */
@@ -1407,8 +1409,15 @@ static void scroll_to(short to)
             slide(left > 48 ? 48 : left);
             continue;
         }
+        if (left < 0 && sy <= above)
+        {
+            slide(left < -48 ? -48 : left);
+            continue;
+        }
         if (left > 0 && sy + desk.g_h + d > known)
             d = known - sy - desk.g_h;
+        if (left < 0 && sy + d < above)
+            d = above - sy;
         t = Supexec(read_hz);
         slide(d);
         if (!was_most && most == 8)
@@ -1433,7 +1442,8 @@ static void make_page(void)
     page.fd_wdwidth = page.fd_w / 16;
     page.fd_nplanes = planes;
     page.fd_addr = (tall > desk.g_h) ? malloc(2L * page.fd_wdwidth * planes * tall * zoom) : NULL;
-    known = desk.g_h;
+    above = sy;
+    known = sy + desk.g_h;
 }
 
 static void draw(short all)
@@ -1600,7 +1610,9 @@ int main(int argc, char **argv)
     layout();
     make_pictures();
     make_strip();
-    bottom = desk.g_h - 1;
+    sy = Y_LIVE - 3;                    /* it begins with the live part; Home or the space bar shows the rest */
+    top = sy;
+    bottom = sy + desk.g_h - 1;
     win = wind_create(0, desk.g_x, desk.g_y, desk.g_w, desk.g_h * zoom);
     wind_open(win, desk.g_x, desk.g_y, desk.g_w, desk.g_h * zoom);
     if (zoom > 1)

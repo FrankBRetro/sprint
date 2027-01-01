@@ -157,6 +157,12 @@ The installer: `tools/test-installer.sh` makes two drives in `drives/installer`,
 machine was before and D with the package from `build/`, and starts Hatari. `fresh` begins
 again, `usual FOLDER` takes a copy of a drive of yours as C; `--help` tells the rest.
 
+`tools/installer-tests.py` does that for 16 machines with 4 MB, from an ST with TOS 1.04 to a
+TT, and by itself: `auto` runs the installer in each, starts SpriNT and every program, then the
+usual system again, and shows the result with pictures. `systest` runs `tests/SYSTEST.REX` there:
+workspaces and their colours, all programs, and what they do. That script also runs on the real
+machine: `RX SYSTEST.REX`; `SYSTEST.LOG` has the result.
+
 On a Mac, `tools/test-st.sh` and `tools/test-falcon.sh` build SpriNT, install
 it on a test drive (`drives/st`, `drives/falcon`: make your own, they are not
 in the repository), start Hatari and keep the logs in `logs/`; see
