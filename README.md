@@ -168,7 +168,14 @@ SpriNT's or Atari's.
 
 `boot/blanker.prg` in the AUTO folder, and its page in the control panel, `acc/blanker.c`: for the ST and STE.
 
+## After bombs
+
+`boot/crash.tos` writes what the TOS has kept of the last bombs into `CRASH.TXT`; a reset leaves it there. It is in the
+packages.
+
 ## Testing in Hatari
+
+`build/HATARI10.ZIP` (`tools/mkdist.py st`) is a drive C for Hatari with everything on it: `doc/HATARI.txt`.
 
 The installer: `tools/test-installer.sh` makes two drives in `drives/installer`, C as a
 machine was before and D with the package from `build/`, and starts Hatari. `fresh` begins

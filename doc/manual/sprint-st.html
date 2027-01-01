@@ -28,6 +28,8 @@
 <li><b>DEVELST.PRG</b> is for those who write programs, <b>DEMOSST.PRG</b> has the demos.</li>
 <li><b>ALL10ST.ZIP</b> is everything in one. Unpack it into a folder and start <b>INSTALL.PRG</b> there. It needs some 32 MB, and as much again until the folder is deleted.</li>
 <li><b>PDF10.ZIP</b> has the manuals with pictures, for a Mac or PC.</li></ul>
+<h2>In Hatari, without installing</h2>
+<p><b>HATARI10.ZIP</b> is a hard disk for the emulator Hatari, with SpriNT and all programs on it. Unpack it on your Mac or PC, and start Hatari with the folder <code>C</code> in it: as an STE with 4 MB and TOS 1.62 or 2.06, for example with <code>hatari --machine ste --memsize 4 --tos tos206.img C</code>. <code>README.txt</code> in there tells more.</p>
 <h2>The installer</h2>
 <figure><img src="st/install.png" alt="The installer"><figcaption>INSTALL.PRG of version 1.0, "Tyndrum".</figcaption></figure>
 <table><tr><th>Choice</th><th>What it means</th></tr>
@@ -244,7 +246,13 @@ F: C:\IMAGES\OLD.E2F RO</pre>
 <tr><td>Something goes wrong now and then</td><td>Set <code>PREEMPT_KERNEL=NO</code> and see whether it still does.</td></tr>
 <tr><td>A hard disk partition on a Falcon is nearly full</td><td>Leave some room on it. When a partition gets completely full, TOS 4.0 can use a cluster behind its end; it does that without SpriNT, too.</td></tr>
 <tr><td>In the emulator Hatari, white turns to magenta</td><td>That happens when Hatari is set to an ST with a colour monitor. Choose the STE as the machine there.</td></tr>
+<tr><td>Bombs, and everything stands still</td><td>That is an error in SpriNT itself, and we would like to know. See below.</td></tr>
 <tr><td>You want to know more</td><td>Set <code>DEBUG_FILE</code> and <code>DEBUG_LEVEL=2</code>, and read the file.</td></tr></table>
+<h2>Reporting bombs</h2>
+<ol><li>Do not switch the machine off. Press its reset button.</li>
+<li>Start your usual system: Esc at SpriNT&rsquo;s question.</li>
+<li>Start <b>CRASH.TOS</b> from SpriNT&rsquo;s folder, before anything else. It writes <code>CRASH.TXT</code> beside it: what the TOS has kept of the bombs, with a little of the memory around them.</li>
+<li>Send us that file, with your machine and TOS and what you did before, at <code>github.com/FrankBRetro/sprint/issues</code>.</li></ol>
 <div class="note">There is no memory protection in version 1.0: a program with a bad error can still damage others, as on any ST. For the TT and Falcon it is planned for the next version.</div>
 
 <h1>13. For programmers</h1>

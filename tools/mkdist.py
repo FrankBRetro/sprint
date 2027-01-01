@@ -157,8 +157,8 @@ if MAC:                                 # bundle.sh takes it from here; no insta
     if bad_ones: sys.exit('must not be in the app: ' + ', '.join(bad_ones[:9]))
     print('drive C for SpriNTtoMac.app:', out); sys.exit()
 # the installer, and what it puts into the AUTO folder: make installer
-for f, n in (('install/INSTALL.PRG', 'INSTALL.PRG'), ('boot/sprboot.prg', 'SPRBOOT.PRG')):
-    if not os.path.exists(os.path.join(top, f)): sys.exit(f + ' is not there: make installer')
+for f, n in (('install/INSTALL.PRG', 'INSTALL.PRG'), ('boot/sprboot.prg', 'SPRBOOT.PRG'), ('boot/crash.tos', 'CRASH.TOS')):
+    if not os.path.exists(os.path.join(top, f)): sys.exit(f + ' is not there: make installer, make -C boot')
     shutil.copyfile(os.path.join(top, f), os.path.join(out, n))
 # README.TXT: what is in the package and where its source is
 GH = 'https://github.com/FrankBRetro/'
@@ -210,6 +210,18 @@ with zipfile.ZipFile(ALL) as z:
         if z.open(i).read(4) == b'\0\5\26\7': sys.exit('an AppleDouble file: ' + i.filename)
     if z.testzip(): sys.exit('the zip is damaged')
 print(n, 'files,', size >> 10, 'KB; zip', os.path.getsize(ALL) >> 10, 'KB')
+# for Hatari: drive C as a folder, with everything in it and nothing to install.  SPRBOOT says where SpriNT is, as Hatari
+# tells a TOS 2.06 that the drive is A.  The names and the text are for a Mac or PC
+if not TT:
+    H = 'SprintHatari/'
+    with zipfile.ZipFile(ALL) as a, zipfile.ZipFile(os.path.join(os.path.dirname(out), 'HATARI10.ZIP'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for i in a.infolist():
+            if i.filename in ('INSTALL.PRG', 'SPRBOOT.PRG'): continue
+            b = a.read(i); i.filename = H + 'C/' + i.filename; z.writestr(i, b)
+        z.writestr(H + 'C/AUTO/SPRBOOT.PRG', open(os.path.join(top, 'boot', 'sprboot.prg'), 'rb').read())
+        z.writestr(H + 'C/AUTO/SPRBOOT.INF', 'C:\\\r\nSPRINT\r\n')
+        z.write(os.path.join(top, 'doc', 'HATARI.txt'), H + 'README.txt')
+        z.write(os.path.join(top, 'doc', 'manual', 'SpriNT-ST.pdf'), H + 'SpriNT.pdf')
 # the packages: which file is in which one.  Each is install/sfx/SFX.PRG with a zip behind it, and each entry has a
 # checksum that a 68000 works out quickly.  What hardly gets smaller is not packed: that is quicker there
 import array

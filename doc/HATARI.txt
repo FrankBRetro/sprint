@@ -1,0 +1,28 @@
+SpriNT 1.0 "Tyndrum" in Hatari
+==============================
+
+The folder C is a hard disk with SpriNT and all of its programs on it. There is
+nothing to install.
+
+You need Hatari (https://www.hatari-emu.org) and a TOS 1.62 or 2.06. Atari's TOS is
+not in here. SpriNT has also started with EmuTOS, but most tests were with a TOS.
+
+In a terminal, in this folder:
+
+    hatari --machine ste --memsize 4 --tos /where/it/is/tos206.img C
+
+Or in Hatari's window, with F12:
+
+    ROM           your TOS image
+    System        STE
+    Memory        4 MB
+    Hard disks    GEMDOS drive: this folder's C; "Boot from hard disk" on
+
+Then choose "Reset machine" and OK.
+
+- An ST with a colour monitor shows magenta instead of white in Hatari. Choose STE.
+- Fast forward (AltGr X) makes an 8 MHz machine quicker.
+- To begin again with everything as it was, unpack the ZIP file again.
+
+The manual is SpriNT.pdf. SpriNT is free software: GNU GPL, version 2 or later,
+see C/COPYING.TXT. The sources are at https://github.com/FrankBRetro/sprint
