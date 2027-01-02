@@ -26,8 +26,8 @@
 
 #define SPRINT_NAME     "SpriNT"
 #define SPRINT_MAJOR    1
-#define SPRINT_MINOR    0
-#define SPRINT_RELEASE  "Tyndrum"       /* each release has a name */
+#define SPRINT_MINOR    2
+#define SPRINT_RELEASE  "Whiteinch"     /* each release has a name */
 
 /* Version reported in the MiNT cookie.  MultiTOS 1.0x shipped MiNT 1.08,
  * so that is what applications and XGEM see by default.  MINT.CNF can
@@ -457,7 +457,7 @@ extern short sched_words[3];
 extern short kernel_preempt;     /* MINT.CNF PREEMPT_KERNEL             */
 extern short slices_base;
 extern short shown_boost;
-#define SPRINT_VERSION 0x0100       /* 1.0 */
+#define SPRINT_VERSION 0x0102       /* 1.2 */
 /* spr_setting() */
 #define SET_VERSION 0
 #define SET_SLICES  1       /* time slice, in 5 ms */

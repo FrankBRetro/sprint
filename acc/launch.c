@@ -135,6 +135,13 @@ static GRECT desk;
 
 void aes_trap(void *pb);
 
+/* where another program finds this variable of ours */
+#ifdef __SPRINT64__
+#define SHARED(v)   acc_shared(&(v), sizeof(v))
+#else
+#define SHARED(v)   ((long)&(v))
+#endif
+
 /* ---- small things ---- */
 
 static OBJECT *obj(OBJECT *t, WORD i, WORD parent, WORD type, WORD flags, long spec, WORD x, WORD y, WORD w, WORD h)
@@ -505,7 +512,7 @@ typedef struct
 
 static struct
 {
-    long magic;
+    LONG magic;
     WORD from, all, count;
     INSTALLED app;
 } block;
@@ -558,6 +565,11 @@ static void tell_desktops(const PROGRAM *g, WORD removed)
     if (g->space)
         copy(a->i_space, g->space, 15);
     group_text(a->i_group, g);
+#ifdef __SPRINT64__
+    block.magic = TURNED(0x494e5354L);
+    TURN(&block.from, 6);
+    TURN(&a->i_remove, 10);
+#endif
 
     for (;;)
     {
@@ -576,8 +588,8 @@ static void tell_desktops(const PROGRAM *g, WORD removed)
         memset(msg, 0, sizeof(msg));
         msg[0] = MS_INSTALLED;
         msg[1] = ap_id;
-        msg[3] = (WORD)((long)&block >> 16);
-        msg[4] = (WORD)(long)&block;
+        msg[3] = (WORD)(SHARED(block) >> 16);
+        msg[4] = (WORD)SHARED(block);
         type = aes_out[2];
         aes_in[0] = type;
         aes_in[1] = 16;
@@ -1519,7 +1531,9 @@ static void no_room(void)
 /* our environment, with ARGV for a document that has spaces in its name; NULL: not needed */
 static char *with_argv(const char *cmd, const char *doc)
 {
+#ifndef __SPRINT64__
     extern char *base;
+#endif
     const char *old, *p;
     char *env, *q;
     long len = 32;
@@ -1528,7 +1542,11 @@ static char *with_argv(const char *cmd, const char *doc)
         ;
     if (!*p)
         return NULL;
+#ifdef __SPRINT64__
+    old = acc_environment();
+#else
     old = *(char **)(base + 44);
+#endif
     for (p = old; p && *p; p += strlen(p) + 1)
         len += strlen(p) + 1;
     env = q = Malloc(len + strlen(cmd) + strlen(doc));
@@ -1817,6 +1835,7 @@ static ICON *find_icon(const char *name)
         return NULL;
     Fseek(at, icon_file, 0);
     Fread(icon_file, sizeof(ICON), &l->icon);
+    TURN(&l->icon.colour, 2);           /* (the picture stays as it is) */
 #ifdef MAC
     svg_named(&l->icon);
 #else
@@ -2171,7 +2190,7 @@ static void rings(WINDOW *w, WORD hit)
 #define rings(w, hit)
 #endif
 
-static void select(WINDOW *w, WORD n)
+static void select_one(WINDOW *w, WORD n)
 {
     WORD was = w->sel;
 
@@ -2293,6 +2312,7 @@ static MFDB wall;                       /* addr NULL: there is none */
 
 long nf_id(const char *name);
 long nf_call(long what, ...);
+#ifndef __SPRINT64__
 __asm__(
     ".text\n"
     "       .globl  _nf_id, _nf_call\n"
@@ -2303,6 +2323,7 @@ __asm__(
     "       .word   0x7301\n"
     "       rts\n"
 );
+#endif
 
 static void wall_free(void)
 {
@@ -2325,7 +2346,7 @@ static void wall_get(void)
     wall_free();
     if (!getcookie(0x5f5f4e46L /* __NF */, &nf) || !(nf = nf_id("SPRINTTOMAC")) || !space_call(WSO_PICTURE, 0, NULL, NULL))
         return;
-    strcpy(name, "Tyndrum");       /* as the desktop, until the user has chosen */
+    strcpy(name, "Whiteinch");       /* as the desktop, until the user has chosen */
     for (p = inf; p && *p; p++)
         if ((p[0] == '#') && (p[1] == 'J'))
         {
@@ -2396,7 +2417,15 @@ static void back_set(WORD on)
 {
     if (on)
         back_build();
+#ifdef __SPRINT64__
+    aes_in[0] = 0;
+    aes_in[1] = 14;
+    aes_in[2] = aes_in[3] = aes_in[4] = aes_in[5] = 0;
+    aes_ain[0] = on ? back_root : NULL;
+    aes(105, 6, 1, on ? 1 : 0);
+#else
     wind_set(0, 14 /* WF_NEWDESK */, on ? (WORD)((long)back_root >> 16) : 0, on ? (WORD)(long)back_root : 0, 0, 0);
+#endif
 #ifdef MAC
     if (!on)
         wall_free();
@@ -2472,12 +2501,33 @@ static void place_groups(void)
 
 #define MAGIC   0x4c493034L     /* LI04 */
 
+#ifdef __SPRINT64__
+/* the words of them as they are in the file, or back */
+static void state_turn(void)
+{
+    WORD i;
+
+    for (i = 0; i < GROUPS + 2; i++)
+    {
+        TURN(&wins[i].win, 6);
+        TURN(&wins[i].last, 2 * sizeof(GRECT));
+    }
+    for (i = 0; i < PLACES; i++)
+        TURN(&place[i], 6);
+    for (i = 0; i < DOCS; i++)
+        TURN(&recent[i], 6);
+    TURN(filled, sizeof(filled));
+}
+#else
+#define state_turn()
+#endif
+
 static void state_file(WORD writes)
 {
     char name[64];
     static void *const part[] = { wins, place, recent, filled };      /* (older files end before the last) */
     static const long size[] = { sizeof(wins), sizeof(place), sizeof(recent), sizeof(filled) };
-    long magic = MAGIC;
+    LONG magic = TURNED(MAGIC);
     WORD h, i;
 
     in_root(name, "\\LAUNCH.INF");
@@ -2486,16 +2536,18 @@ static void state_file(WORD writes)
         return;
     if (writes)
         Fwrite(h, 4L, &magic);
-    else if ((Fread(h, 4L, &magic) != 4) || (magic != MAGIC))
+    else if ((Fread(h, 4L, &magic) != 4) || (magic != TURNED(MAGIC)))
     {
         Fclose(h);
         return;
     }
+    state_turn();
     for (i = 0; i < 4; i++)
         if (writes)
             Fwrite(h, size[i], part[i]);
         else
             Fread(h, size[i], part[i]);
+    state_turn();
     Fclose(h);
 }
 
@@ -3371,8 +3423,11 @@ static void put_down(const PROGRAM *g, const PLACE *doc, WORD x, WORD y)
         memset(msg, 0, sizeof(msg));
         msg[0] = MS_SHORTCUT;
         msg[1] = ap_id;
-        msg[3] = (WORD)((long)&one >> 16);
-        msg[4] = (WORD)(long)&one;
+#ifdef __SPRINT64__
+        TURN(&one, 6);
+#endif
+        msg[3] = (WORD)(SHARED(one) >> 16);
+        msg[4] = (WORD)SHARED(one);
         msg[5] = x;
         msg[6] = y;
         aes_in[0] = i;
@@ -3429,14 +3484,14 @@ static void clicked(WINDOW *w, WORD x, WORD y, WORD clicks)
     ny %= CELL_H;
     if ((ny < ICON_H) ? ((nx < -20) || (nx > 20)) : ((nx < -31) || (nx > 31) || (ny >= CELL_H - 2)))
         o = -1;
-    select(w, o);
+    select_one(w, o);
     if (o < 0)
         return;
     rings(w, o);
     if (clicks > 1)
     {
         open_item(w, o);
-        select(w, -1);
+        select_one(w, -1);
         return;
     }
     if (!held())
@@ -3962,7 +4017,7 @@ static void typed(WINDOW *w, WORD key)
         scroll(w, to / cols);
     else if (to / cols >= w->top + seen)
         scroll(w, to / cols - seen + 1);
-    select(w, to);
+    select_one(w, to);
 }
 
 /* on the desktop */
@@ -3991,7 +4046,11 @@ static void back_typed(WORD key)
 
 static long boot_drive(void)
 {
+#ifdef __SPRINT64__
+    return acc_low(0x446);
+#else
     return *(volatile WORD *)0x446;
+#endif
 }
 
 void gem_main(void)

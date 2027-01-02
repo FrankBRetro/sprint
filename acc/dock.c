@@ -35,7 +35,7 @@
 
 static struct
 {
-    long magic;
+    LONG magic;
     WORD x, y;                          /* thousandths; x below -1: so far from the right edge, */
     WORD folded;                        /* -2 is at the edge; y below 0: in the middle */
 } state = { 0x444f4b32L, -10, -1, 0 };
@@ -79,21 +79,34 @@ static void keep(void)
 
     if (h < 0)
         return;
+#ifdef __SPRINT64__
+    {
+        WORD out[5] = { 0x444f, 0x4b32, state.x, state.y, state.folded };
+
+        TURN(out, 10);
+        Fwrite(h, 10L, out);
+    }
+#else
     Fwrite(h, sizeof(state), &state);
+#endif
     Fclose(h);
 }
 
 void dock_init(WORD drive)
 {
-    struct { long magic; WORD x, y, folded; } was;
+    struct { LONG magic; WORD x, y, folded; } was;
     WORD h;
 
     file[0] = drive;
     h = (WORD)Fopen(file, 0);
     if (h < 0)
         return;
-    if (Fread(h, sizeof(was), &was) == sizeof(was))
+    if (Fread(h, 10L, &was) == 10)
     {
+#ifdef __SPRINT64__
+        was.magic = TURNED(was.magic);
+        TURN(&was.x, 6);
+#endif
         if (was.magic == state.magic)
         {
             state.x = was.x;

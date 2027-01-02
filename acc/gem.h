@@ -19,6 +19,13 @@ typedef unsigned char UBYTE;
 #define OUTS 280                        /* what a call of the VDI can give back: the library there takes all of it */
 #define PTSOUTS 32
 #undef NULL
+typedef int LONG;                       /* 32 bits in files and in messages */
+#define TURNED(v)   ((LONG)__builtin_bswap32((unsigned int)(v)))       /* the machine has the highest byte first */
+#define TURN(p, n)  acc_turn(p, (n) / 2)        /* so many bytes of words, there and back */
+#else
+typedef long LONG;
+#define TURNED(v)   (v)
+#define TURN(p, n)  do { } while (0)
 #endif
 #define NULL ((void *)0)
 #ifndef OUTS
