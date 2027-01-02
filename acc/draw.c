@@ -94,6 +94,9 @@ void pic_show(WORD h, PIC *p, const GRECT *t, WORD x, WORD y, WORD planes)
     src.h = p->h;
     src.wdwidth = p->line / 16;
     src.planes = planes;
+#ifdef __SPRINT64__
+    src.r1 = 0x4846;                    /* the highest byte of a dot first, as on an Atari */
+#endif
     pxy[0] = t->g_x;
     pxy[1] = t->g_y;
     pxy[2] = t->g_x + t->g_w - 1;
