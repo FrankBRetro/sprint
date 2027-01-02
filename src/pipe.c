@@ -810,6 +810,17 @@ static struct fdesc *end_new(struct pipe *p, short client, short mode)
     return f;
 }
 
+/* for lsof.  Interrupts are off */
+void pipe_name(struct fdesc *f, char *out)
+{
+    struct pipe *p = ((struct pend *)f->data)->p;
+
+    if (p->named)
+        ksprintf(out, "U:\\PIPE\\%s", p->name);
+    else
+        ksprintf(out, "%lx", (long)p);      /* both ends have the same number */
+}
+
 long f_pipe(short *fds)
 {
     struct pipe *p = pipe_new();

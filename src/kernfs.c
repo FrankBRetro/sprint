@@ -32,6 +32,7 @@
  *                          200 Hz ticks
  *   U:\KERN\<pid>\status   "Name:", "State:", "Pid:" ... lines
  *   U:\KERN\<pid>\cmdline  program and arguments, NUL separated
+ *   U:\KERN\<pid>\fd       what it has open (lsof): see fd_list() in file.c
  *
  * Files are generated when opened, so a reader sees one consistent
  * snapshot.
@@ -47,7 +48,7 @@ extern short last_pid_used(void);
 #define MAPBUF 2048
 
 static const char *topfiles[] = { "cpus", "loadavg", "meminfo", "memmap", "sched", "uptime", "version" };
-static const char *pidfiles[] = { "cmdline", "stat", "status" };
+static const char *pidfiles[] = { "cmdline", "fd", "stat", "status" };
 
 static char state_letter(struct proc *p)
 {
@@ -115,6 +116,8 @@ static long gen_pidfile(struct proc *p, const char *file, char *buf)
                 p->uid, p->euid, p->gid, p->egid, p->tk->memused / 1024);
         return n;
     }
+    if (!kstricmp(file, "fd"))              /* (to read it: kernfs_open()) */
+        return fd_list(p->pid, buf, KBUF);
     if (!kstricmp(file, "cmdline")) {
         const char *s = p->fname[0] ? p->fname : p->name;
         long l = kstrlen(s);
@@ -256,7 +259,7 @@ short kernfs_entry(short pid, short *ip, char *name, uchar *attr, long *size)
 
     *size = 0;
     if (pid >= 0) {
-        if (i >= 3 || !pid2proc(pid))
+        if (i >= 4 || !pid2proc(pid))
             return 0;
         kstrcpy(name, pidfiles[i]);
         *attr = 0x01;
@@ -357,12 +360,20 @@ long kernfs_open(const char *rest, short mode, struct fdesc **out)
     {
         extern long mem_map(char *buf, long max);
         short map = !kstricmp(rest, "memmap");  /* longer than the others */
+        const char *file = "";
+        short pid = parse_pid(rest, &file);
+        long max = map ? MAPBUF : KBUF;
 
-        k = kmalloc(map ? sizeof(*k) - KBUF + MAPBUF : sizeof(*k));
+        if (pid >= 0 && pid2proc(pid) && !kstricmp(file, "fd"))
+            max = fd_list(pid, NULL, 0);
+        else
+            pid = -1;
+        k = kmalloc(sizeof(*k) - KBUF + max);
         if (!k)
             return ENSMEM;
         isdir = 0;
-        n = map ? mem_map(k->data, MAPBUF) : kern_generate(rest, k->data, &isdir);
+        n = map ? mem_map(k->data, MAPBUF) : pid >= 0 ? fd_list(pid, k->data, max) :
+            kern_generate(rest, k->data, &isdir);
     }
     if (n < 0 || isdir) {
         kfree(k);

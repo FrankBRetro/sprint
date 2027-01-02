@@ -292,3 +292,9 @@ short shm_name_at(short i, char *name, long *size)
     }
     return 0;
 }
+
+/* for lsof.  Interrupts are off */
+void shm_name(struct fdesc *f, char *out)
+{
+    ksprintf(out, "U:\\SHM\\%s", ((struct shm *)f->data)->name);
+}

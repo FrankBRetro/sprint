@@ -142,7 +142,7 @@ shel_write(0x57, WSO_FULL, 0, "", "");                  /* when all is as it was
 <tr><td>0x1f8 to 0x1fb</td><td><code>spr_thread</code>, <code>_exit</code>, <code>_join</code>, <code>_self</code></td></tr>
 <tr><td>0x1fc, 0x1fd</td><td><code>spr_wait</code>, <code>spr_wakeup</code></td></tr>
 <tr><td>0x1fe</td><td><code>spr_list(threads, list, n)</code>: all processes and threads with their times, memory and nice values, in one call. TaskMan and Dasher use it</td></tr></table>
-<p><code>U:\PROC</code> has a file for each process and <code>U:\KERN</code> the state of the kernel as text. <code>Dcntl()</code> with <code>0x5343</code> sends all output to the console into a pipe: that is how SprWin works.</p>
+<p><code>U:\PROC</code> has a file for each process and <code>U:\KERN</code> the state of the kernel as text. <code>U:\KERN\&lt;pid&gt;\FD</code> lists what a process has open, a line for each: the handle, r, w or u, the kind and the name; <code>lsof</code> reads that. <code>Dcntl()</code> with <code>0x5343</code> sends all output to the console into a pipe: that is how SprWin works.</p>
 
 <h1>12. Finding mistakes</h1>
 <ul><li><code>DEBUG_LEVEL=1</code> and <code>DEBUG_FILE=C:\SPRINT\TRACE.LOG</code> in <code>SPRINT.CNF</code>: for each crash the log has the address in your program&rsquo;s text and up to six return addresses, to look up in its symbols. Level 3 lists every GEMDOS call.</li>

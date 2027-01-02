@@ -886,6 +886,82 @@ long f_close(short h)
     return E_OK;
 }
 
+/*
+ * What a process has open, as text for U:\KERN\<pid>\fd (lsof): "exe", "cwd" or the
+ * handle, r, w or u (both), what it is, and its name.  Nothing is kept for this: the
+ * names are those that file_in_use() needs.  Each line is copied with interrupts off,
+ * as the process may close the file or end meanwhile.  Without buf: how much it can be.
+ */
+long fd_list(short pid, char *buf, long max)
+{
+    static const char *const devs[] = { "U:\\DEV\\PRN", "U:\\DEV\\AUX", "U:\\DEV\\CON", "U:\\DEV\\MIDI" };
+    char name[PATH_MAX + 8], line[PATH_MAX + 32];
+    const char *what;
+    struct proc *p;
+    struct fdesc *f;
+    long n = 0, l;
+    short i, m, dev;
+    ushort sr;
+
+    if (!buf)
+        return (long)(NHANDLES + 2) * (PATH_MAX + 32);
+    for (i = -2; i < NHANDLES; i++) {
+        name[0] = 0;
+        what = NULL;
+        m = 0;
+        sr = spl7();
+        p = pid2proc(pid);
+        if (!p || p->state == S_ZOMBIE) {
+            spl(sr);
+            break;
+        }
+        if (i == -2) {
+            what = "file";
+            kstrcpy(name, p->fname);
+        } else if (i == -1) {
+            what = "dir";
+            name[0] = 'A' + p->tk->curdrv;
+            name[1] = ':';
+            kstrcpy(name + 2, p->tk->cwd[p->tk->curdrv] ? p->tk->cwd[p->tk->curdrv] : "\\");
+        } else if ((f = p->tk->fd[i]) != NULL) {
+            m = f->flags & O_ACCMODE;
+            what = f->ops->name;
+            if (f->name) {
+                what = "file";
+                kstrcpy(name, f->name);
+            } else if (f->ops == &con_ops) {
+                what = "dev";
+                dev = (short)(long)f->data;
+                kstrcpy(name, dev >= 0 && dev < 4 ? devs[dev] : "U:\\DEV");
+            } else if (f->ops == &nul_ops) {
+                what = "dev";
+                kstrcpy(name, "U:\\DEV\\NULL");
+            } else if (!kstrcmp(what, "pipe"))
+                pipe_name(f, name);
+            else if (!kstrcmp(what, "shm"))
+                shm_name(f, name);
+            else if (!kstrcmp(what, "procfs"))
+                kstrcpy(name, "U:\\PROC");
+            else if (!kstrcmp(what, "kernfs"))
+                kstrcpy(name, "U:\\KERN");
+        }
+        spl(sr);
+        if (!what || (i == -2 && !name[0]))
+            continue;
+        if (i < 0)
+            ksprintf(line, "%s r %s %s\n", i == -2 ? "exe" : "cwd", what, name);
+        else
+            ksprintf(line, "%d %c %s %s\n", i + MIN_HANDLE,
+                     m == O_RDONLY ? 'r' : m == O_WRONLY ? 'w' : 'u', what, name);
+        l = kstrlen(line);
+        if (n + l > max)
+            break;
+        kmemcpy(buf + n, line, l);
+        n += l;
+    }
+    return n;
+}
+
 /* kernel internal: open a file through the ROM, return the ROM handle */
 long tos_kopen(const char *abs, short mode)
 {

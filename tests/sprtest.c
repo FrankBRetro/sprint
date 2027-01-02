@@ -1294,6 +1294,52 @@ static int t_kern(void)
     return n > 0 ? PASS : FAIL;
 }
 
+/* U:\KERN\<pid>\fd: a file, and both ends of a pipe; gone after Fclose */
+static int fd_has(char *buf, long max, const char *what)
+{
+    long h, n;
+
+    sprintf(buf, "U:\\KERN\\%ld\\FD", (long)Pgetpid());
+    h = Fopen(buf, 0);
+    if (h < 0 && h > -1000) return (int)h;
+    n = Fread((short)h, max - 1, buf);
+    Fclose((short)h);
+    buf[n > 0 ? n : 0] = 0;
+    return n > 0 && strstr(buf, what) != 0;
+}
+
+static int t_kern_fd(void)
+{
+    static char buf[6000];
+    char line[48], *q;
+    short p[2];
+    long h;
+    int a, b = 0, c;
+
+    h = Fcreate("C:\\SPRFD.TMP", 0);
+    if (h < 0) { note("Fcreate %ld", h); return FAIL; }
+    sprintf(line, "\n%ld u file C:\\SPRFD.TMP\n", h);
+    a = fd_has(buf, sizeof buf, line);
+    if (a < 0) { Fclose((short)h); Fdelete("C:\\SPRFD.TMP"); note("this kernel has none (%d)", a); return SKIP; }
+    if (Fpipe(p) == 0) {
+        sprintf(line, "\n%d r pipe ", p[0]);
+        if (fd_has(buf, sizeof buf, line) && (q = strstr(buf, line)) != 0) {
+            char *e = strchr(q += strlen(line), '\n');
+            if (e) *e = 0;
+            strncpy(line, q, sizeof line - 1);
+            if (e) *e = '\n';
+            sprintf(buf + 5800, "\n%d w pipe %s\n", p[1], line);
+            b = strstr(buf, buf + 5800) != 0;
+        }
+        Fclose(p[0]); Fclose(p[1]);
+    }
+    Fclose((short)h);
+    c = fd_has(buf, sizeof buf, "SPRFD.TMP");
+    Fdelete("C:\\SPRFD.TMP");
+    note("file %d, pipe %d, after Fclose %d", a, b, c);
+    return a == 1 && b && !c ? PASS : FAIL;
+}
+
 /* ------------------------------------------------------------------ */
 /* U:\\SHM shared memory and U: links                                   */
 /* ------------------------------------------------------------------ */
@@ -1656,6 +1702,7 @@ static const struct test tests[] = {
     { "fileguard",     t_file_guard,    "a file open elsewhere is not deleted or overwritten" },
     { "procdir",       t_proc_dir,      "U:\\PROC lists us" },
     { "kern",          t_kern,          "U:\\KERN\\LOADAVG readable" },
+    { "kernfd",        t_kern_fd,       "U:\\KERN\\<pid>\\FD lists open files" },
     { "shm",           t_shm,           "U:\\SHM shared memory between programs" },
     { "ulink",         t_ulink,         "links in U: (Fsymlink, sln)" },
     { "ramfs",         t_ramfs,         "RAMFS.XFS on R: (loadable fs)" },
