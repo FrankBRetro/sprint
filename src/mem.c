@@ -746,6 +746,8 @@ long m_free(ulong addr)
     }
     if (!r || r->base != addr)
         return EIMBA;
+    if (r->links <= 1)              /* Mxalloc(0x4000): it only stays when its program ends */
+        r->flags &= ~M_KEEP;
     unlink_slot(p, i);
     return E_OK;
 }

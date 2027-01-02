@@ -10,13 +10,19 @@
 
 #include "gem.h"
 
+#ifdef __SPRINT64__                      /* a native program of SpriNTtoMac: see its native/acc */
+typedef unsigned int ULONG;
+#define PIXEL(c)    __builtin_bswap32(c)        /* as it is in the machine's memory */
+#else
 typedef unsigned long ULONG;
+#define PIXEL(c)    (c)
+#endif
 
 /* ---- pictures: 0x00rrggbb ---- */
 
 typedef struct
 {
-    ULONG *pix;
+    ULONG *pix;                         /* PIXEL(0x00rrggbb) */
     WORD w, h;
     WORD line;                          /* pixels from one line to the next: a multiple of 16 */
 } PIC;
@@ -51,13 +57,13 @@ void knows_term(void);          /* tells the AES that we end when it says AP_TER
 
 #define MOST_CPUS   32
 
-typedef struct { ULONG user, sys, idle; } CPUTIME;
+typedef struct { unsigned long user, sys, idle; } CPUTIME;
 
 typedef struct
 {
     WORD pid, tgid, ppid;
     char state, cpu;
-    ULONG user, sys, mem;
+    unsigned long user, sys, mem;
     char name[16];
     WORD nice;                          /* -20 to 20 */
     WORD reserved[3];

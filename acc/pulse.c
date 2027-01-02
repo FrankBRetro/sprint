@@ -102,6 +102,7 @@ static void draw_bar(WORD n, WORD busy, WORD on)
 
 #define BIG     (CHIP * 2)
 
+#ifndef __SPRINT64__
 long nf_id(const char *name);
 long nf_call(long what, ...);
 __asm__(
@@ -114,6 +115,7 @@ __asm__(
     "       .word   0x7301\n"
     "       rts\n"
 );
+#endif
 
 static ULONG big[(long)BIG * BIG];
 static WORD sine, cosine;               /* of how far it has turned: 16384 is 1 */
@@ -310,8 +312,8 @@ static void chip(WORD turned)
         ULONG *d = pic.pix + (long)(n + y) * pic.line + MARGIN;
 
         for (x = 0; x < CHIP; x++, s += 2)
-            *d++ = (((s[0] & 0xff00ffUL) + (s[1] & 0xff00ffUL) + (s[BIG] & 0xff00ffUL) + (s[BIG + 1] & 0xff00ffUL) + 0x20002UL) >> 2 & 0xff00ffUL)
-                 | (((s[0] & 0xff00UL) + (s[1] & 0xff00UL) + (s[BIG] & 0xff00UL) + (s[BIG + 1] & 0xff00UL) + 0x200UL) >> 2 & 0xff00UL);
+            *d++ = PIXEL((((s[0] & 0xff00ffUL) + (s[1] & 0xff00ffUL) + (s[BIG] & 0xff00ffUL) + (s[BIG + 1] & 0xff00ffUL) + 0x20002UL) >> 2 & 0xff00ffUL)
+                 | (((s[0] & 0xff00UL) + (s[1] & 0xff00UL) + (s[BIG] & 0xff00UL) + (s[BIG + 1] & 0xff00UL) + 0x200UL) >> 2 & 0xff00UL));
     }
 }
 
@@ -330,10 +332,16 @@ static WORD gpu_busy(BUSY *b)
     ULONG sum = 0, all, t;
     WORD i, k;
 
+#ifdef __SPRINT64__
+    (void)nf, (void)c;
+    if (!acc_gpu(MV_GPU, &seen[at]))
+        return 0;
+#else
     if (!nf)
         nf = getcookie(0x5f5f4e46L /* __NF */, &c) ? nf_id("SPRINTTOMAC") : 0;
     if (!nf || (nf_call(nf + MV_GPU, (long)&seen[at]) != 1))
         return 0;
+#endif
     if (!some)
     {
         for (i = 1; i < STEPS; i++)
@@ -446,9 +454,23 @@ static void draw_text(ULONG used)
         vd_text(vh, work.g_x + BAR_X - 6 - BUTTON, work.g_y + row(i) + (BAR_H - h) / 2, 18, label[i]);
     return;
 #endif
+#ifdef __SPRINT64__
+    {
+        /* the processor that this program runs on: who made it, and which one it is */
+        const char *who, *which;
+
+        acc_processor(&who, &which);
+        vd_text(vh, x - vd_width(vh, which) / 2, y - h / 2 + 1, 16, which);
+        i = vd_font(vh, 6);
+        vd_text(vh, x - vd_width(vh, who) / 2, y - h / 2 - i - 2, 17, who);
+        vd_text(vh, x - vd_width(vh, "SpriNT") / 2, y + h / 2 + 5, 17, "SpriNT");
+        h = i;
+    }
+#else
     vd_text(vh, x - vd_width(vh, "68030") / 2, y - h + 2, 16, "68030");
     h = vd_font(vh, 6);
     vd_text(vh, x - vd_width(vh, "SpriNT") / 2, y + 6, 17, "SpriNT");
+#endif
     for (i = 0; i < cpus; i++)
     {
         num(s, i + 1);

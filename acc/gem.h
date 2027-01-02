@@ -12,7 +12,19 @@ typedef short WORD;
 typedef unsigned short UWORD;
 typedef unsigned char UBYTE;
 
+#ifdef __SPRINT64__                      /* a native program of SpriNTtoMac: see its native/acc */
+#include <string.h>
+#include <stdlib.h>
+#include "acc64.h"
+#define OUTS 280                        /* what a call of the VDI can give back: the library there takes all of it */
+#define PTSOUTS 32
+#undef NULL
+#endif
 #define NULL ((void *)0)
+#ifndef OUTS
+#define OUTS 57
+#define PTSOUTS 12
+#endif
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define max(a, b) ((a) > (b) ? (a) : (b))
 
@@ -194,11 +206,13 @@ WORD v_planes(WORD h);
 WORD v_colours(WORD from, WORD to);     /* the colours of a workstation for another one */
 
 /* strings and memory */
+#ifndef __SPRINT64__
 WORD strlen(const char *s);
 char *strcpy(char *d, const char *s);
 char *strcat(char *d, const char *s);
 void *memset(void *d, int c, unsigned long n);
 void *memcpy(void *d, const void *s, unsigned long n);
+#endif
 
 WORD getcookie(long id, long *value);
 WORD rc_intersect(const GRECT *a, GRECT *b);

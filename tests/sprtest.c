@@ -1018,6 +1018,25 @@ static int t_mxalloc(void)
     return st > 0 && any >= st && p > 0 && p < 0x01000000L ? PASS : FAIL;
 }
 
+/* a block that is to stay when its program ends (0x4000) goes back as any other if the program itself gives it back */
+static int t_mfree_keep(void)
+{
+    long before, after, p;
+    int i;
+
+    p = (long)Mxalloc(100000L, 0x4003);     /* the kernel's own lists grow before we look */
+    if (p <= 0) return SKIP;
+    if (Mfree((void *)p) != 0) return FAIL;
+    before = (long)Mxalloc(-1L, 3);
+    for (i = 0; i < 8; i++) {
+        p = (long)Mxalloc(100000L, 0x4003);
+        if (p <= 0 || Mfree((void *)p) != 0) return FAIL;
+    }
+    after = (long)Mxalloc(-1L, 3);
+    note("free before %ld, after %ld", before, after);
+    return before - after < 50000L ? PASS : FAIL;
+}
+
 #define BLAST 32768L
 
 static unsigned char pat(long i) { return (unsigned char)(i * 31 + 7); }
@@ -1693,6 +1712,7 @@ static const struct test tests[] = {
     { "mallocfail",    t_malloc_fail,   "Malloc too large fails" },
     { "mshrink",       t_mshrink,       "Mshrink" },
     { "mxalloc",       t_mxalloc,       "Mxalloc ST/any" },
+    { "mfreekeep",     t_mfree_keep,    "Mfree of a block that would stay (0x4000)" },
     { "parallel",      t_parallel,      "pipes, Pexec and a spinner all at once", 120 },
     { "preempt",       t_preempt,       "busy loop without syscalls is preempted" },
     { "cpushare",      t_cpu_share,     "two busy processes share the CPU" },

@@ -104,7 +104,11 @@ static char leave_name[20];
 
 static long hz200(void)
 {
+#ifdef __SPRINT64__
+    return _ticks200();
+#else
     return *(volatile long *)0x4ba;
+#endif
 }
 
 
@@ -722,7 +726,7 @@ static void quit(ROW *r)
 /* it has been asked to, and has not: after five seconds we ask the user */
 static void still_there(void)
 {
-    char s[120];
+    char s[200];
 
     if (!leaving || (++leave_n < 100))
         return;

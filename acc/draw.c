@@ -9,7 +9,7 @@
 void vdi_trap(void *pb);
 WORD vq_gdos(void);                     /* -2: none */
 
-static WORD ctl[12], in[80], out[57], pin[8], pout[12];
+static WORD ctl[12], in[80], out[OUTS], pin[8], pout[PTSOUTS];
 
 
 static void vdi(WORD op, WORD h, WORD npts, WORD nin, WORD *pts)
@@ -66,7 +66,7 @@ void pic_box(PIC *p, WORD x, WORD y, WORD w, WORD h, ULONG colour)
     {
         d = p->pix + (long)y * p->line + x;
         for (i = 0; i < w; i++)
-            *d++ = colour;
+            *d++ = PIXEL(colour);
     }
 }
 
@@ -116,7 +116,14 @@ void pic_show(WORD h, PIC *p, const GRECT *t, WORD x, WORD y, WORD planes)
     {
         s = p->pix + (long)(t->g_y + i) * p->line;
         for (k = t->g_x; k < t->g_x + t->g_w; k++)
-            line[k] = ((s[k] >> 8) & 0xf800) | ((s[k] >> 5) & 0x07e0) | ((s[k] >> 3) & 0x001f);
+        {
+            ULONG c = PIXEL(s[k]);
+
+            line[k] = ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+#ifdef __SPRINT64__
+            line[k] = __builtin_bswap16(line[k]);
+#endif
+        }
         pxy[5] = pxy[7] = y + i;
         vro_cpyfm(h, 3, pxy, &src, &dst);
     }

@@ -297,7 +297,14 @@ WORD wind_set(WORD w, WORD field, WORD a, WORD b, WORD c, WORD d)
 
 WORD wind_name(WORD w, const char *name)
 {
+#ifdef __SPRINT64__
+    aes_in[0] = w;
+    aes_in[1] = WF_NAME;
+    aes_ain[0] = name;
+    return aes(105, 6, 1, 1);
+#else
     return wind_set(w, WF_NAME, (WORD)((long)name >> 16), (WORD)(long)name, 0, 0);
+#endif
 }
 
 WORD wind_update(WORD how)
@@ -344,7 +351,7 @@ WORD ws_call(WORD op, WORD n)
 
 /* ---- VDI ---- */
 
-static WORD vdi_ctl[12], vdi_in[16], vdi_out[57], vdi_pin[8], vdi_pout[12];
+static WORD vdi_ctl[12], vdi_in[16], vdi_out[OUTS], vdi_pin[8], vdi_pout[PTSOUTS];
 
 static void vdi(WORD op, WORD h, WORD nptsin, WORD nin, WORD *ptsin)
 {
@@ -421,14 +428,20 @@ WORD v_colours(WORD from, WORD to)
 void vro_cpyfm(WORD h, WORD mode, WORD *pxy, MFDB *src, MFDB *dst)
 {
     vdi_in[0] = mode;
+#ifdef __SPRINT64__
+    _gem_fdb[0] = src;                  /* an address has no room in two words */
+    _gem_fdb[1] = dst;
+#else
     *(MFDB **)&vdi_ctl[7] = src;
     *(MFDB **)&vdi_ctl[9] = dst;
+#endif
     vdi(109, h, 4, 1, pxy);
 }
 
 
 /* ---- the rest ---- */
 
+#ifndef __SPRINT64__                     /* there the computer's own C library has them */
 WORD strlen(const char *s)
 {
     const char *p = s;
@@ -498,6 +511,9 @@ WORD getcookie(long id, long *value)
 
     return 0;
 }
+
+
+#endif
 
 
 /* b becomes the part of it that is inside a; FALSE if there is none */
