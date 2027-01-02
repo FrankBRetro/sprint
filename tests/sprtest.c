@@ -1370,7 +1370,7 @@ static int t_kern_fd(void)
 static int t_shm(void)
 {
     long fd, pid, st, n;
-    char *blk, back[16];
+    char *blk, back[16], seen[6];
 
     Fdelete(SHMNAME);
     fd = Fcreate(SHMNAME, 0);
@@ -1393,9 +1393,11 @@ static int t_shm(void)
     n = fd >= 0 ? Fread((short)fd, 5, back) : fd;
     if (fd >= 0) Fclose((short)fd);
     Fdelete(SHMNAME);
+    memcpy(seen, blk, 5);               /* (it is not ours any more behind Mfree) */
+    seen[5] = 0;
     Mfree(blk);
-    note("helper %lx, block says '%.5s', file read %ld", st, blk, n);
-    return st == 0 && !memcmp(blk, "hello", 5) && n == 5 && !memcmp(back, "hello", 5)
+    note("helper %lx, block says '%.5s', file read %ld", st, seen, n);
+    return st == 0 && !memcmp(seen, "hello", 5) && n == 5 && !memcmp(back, "hello", 5)
            ? PASS : FAIL;
 }
 
