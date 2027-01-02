@@ -83,7 +83,7 @@ static WORD bar_x(WORD n)
 
 static void draw_bar(WORD n, WORD busy, WORD on)
 {
-    WORD i, x, lit = min((busy + 25) / 50, LIGHTS);
+    WORD i, x, lit = min((busy + 10) / 50, LIGHTS);
 
     pic_box(&pic, bar_x(n), row(n), BAR_W, BAR_H, NIGHT);
     pic_frame(&pic, bar_x(n), row(n), BAR_W, BAR_H, DARK, LIGHT);
@@ -622,7 +622,7 @@ void gem_main(void)
         }
         for (i = 0; i < cpus; i++)
         {
-            lights = min((busy[i].user + busy[i].sys + 25) / 50, LIGHTS);
+            lights = min((busy[i].user + busy[i].sys + 10) / 50, LIGHTS);
             if (lights == shown[i])
                 continue;
             shown[i] = lights;
