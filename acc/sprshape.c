@@ -15,7 +15,7 @@ static short contrl[12], out[12];
 static void *pb[5];
 static short part;                      /* where the length of a path or the number of colours is */
 
-#ifdef __SPRINT64__                      /* a native program of SpriNTtoMac: see its native/acc */
+#ifdef __LP64__                         /* a native program of SpriNTtoMac: see its native/acc and native/gemlib */
 #include <stdint.h>
 void vdi_trap(void *pb);
 uint32_t _gem_copy(const void *p, long n);      /* the text, where the machine can read it */
@@ -23,7 +23,7 @@ uint32_t _gem_copy(const void *p, long n);      /* the text, where the machine c
 
 static int call(short vdi, short n, short *list, short *origin)
 {
-#ifndef __SPRINT64__
+#ifndef __LP64__
 	register long d0 __asm__("d0") = 115;
 	register void *d1 __asm__("d1") = pb;
 #endif
@@ -41,7 +41,7 @@ static int call(short vdi, short n, short *list, short *origin)
 	pb[2] = origin;
 	pb[3] = out;
 	pb[4] = out + 2;
-#ifdef __SPRINT64__
+#ifdef __LP64__
 	vdi_trap(pb);
 #else
 	__asm__ volatile ("trap #2" : "+r"(d0), "+r"(d1) : : "d2", "a0", "a1", "a2", "cc", "memory");
@@ -95,7 +95,7 @@ void shp_corners(SHAPES *s, short x, short y, short w, short h, short r1, short 
 	PUT(CORNERS, x, y, w, h, r1, r2, r3, r4)
 void shp_ellipse(SHAPES *s, short x, short y, short w, short h) PUT(ELLIPSE, x, y, w, h)
 void shp_shadow(SHAPES *s, short x, short y, short w, short h, short r, short blur) PUT(SHADOW, x, y, w, h, r, blur)
-#ifdef __SPRINT64__
+#ifdef __LP64__
 void shp_svg(SHAPES *s, short x, short y, short w, short h, const char *text, long len)
 {
 	uint32_t at = _gem_copy(text, len);

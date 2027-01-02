@@ -1,0 +1,5 @@
+/* RTPlay: FAST.S makes code for a 68000; a 64-bit program does not need it, as FAST.C is only for the sound chip of an STE.
+ * Copyright (c) 2027 Francis C Bullen. SPDX-License-Identifier: MIT (see LICENSE) */
+#include <stddef.h>
+void fast_run(void *f, char *to) { (void)f; (void)to; }
+short *fast_make(short *to, int a, int b) { (void)a; (void)b; return to; }

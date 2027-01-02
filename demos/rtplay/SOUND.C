@@ -191,7 +191,7 @@ long sound_can(int n);
 
 static long now_200(void)
 {
-    return *(volatile long *)0x4ba;
+    return TICKS200;
 }
 static int too_much(long from, long to, int late)       /* the mixer has worked from - to. 1: it takes too much of the machine, or cannot keep up */
 {
@@ -570,6 +570,10 @@ int sound_begin(void)
         sound_rate = v > 0 ? v : 44100;
         v = 2048;
         Fcntl((int)device, (long)&v, AUDIO_LENGTH);
+#ifdef __LITTLE_ENDIAN__                 /* a 64-bit program of SpriNTtoMac */
+        v = AUDIO_S16LE;
+        Fcntl((int)device, (long)&v, AUDIO_FORMAT);
+#endif
         out = DEVICE;
         frame = 4;
     }

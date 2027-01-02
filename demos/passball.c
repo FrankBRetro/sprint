@@ -47,10 +47,12 @@ static MFDB picture, screen;
 static char title[40], info[60];
 
 
+#ifndef SPRINT64                        /* (a native program for SpriNTtoMac has one) */
 static long hz200(void)
 {
     return *(volatile long *)0x4ba;
 }
+#endif
 
 
 /* round on screens whose dots are not square, too, and with a light on it */
@@ -80,6 +82,11 @@ static void make_ball(const short *out)
                 continue;
             shape[k][i >> 4] |= 0x8000 >> (i & 15);
         }
+#ifdef SPRINT64
+    for (k = 0; k < h; k++)             /* a bitmap has the highest byte first */
+        for (i = 0; i < MOST_W / 16; i++)
+            shape[k][i] = __builtin_bswap16(shape[k][i]);
+#endif
     picture.fd_addr = shape;
     picture.fd_w = MOST_W;
     picture.fd_h = h;

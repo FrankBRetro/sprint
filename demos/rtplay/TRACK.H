@@ -1,6 +1,11 @@
 /* RTPlay, from FTracker: what a song is, and the parts of the program. Copyright (c) 2026 Francis C Bullen. SPDX-License-Identifier: MIT (see LICENSE) */
 #ifndef TRACK_H
 #define TRACK_H
+#ifdef __LP64__                                 /* SpIDE's library for 64-bit programs has these names for something else */
+#define sound_can rt_sound_can
+#define sound_play rt_sound_play
+#define sound_stop rt_sound_stop
+#endif
 
 typedef unsigned char uchar;
 

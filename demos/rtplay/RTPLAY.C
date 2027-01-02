@@ -10,6 +10,9 @@
 #include <tos.h>
 #include "LIST.H"
 #include "TRACK.H"
+#ifdef __LP64__
+unsigned int _gem_tree(const OBJECT *t);
+#endif
 
 enum { KIND = NAME | CLOSER | MOVER | INFO, LONG_NAME = 256, NOBODY = -1 };
 enum { PLAY = 1, STOP, NEXT, LOAD, DIR, LIST, RATE, LAST = RATE };
@@ -48,7 +51,7 @@ static void show(int what, char *kept, const char *s)
     if (strcmp(kept, s))
     {
         strcpy(kept, s);
-        wind_set(window, what, (short)((long)kept >> 16), (short)(long)kept, 0, 0);
+        wind_str(window, what, kept);
     }
 }
 static void say(const char *s)
@@ -423,6 +426,22 @@ static void choose_rate(void)
     }
     if (aes_version >= 0x330)
     {
+#ifdef __LP64__                         /* the AES sees only what is in the machine's memory */
+        static short *at_aes;
+        NUM32 tree = (NUM32)_gem_tree(popup);
+        if (!at_aes && !(at_aes = Mxalloc(28, 3)))
+        {
+            return;
+        }
+        memset(at_aes, 0, 28);
+        *(NUM32 *)at_aes = BIG32(tree);
+        at_aes[3] = BIG16(1);
+        addr[0] = at_aes;
+        addr[1] = at_aes + 7;
+        i = aes_call(36, at, 2, addr, 2, out, 1) ? BIG16(at_aes[7 + 3]) - 1 : -1;
+        (void)from;
+        (void)to;
+#else
         from.tree = popup;                      /* menu_popup: form_popup is only in MagiC */
         from.menu = 0;
         from.item = 1;
@@ -431,6 +450,7 @@ static void choose_rate(void)
         addr[0] = &from;
         addr[1] = &to;
         i = aes_call(36, at, 2, addr, 2, out, 1) ? to.item - 1 : -1;
+#endif
     }
     else
     {

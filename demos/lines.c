@@ -22,10 +22,12 @@ static short line[BUNDLES][MOST][4];
 static short speed[BUNDLES][4], length = 24, at, full;
 
 
+#ifndef SPRINT64                        /* (a native program for SpriNTtoMac has one) */
 static long hz200(void)
 {
     return *(volatile long *)0x4ba;
 }
+#endif
 
 
 static void begin(void)
