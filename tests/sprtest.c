@@ -890,6 +890,11 @@ static int t_sem_fair(void)
     if (Psemaphore(0, SEMID, 0) != 0) { note("cannot create it"); return FAIL; }
     for (i = 0; i < 3; i++) {               /* they wait: it is ours */
         pid[i] = spawn("-sem");
+        if (i == 0 && (pid[i] == -33 || pid[i] == -34)) {
+            Psemaphore(1, SEMID, 0);
+            note("cannot start myself");
+            return SKIP;
+        }
         if (pid[i] < 0) { note("Pexec %ld", pid[i]); bad = 1; break; }
         nap(1500);                          /* see t_cpu_share */
     }
@@ -971,10 +976,12 @@ static int t_malloc(void)
         Mfree(b[i]);
     for (i = n - 2; i >= 0; i -= 2)
         Mfree(b[i]);
-    free1 = (long)Malloc(-1L);
-    all = (long)Malloc(free1);
+    /* the sum again, not the largest piece: a block that the kernel took for its
+     * records meanwhile may lie between two */
+    free1 = free_total();
+    all = (long)Malloc(Malloc(-1L));
     if (all) Mfree((void *)all);
-    note("%d blocks, largest %ld -> %ld, Malloc(largest) %s", n, free0, free1,
+    note("%d blocks, free %ld -> %ld, Malloc(largest) %s", n, free0, free1,
          all ? "ok" : "failed");
     /* the kernel heap may grow a little (and never shrinks) */
     return n == N && free1 >= free0 - MEM_SLACK && all ? PASS : FAIL;
@@ -1333,12 +1340,16 @@ static int t_ulink(void)
     long r, dh;
     int found = 0;
 
+    dh = Fcreate("C:\\SPRLNK.TMP", 0);
+    if (dh < 0) { note("Fcreate %ld", dh); return FAIL; }
+    Fclose((short)dh);
     Fdelete("U:\\SPRLNK");
     r = Fsymlink("C:\\", "U:\\SPRLNK");
     if (r < 0) { note("Fsymlink on U: %ld", r); return FAIL; }
     r = Freadlink(sizeof buf, buf, "U:\\SPRLNK");
     if (r < 0 || strcmp(buf, "C:\\")) { note("Freadlink %ld '%s'", r, r < 0 ? "" : buf); Fdelete("U:\\SPRLNK"); return FAIL; }
-    r = Fattrib("U:\\SPRLNK\\SPRTEST.TTP", 0, 0);   /* through the link */
+    r = Fattrib("U:\\SPRLNK\\SPRLNK.TMP", 0, 0);    /* through the link */
+    Fdelete("C:\\SPRLNK.TMP");
     dh = Dopendir("U:\\", 0);
     if (dh > 0 || dh < -1000) {
         while (Dreaddir(sizeof buf, dh, buf) == 0)
@@ -1387,16 +1398,16 @@ static int t_name83(void)
     long h, r;
 
     if (Dpathconf("C:\\", 3) != 12) { note("C: is not a TOS drive"); return SKIP; }
-    h = Fcreate("C:\\sprtest name.that is long.text", 0);
+    h = Fcreate("C:\\LongNameOfTheTest.that is long.text", 0);
     if (h < 0) { note("Fcreate %ld", h); return FAIL; }
     Fclose((short)h);
-    r = Fsfirst("C:\\SPRTEST *.*", 0);
+    r = Fsfirst("C:\\LONGNAME.*", 0);        /* without a space: TOS ends a name there */
     strncpy(name, (char *)dta + 30, 13);
     name[13] = 0;
     note("became [%s]", r ? "?" : name);
-    r = Fdelete("C:\\sprtest name.that is long.text");
+    r = Fdelete("C:\\LongNameOfTheTest.that is long.text");
     if (r) { note("Fdelete %ld", r); return FAIL; }
-    return stricmp(name, "SPRTEST .THA") ? FAIL : PASS;
+    return stricmp(name, "LONGNAME.THA") ? FAIL : PASS;
 }
 
 /* Pexec from a drive of a loaded file system */
@@ -1767,6 +1778,16 @@ int main(int argc, char **argv)
     static const char *failed[NTESTS];
     int i, first = 1, pass = 0, fail = 0, skip = 0;
 
+    if (argc > 0 && argv[0] && strchr(argv[0], '.'))
+        strncpy(self, argv[0], sizeof self - 1);
+    else {
+        /* exec and INIT= in SPRINT.CNF don't tell a program its name */
+        static const char *const at[] = { "SPRTEST.TTP", "C:\\SPRTEST.TTP", "C:\\SPRINT\\SPRTEST.TTP" };
+        for (i = 0; i < 3 && !self[0]; i++)
+            if (Fattrib(at[i], 0, 0) >= 0)
+                strcpy(self, at[i]);
+    }
+
     /* child modes for the Pexec'd helpers */
     if (argc >= 3 && !strcmp(argv[1], "-c"))
         return atoi(argv[2]);
@@ -1885,11 +1906,6 @@ int main(int argc, char **argv)
         Fwrite((short)atoi(argv[2]), 1, "x");
         return 0;
     }
-
-    if (argc > 0 && argv[0] && strchr(argv[0], '.'))
-        strncpy(self, argv[0], sizeof self - 1);
-    else if (Fattrib("SPRTEST.TTP", 0, 0) >= 0)
-        strcpy(self, "SPRTEST.TTP");
 
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-i"))
